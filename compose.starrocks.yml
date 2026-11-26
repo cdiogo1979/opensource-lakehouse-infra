@@ -31,6 +31,10 @@ services:
       # its metadata) and the built plugin package, which must stay at its install path.
       - starrocks-fe-plugins:/opt/starrocks/fe/plugins
       - ./.runtime/starrocks-audit:/opt/lakehouse/starrocks-audit:ro
+      # Catalog polaris_audit (JDBC over TLS to polaris-db): the vendored driver and the
+      # polaris-db CA, at the same paths on the FE and the BE.
+      - ./infra/starrocks/drivers:/opt/lakehouse/drivers:ro
+      - ./.runtime/container-mounts/polaris-db-ca.crt:/run/certs/polaris-db-ca.crt:ro
     networks: [core, data-access, starrocks]
     mem_limit: ${STARROCKS_FE_MEMORY_LIMIT:-2g}
     healthcheck:
@@ -45,6 +49,8 @@ services:
     volumes:
       - ./infra/starrocks/conf/be.conf:/opt/starrocks/be/conf/be.conf:ro
       - starrocks-be-storage:/opt/starrocks/be/storage
+      - ./infra/starrocks/drivers:/opt/lakehouse/drivers:ro
+      - ./.runtime/container-mounts/polaris-db-ca.crt:/run/certs/polaris-db-ca.crt:ro
     networks: [data-access, starrocks]
     mem_limit: ${STARROCKS_BE_MEMORY_LIMIT:-4g}
     depends_on:
@@ -54,6 +60,12 @@ services:
       <<: *starrocks-health
       test: [CMD-SHELL, "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8040 && printf \"GET /api/health HTTP/1.0\\r\\n\\r\\n\" >&3 && grep -q OK <&3'"]
     restart: on-failure:3
+
+  # Polaris's database (defined in compose.core.yml) joins the internal starrocks network, so
+  # the BE (which runs the polaris_audit catalog's scans) reaches it without joining core.
+  # Compose merges this list with core's; without the StarRocks module it stays on core only.
+  polaris-db:
+    networks: [core, starrocks]
 
 networks:
   starrocks:

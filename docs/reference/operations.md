@@ -5,7 +5,7 @@ Reference for platform admins: status, reset, backup, secrets, and the bootstrap
 ## Status and stop
 
 ```sh
-./scripts/lakehouse.sh status   # health of core, the enabled modules, and the scheduled reconciler
+./scripts/lakehouse.sh status   # health of core, the enabled modules, the scheduled reconciler and the Polaris audit purge
 ./scripts/lakehouse.sh stop     # stops them; volumes and data are kept
 ```
 
@@ -57,6 +57,9 @@ The reset deletes all local platform state, so the next start begins from nothin
   - **The LDAP admin password** (`ldap-admin-password`) is for recovery only.
   - **Certificates**: `python3 scripts/setup/prepare-ldap-certificates.py --rotate`, then restart `ldap`, Keycloak, and the StarRocks FE.
 
+- **Polaris audit logins** (`.runtime/credentials/polaris-audit-reader-password`, `polaris-audit-purge-password`): delete a file and run `python3 scripts/setup/prepare-runtime.py`, then `./scripts/lakehouse.sh start`: the export bootstrap sets the new password, the purge service is recreated with it, and the StarRocks catalog `polaris_audit` is recreated with the reader's.
+- **`polaris-db` certificates**: the server certificate is renewed from the same CA when it expires within 30 days (`prepare-polaris-db-certificates.py`, run by `prepare-runtime.py`); restart `polaris-db` afterwards. A changed Polaris configuration recreates Polaris at the next `start`.
+- **Polaris upgrades**: drop the audit views first ([Polaris — audit capture](polaris.md#audit-capture)).
 - **StarRocks audit loader password** (`.runtime/credentials/srv-auditloader-password`): delete the file and run `python3 infra/starrocks/audit_capture.py` (or `./scripts/lakehouse.sh start`): it generates a new one, sets it on `srv-auditloader`, and reinstalls the AuditLoader plugin with it.
 - **StarRocks `fe.conf` changes** (for example `audit_log_modules`) take effect when the FE restarts: `docker compose -f compose.core.yml -f compose.starrocks.yml up -d --force-recreate starrocks-fe`, then `./scripts/lakehouse.sh start` (or `python3 infra/starrocks/bootstrap-starrocks.py --runtime-only`); password logins recover within a reconciler cycle, as after any restart.
 

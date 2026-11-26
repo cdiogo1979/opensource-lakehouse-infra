@@ -64,6 +64,8 @@ class Model:
     mv_databases: tuple[str, ...]
     # Roles that read the StarRocks audit log staging table (platform_sources.starrocks_audit: read).
     audit_readers: tuple[str, ...] = ()
+    # Roles that read the catalog polaris_audit (platform_sources.polaris_audit: read).
+    polaris_audit_readers: tuple[str, ...] = ()
 
 
 PLATFORM_ADMIN_GROUP = data_products.PLATFORM_ADMIN_GROUP
@@ -108,6 +110,12 @@ def build_model(products: list) -> Model:
         for role in data_products.ROLES
         if product.platform_source_level("starrocks_audit", role) == "read"
     )
+    polaris_audit_readers = tuple(
+        data_products.starrocks_role(product.groups[role])
+        for product in products
+        for role in data_products.ROLES
+        if product.platform_source_level("polaris_audit", role) == "read"
+    )
     return Model(
         environments=environments_of(default) if default else (),
         group_roles=group_roles,
@@ -115,6 +123,7 @@ def build_model(products: list) -> Model:
         scopes=tuple(scopes),
         mv_databases=mv_databases,
         audit_readers=audit_readers,
+        polaris_audit_readers=polaris_audit_readers,
     )
 
 
@@ -191,6 +200,29 @@ def quote_literal(value: str) -> str:
         raise StarRocksError("Invalid SQL literal.")
     escaped = value.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n").replace("\r", "\\r")
     return "'" + escaped + "'"
+
+
+# Catalog properties as CREATE CATALOG renders them and SHOW CREATE CATALOG prints them.
+def render_catalog_properties(properties: dict[str, str]) -> str:
+    pairs = ",\n".join(f"  {quote_literal(key)} = {quote_literal(value)}" for key, value in properties.items())
+    return f"PROPERTIES (\n{pairs}\n)"
+
+
+_QUOTED = r"""('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
+_PAIR = re.compile(_QUOTED + r"\s*=\s*" + _QUOTED, re.S)
+_UNESCAPE = {"\\\\": "\\", "\\'": "'", '\\"': '"', "\\n": "\n", "\\r": "\r", "\\t": "\t", "\\0": "\x00"}
+
+
+def _unquote(text: str) -> str:
+    return re.sub(r"\\.", lambda m: _UNESCAPE.get(m.group(0), m.group(0)[1]), text[1:-1])
+
+
+def parse_catalog_properties(ddl: str) -> dict[str, str]:
+    """Properties from a CREATE (EXTERNAL) CATALOG statement, as rendered or as SHOW CREATE prints it."""
+    start = ddl.upper().find("PROPERTIES")
+    if start < 0:
+        return {}
+    return {_unquote(key): _unquote(value) for key, value in _PAIR.findall(ddl[start:])}
 
 
 def user_identity(name: str) -> str:

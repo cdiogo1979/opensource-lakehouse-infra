@@ -76,9 +76,14 @@ show_status() {
   # The scheduled sync (optional profile): unhealthy means no cycle succeeded lately.
   state="$(docker inspect --format '{{.State.Status}}{{if .State.Health}} ({{.State.Health.Status}}){{end}}' lakehouse-local-polaris-group-reconciler-1 2>/dev/null || true)"
   if [[ -n "$state" ]]; then printf '%-16s %s\n' "reconciler" "$state"; fi
-  # StarRocks audit capture (AuditLoader plugin and staging table); silent when StarRocks is off or down.
+  # Polaris audit purge (hourly; unhealthy means no run succeeded lately) and the export views.
+  state="$(docker inspect --format '{{.State.Status}}{{if .State.Health}} ({{.State.Health.Status}}){{end}}' lakehouse-local-polaris-audit-purge-1 2>/dev/null || true)"
+  printf '%-16s %s\n' "audit-purge" "${state:-not created}"
+  # StarRocks audit capture (AuditLoader plugin and staging table) and the Polaris audit catalog;
+  # silent when StarRocks is off or down.
   if [[ "$STARROCKS_ENABLED" == true && "$(service_state starrocks-fe)" == healthy ]]; then
     python3 infra/starrocks/audit_capture.py --status 2>/dev/null || true
+    python3 infra/starrocks/polaris_audit_catalog.py --status 2>/dev/null || true
   fi
 }
 
@@ -98,6 +103,33 @@ wait_for_services() {
     fi
     sleep 3
   done
+}
+
+# prepare-runtime.py replaces Polaris's staged properties file when its content changes, but a
+# running container keeps reading the old file (single-file mount): recreate Polaris when the
+# staged content differs from what it last started with (intent 20261126-polaris-audit-capture, BR-4).
+restart_polaris_if_changed() {
+  local state_file="$ROOT_DIR/.runtime/state/polaris-properties.sha256" current recorded
+  current="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' \
+    "$ROOT_DIR/.runtime/container-mounts/polaris-application.properties")"
+  recorded="$(cat "$state_file" 2>/dev/null || true)"
+  if [[ "$current" != "$recorded" ]]; then
+    echo "Polaris configuration changed; recreating Polaris."
+    "${COMPOSE[@]}" up -d --no-deps --force-recreate polaris
+    wait_for_services polaris
+    mkdir -p "$ROOT_DIR/.runtime/state" && chmod 700 "$ROOT_DIR/.runtime/state"
+    printf '%s\n' "$current" > "$state_file"
+  fi
+}
+
+# Logins, schema audit_export and its views over Polaris's audit tables, then the hourly purge.
+# A failure warns and the start continues (BR-22): Polaris is unaffected, and the audit product's
+# Polaris source stays unavailable until it is fixed.
+setup_polaris_audit_export() {
+  if ! "${COMPOSE[@]}" --profile audit-export-init run --rm polaris-audit-export-init; then
+    echo "WARNING: Polaris audit export failed; the audit product's Polaris source is unavailable (see the output above)." >&2
+  fi
+  "${COMPOSE[@]}" up -d polaris-audit-purge || echo "WARNING: the Polaris audit purge service did not start." >&2
 }
 
 start_stack() {
@@ -127,7 +159,9 @@ start_stack() {
   "${COMPOSE[@]}" --profile schema-init run --rm polaris-schema-init
   "${COMPOSE[@]}" up -d keycloak polaris
   wait_for_services keycloak polaris
+  restart_polaris_if_changed
   python3 infra/keycloak/bootstrap-realm.py
+  setup_polaris_audit_export
   if [[ "$JUPYTER_ENABLED" == true ]]; then
     # The Hub mounts the StarRocks CA (for user servers): create it first, or Docker would
     # create a directory in its place. The script only creates or checks the files.
@@ -247,6 +281,7 @@ start_airflow() {
   "${COMPOSE[@]}" --profile schema-init run --rm polaris-schema-init
   "${COMPOSE[@]}" up -d keycloak polaris
   wait_for_services keycloak polaris
+  restart_polaris_if_changed
   python3 infra/keycloak/bootstrap-realm.py \
     --airflow-secret-file .runtime/credentials/keycloak-airflow-client-secret
   docker build -t local/lakehouse-spark-runtime:3.5.9_1.10.2 -f infra/spark-runtime/Dockerfile .
@@ -292,7 +327,7 @@ case "${1:-}" in
     if [[ "$STARROCKS_ENABLED" == true ]]; then "${COMPOSE[@]}" stop starrocks-be starrocks-fe; fi
     if [[ "$JENKINS_ENABLED" == true ]]; then "${COMPOSE[@]}" stop jenkins; fi
     if [[ "$JUPYTER_ENABLED" == true ]]; then "${COMPOSE[@]}" stop jupyterhub; fi
-    "${COMPOSE[@]}" stop keycloak polaris rustfs ldap polaris-db keycloak-db
+    "${COMPOSE[@]}" stop polaris-audit-purge keycloak polaris rustfs ldap polaris-db keycloak-db
     echo "The scheduled reconciler, enabled modules and core services stopped; named volumes and RustFS objects were preserved."
     ;;
   *) usage; exit 2 ;;

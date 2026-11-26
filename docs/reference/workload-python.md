@@ -33,6 +33,7 @@ An optional `requirements.txt` at the product repository's root.
 ## Spark sessions
 
 `lakehouse_spark.create_spark_session(app_name, catalog)` (`infra/workload-python/python/`, at `/opt/lakehouse/python` in both images, on the venv's path through `lakehouse-platform.pth`) is the platform's only copy of the Polaris catalogs (`lakehouse`, `lakehouse_uat`, `lakehouse_dev`, with `ResolvingFileIO`), the token source, redaction, and the checkpoint settings (see [Streaming checkpoints](streaming-checkpoints.md)).
+- **Audit reports**: the catalogs send Iceberg scan and commit reports to Polaris (Iceberg's default), which keeps them 30 days for the audit data product ([Polaris — audit capture](polaris.md#audit-capture)). A table-creating write's report reaches Polaris before the table exists: Polaris logs a warning and drops that one report.
 - **Token source**: an Airflow run's broker settings, or the JupyterHub user's token; anything else is an error, with no fallback.
 - **Reuse**: a running session is returned when its default catalog matches; another catalog needs a kernel restart.
 - **Repositories** load their own `configs/<env>.yml` and pass its `catalog_name`; `spark-defaults.conf` holds only the Iceberg extensions and redaction.

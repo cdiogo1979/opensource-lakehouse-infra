@@ -81,8 +81,15 @@ services:
       POSTGRES_USER: polaris
       POSTGRES_PASSWORD_FILE: /run/secrets/polaris_db_password
     secrets: [polaris_db_password]
+    # TLS for the audit export logins (intent 20261126-polaris-audit-capture): the entrypoint
+    # stages the certificate for Postgres and starts it with ssl=on and the repository's pg_hba.conf.
+    entrypoint: [/bin/sh, /opt/lakehouse/polaris-db-entrypoint.sh]
     volumes:
       - polaris-db-data:/var/lib/postgresql/data
+      - ./infra/polaris/polaris-db-entrypoint.sh:/opt/lakehouse/polaris-db-entrypoint.sh:ro
+      - ./infra/polaris/pg_hba.conf:/opt/lakehouse/pg_hba.conf:ro
+      - ./.runtime/credentials/polaris-db-server.crt:/run/secrets/polaris_db_server_crt:ro
+      - ./.runtime/credentials/polaris-db-server-key.pem:/run/secrets/polaris_db_server_key:ro
     networks: [core]
     healthcheck:
       test: [CMD-SHELL, pg_isready -U polaris -d polaris]
@@ -105,6 +112,53 @@ services:
         condition: service_healthy
     profiles: [schema-init]
     restart: "no"
+
+  # Audit export (intent 20261126-polaris-audit-capture): logins, schema audit_export and its
+  # three read-only views over Polaris's event and metrics tables. Run by lakehouse.sh start
+  # after Polaris is up (Polaris creates its tables at realm bootstrap); re-created every run.
+  polaris-audit-export-init:
+    image: postgres:17.11-alpine3.24@sha256:1bcc18d81671b02906296aad470ec9778a6b71016ce953092024b680bad007b0
+    entrypoint: [/bin/sh, /opt/lakehouse/audit-export-init.sh]
+    environment:
+      PGPASSFILE: /run/polaris/pgpass
+    volumes:
+      - ./infra/polaris/audit-export-init.sh:/opt/lakehouse/audit-export-init.sh:ro
+      - ./infra/polaris/audit-export.sql:/opt/lakehouse/audit-export.sql:ro
+      - ./.runtime/credentials/polaris-pgpass:/run/polaris/pgpass:ro
+      - ./.runtime/credentials/polaris-audit-reader-password:/run/secrets/polaris_audit_reader_password:ro
+      - ./.runtime/credentials/polaris-audit-purge-password:/run/secrets/polaris_audit_purge_password:ro
+    networks: [core]
+    depends_on:
+      polaris-db:
+        condition: service_healthy
+    profiles: [audit-export-init]
+    restart: "no"
+
+  # Deletes Polaris audit rows older than 30 days, hourly, over TLS as polaris_audit_purge
+  # (DELETE on the three source tables only). Unhealthy when no run succeeded lately.
+  polaris-audit-purge:
+    image: postgres:17.11-alpine3.24@sha256:1bcc18d81671b02906296aad470ec9778a6b71016ce953092024b680bad007b0
+    entrypoint: [/bin/sh, /opt/lakehouse/audit-purge.sh]
+    environment:
+      PGPASSFILE: /run/polaris/pgpass
+      PURGE_INTERVAL_SECONDS: ${POLARIS_AUDIT_PURGE_INTERVAL_SECONDS:-3600}
+      PURGE_RETENTION_DAYS: "30"
+    volumes:
+      - ./infra/polaris/audit-purge.sh:/opt/lakehouse/audit-purge.sh:ro
+      - ./infra/polaris/audit-purge.sql:/opt/lakehouse/audit-purge.sql:ro
+      - ./.runtime/credentials/polaris-audit-purge-pgpass:/run/polaris/pgpass:ro
+      - ./.runtime/container-mounts/polaris-db-ca.crt:/run/certs/polaris-db-ca.crt:ro
+    networks: [core]
+    depends_on:
+      polaris-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "sh", "-c", "f=/tmp/purge-last-success; test -f $$f && test $$(( $$(date +%s) - $$(cat $$f) )) -le $$(( 2 * $${PURGE_INTERVAL_SECONDS:-3600} + 600 ))"]
+      interval: 60s
+      timeout: 10s
+      retries: 1
+      start_period: 180s
+    restart: unless-stopped
 
   polaris:
     image: apache/polaris:1.8.0@sha256:347615e736cab2c9be0d8c464552ac930be4755302bb0aeb745216bbae99ba5b

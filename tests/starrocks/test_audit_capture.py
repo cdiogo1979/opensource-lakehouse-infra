@@ -224,7 +224,10 @@ def test_status_line():
 
 def test_bootstrap_runs_capture_and_survives_its_failure():
     text = (ROOT / "infra/starrocks/bootstrap-starrocks.py").read_text()
-    order = [text.index(marker) for marker in ("ensure_ldap_login(runner)", "audit_capture.ensure_audit_capture", "if args.runtime_only:", "ensure_roles(runner, args.dry_run)")]
+    order = [text.index(marker) for marker in ("ensure_ldap_login(runner)", "audit_capture.ensure_audit_capture", "if args.runtime_only:")]
+    # The full run's role grants come after the runtime-only exit (the Polaris audit catalog
+    # step may also apply them earlier, when it created the catalog).
+    order.append(text.rindex("ensure_roles(runner, args.dry_run)"))
     assert order == sorted(order)
     assert "except sr.StarRocksError as error:\n                print(f\"ERROR: StarRocks audit capture not set up" in text
 

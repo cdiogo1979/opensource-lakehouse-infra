@@ -1,0 +1,12 @@
+# The vendored PostgreSQL JDBC driver of the StarRocks catalog polaris_audit (intent
+# 20261126-polaris-audit-capture, BR-18). Mounted read-only at the same path in the FE and
+# the BE (a JDBC catalog's driver_url must resolve on both); its SHA-256 is verified before
+# every catalog change. To update: download the jar and its .sha1 from Maven Central, check
+# the SHA-1, replace the file, and change every field below in the same reviewed commit
+# (the catalog is then recreated at the next StarRocks bootstrap).
+version: 42.7.14
+file: postgresql-42.7.14.jar
+source_url: https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.14/postgresql-42.7.14.jar
+sha256: 73914527305a40cce504b0d3d90b23caf565136912d607ae8ae7c5895512332c
+license: BSD-2-Clause
+retrieved: 2026-11-26

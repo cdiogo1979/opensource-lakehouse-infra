@@ -38,6 +38,9 @@ def test_no_secrets_in_compose_or_config():
         "- ./.runtime/container-mounts/starrocks-keystore-password:/run/secrets/starrocks_keystore_password:ro",
         "- ./.runtime/container-mounts/ldap-ca.crt:/run/certs/ldap-ca.crt:ro",
         "- ./.runtime/starrocks-audit:/opt/lakehouse/starrocks-audit:ro",
+        # The Polaris audit catalog verifies polaris-db with its CA, on the FE and the BE.
+        "- ./.runtime/container-mounts/polaris-db-ca.crt:/run/certs/polaris-db-ca.crt:ro",
+        "- ./.runtime/container-mounts/polaris-db-ca.crt:/run/certs/polaris-db-ca.crt:ro",
     ]
     for name in ("fe.conf", "be.conf"):
         text = (ROOT / "infra/starrocks/conf" / name).read_text()

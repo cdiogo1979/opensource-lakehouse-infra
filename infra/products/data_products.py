@@ -89,9 +89,10 @@ TOP_LEVEL_KEYS = (
 )
 ENVIRONMENT_KEYS = ("catalog", "namespace", "bucket", "mv_database")
 OPTIONAL_TOP_LEVEL_KEYS = ("repo", "platform_sources")
-# Platform-wide data a product may be granted to read (AC-13): the StarRocks audit log
-# staging table, meant for the audit product.
-PLATFORM_SOURCES = ("starrocks_audit",)
+# Platform-wide data a product may be granted to read (AC-13), meant for the audit product:
+# the StarRocks audit log staging table, and the StarRocks catalog polaris_audit over
+# Polaris's catalog events and scan and commit reports (intent 20261126-polaris-audit-capture).
+PLATFORM_SOURCES = ("starrocks_audit", "polaris_audit")
 PLATFORM_SOURCE_LEVELS = ("none", "read")
 REPO_KEYS = ("url", "prod_branch", "uat_branch")
 # Airflow Git bundles: <name>-main (prod branch) and <name>-uat (UAT branch).

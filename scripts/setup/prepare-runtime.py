@@ -17,6 +17,8 @@ RUNTIME = ROOT / ".runtime"
 CREDENTIALS = ROOT / ".runtime" / "credentials"
 CONTAINER_MOUNTS = ROOT / ".runtime" / "container-mounts"
 POLARIS_OIDC_TEMPLATE = ROOT / "infra" / "polaris" / "oidc.properties"
+sys.path.insert(0, str(ROOT / "infra" / "polaris"))
+import polaris_audit_events  # noqa: E402  (Polaris audit capture keys, intent 20261126-polaris-audit-capture)
 POLARIS_CREDENTIAL_DURATION_SECONDS = 3600
 POLARIS_CREDENTIAL_CACHE_SECONDS = 600
 
@@ -185,6 +187,10 @@ def main() -> None:
     read_or_create("ldap-keycloak-password", secrets.token_hex(24))
     # JupyterHub's maintenance service (deleting migrated users' old Hub records).
     read_or_create("jupyterhub-maintenance-token", secrets.token_hex(32))
+    # Polaris audit export logins (intent 20261126-polaris-audit-capture): the StarRocks
+    # catalog polaris_audit reads three views; the purge service deletes old rows.
+    read_or_create("polaris-audit-reader-password", secrets.token_hex(32))
+    purge_password = read_or_create("polaris-audit-purge-password", secrets.token_hex(32))
 
     keycloak_config = "\n".join((
         "db=postgres",
@@ -209,6 +215,7 @@ def main() -> None:
         "",
     )) + polaris_storage_config + "\n" + POLARIS_OIDC_TEMPLATE.read_text(encoding="utf-8")
     pgpass = f"polaris-db:5432:polaris:polaris:{polaris_password}\n"
+    purge_pgpass = f"polaris-db:5432:polaris:polaris_audit_purge:{purge_password}\n"
     polaris_bootstrap_secret = (CREDENTIALS / "polaris-bootstrap-secret").read_text(encoding="utf-8").strip()
     polaris_bootstrap = json.dumps(
         {"lakehouse": {"client-id": "root", "client-secret": polaris_bootstrap_secret}},
@@ -219,6 +226,7 @@ def main() -> None:
         ("keycloak.conf", keycloak_config),
         ("polaris-application.properties", polaris_config),
         ("polaris-pgpass", pgpass),
+        ("polaris-audit-purge-pgpass", purge_pgpass),
         ("polaris-bootstrap-credentials", polaris_bootstrap),
     ):
         path = CREDENTIALS / filename
@@ -236,11 +244,12 @@ def main() -> None:
     )
     merge_managed_properties(
         CREDENTIALS / "polaris-application.properties",
-        polaris_storage_config + "\n" + POLARIS_OIDC_TEMPLATE.read_text(encoding="utf-8"),
+        polaris_storage_config + "\n" + POLARIS_OIDC_TEMPLATE.read_text(encoding="utf-8")
+        + "\n" + polaris_audit_events.capture_properties(),
         removals={
             "polaris.oidc.principal-mapper.id-claim-path",
             "polaris.authentication.realm-lakehouse.type",
-        },
+        } | polaris_audit_events.DEPRECATED_KEYS,
     )
 
     for filename in (
@@ -265,9 +274,10 @@ def main() -> None:
     ):
         stage_readonly_mount(filename, 0o400 if filename.startswith("jupyterhub-") else 0o644)
 
-    # TLS material for LDAP (always) and StarRocks (always, so core services can
-    # mount the StarRocks CA even while the StarRocks module is disabled).
-    for script in ("prepare-ldap-certificates.py", "prepare-starrocks-certificates.py"):
+    # TLS material for LDAP (always), StarRocks (always, so core services can
+    # mount the StarRocks CA even while the StarRocks module is disabled) and
+    # Polaris's database (the audit export logins connect over TLS only).
+    for script in ("prepare-ldap-certificates.py", "prepare-starrocks-certificates.py", "prepare-polaris-db-certificates.py"):
         result = subprocess.run([sys.executable, str(ROOT / "scripts/setup" / script)], check=False)
         if result.returncode:
             raise RuntimeError(f"TLS material could not be prepared ({script}).")

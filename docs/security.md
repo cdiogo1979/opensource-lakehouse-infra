@@ -65,6 +65,8 @@ Details: [Identity](reference/identity.md).
 ## 5. Transport and network
 
 - **TLS where credentials travel**: StarRocks refuses plain-text SQL connections (it receives passwords), LDAP is LDAPS only, and both token brokers serve TLS with their own CA.
+- **Polaris's database**: `polaris-db` serves TLS with its own CA (`scripts/setup/prepare-polaris-db-certificates.py`); its `infra/polaris/pg_hba.conf` admits the audit export logins `polaris_audit_reader` and `polaris_audit_purge` only over TLS, and both verify the server (`verify-full`). They can read only three views (reader) or delete only from Polaris's three audit tables (purge). Polaris's own connection keeps its rule and negotiates TLS without verifying the server: a known exception, as is the lack of encryption at rest for RustFS and the databases and of alerting on failed logins (platform-wide, owner: platform team).
+- **Polaris audit data is sensitive**: its events name every principal and table, and scan reports may carry filter values; only the audit product's owners, developers and writer can read it ([Polaris](reference/polaris.md#audit-capture)).
 - **Loopback only**: every published port binds to `127.0.0.1`; LDAP, the Polaris management port, and the internal service ports are not published.
 - **Separate networks**: `core`, `data-access` (Spark to Polaris and RustFS), `jupyter-user` (user servers and the Hub broker), `airflow-internal`, `airflow-spark`, `starrocks`, and `rustfs-identity` (RustFS to Keycloak only) keep each container on the networks it needs.
 
