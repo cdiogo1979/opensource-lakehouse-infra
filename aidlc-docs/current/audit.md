@@ -157,3 +157,23 @@ The complete audit history through intent `20261125-starrocks-audit-capture` is 
 **Email**: cdiogo@gmail.com
 
 ---
+
+## Code Generation — Complete
+**Timestamp**: 2026-11-26T14:23:56Z
+**User Input**: "consider recommended actions approved and proceed"
+**AI Response**: "Steps 1-18 done; commit 76508be on polaris-audit-capture (local). pytest 763 passed, 3 skipped (broker tests need tornado, run in the image); ruff E9/F no new finding; docs links OK; bash -n and compose config PASS. Deviations recorded in code/summary.md (149/147 event types; helpers moved to starrocks_common; grants after catalog create; driver 42.7.14). Proceeding to Build and Test (live deploy on the running platform) under the standing approval."
+**Context**: CONSTRUCTION - Code Generation complete; next Build and Test.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
+
+## Build and Test — live deploy, three fixes
+**Timestamp**: 2026-11-26T14:53:12Z
+**User Input**: "whats next" (x3; standing instruction "consider recommended actions approved and proceed")
+**AI Response**: "lakehouse.sh start run three times. (1) 14:24Z: Spark image build failed on a PyPI read timeout; only prepare-runtime ran. (2) 14:27Z: polaris-db restarted with TLS (ssl on, repository pg_hba); Polaris failed to start: the event-type allowlist key was wrong (listener-config. prefix; the listener map is @WithParentName, so the key is polaris.event-listener.persistence-in-memory-buffer.enabled-event-types). OUTAGE: Polaris catalog down 14:29-14:36Z (Spark, StarRocks Iceberg reads and the one running Jupyter server could not reach it). Fixed the key, removed the bad line, recreated Polaris (healthy). The start then continued: export bootstrap created logins and views; StarRocks created catalog polaris_audit. Found: the reconciler's core-only Compose command recreated polaris-db without the starrocks network (BE could not reach it). Fixed with a dedicated internal network polaris-audit defined in compose.core.yml (polaris-db; FE and BE join it). (3) 14:44Z: clean start, idempotent. Found: USAGE on a JDBC catalog is not enough; added SELECT ON ALL TABLES IN DATABASE audit_export. Live checks passed: reader rejected without TLS and admitted with verify-full; reader denied polaris_schema; SHOW CREATE CATALOG omits the password; developer reads the views, analyst and other products denied, polaris_schema denied through StarRocks; 774 events after restart with no CHECK_EXISTS_TABLE and no config_response; purge healthy (first run deleted 0). Also found: StarRocks sends scan reports too (service-account-srv-starrocks). pytest 765 passed."
+**Context**: CONSTRUCTION - Build and Test; commit reports pending the 15:20Z starrocks_audit run.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---

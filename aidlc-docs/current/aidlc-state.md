@@ -3,7 +3,7 @@
 ## Project Information
 - Project Type: Brownfield
 - Start Date: 2026-11-26T12:00:00Z
-- Current Stage: CONSTRUCTION - Code Generation (planning)
+- Current Stage: CONSTRUCTION - Build and Test
 - Intent: Platform support for the audit data product's Polaris source: Polaris persists catalog events and Iceberg scan and commit reports, the platform exposes them read-only (three views over TLS through a StarRocks JDBC catalog), grants them in the product model, and purges them after 30 days.
 - Intent ID: 20261126-polaris-audit-capture
 - Previous Intent: aidlc-docs/archive/20261125-starrocks-audit-capture (closed)
@@ -40,7 +40,7 @@
 - [x] Functional Design (consolidated U1–U3) — approved 2026-11-26.
 - [x] NFR Requirements + NFR Design — SKIP (Resiliency off; PoC)
 - [x] Infrastructure Design — SKIP
-- [ ] Code Generation
+- [x] Code Generation — 2026-11-26, commit 76508be (summary: construction/polaris-audit-capture/code/summary.md)
 - [ ] Build and Test
 
 ### DEPLOY PHASE
@@ -57,7 +57,7 @@
 <!-- intent-lifecycle:start -->
 ```json
 {
-  "current_stage": "CONSTRUCTION - Code Generation",
+  "current_stage": "CONSTRUCTION - Build and Test",
   "intent_id": "20261126-polaris-audit-capture",
   "name": "Polaris Audit Capture",
   "previous_intent": "aidlc-docs/archive/20261125-starrocks-audit-capture",

@@ -47,7 +47,8 @@ def test_capture_properties():
     lines = dict(line.split("=", 1) for line in events.capture_properties().splitlines())
     assert lines["polaris.event-listener.types"] == "persistence-in-memory-buffer"
     assert lines["polaris.event-listener.persistence-in-memory-buffer.buffer-time"] == "5000ms"
-    assert lines['polaris.event-listener.listener-config."persistence-in-memory-buffer".enabled-event-types'].split(",") == list(events.RECORDED_EVENT_TYPES)
+    assert lines["polaris.event-listener.persistence-in-memory-buffer.enabled-event-types"].split(",") == list(events.RECORDED_EVENT_TYPES)
+    assert not any("listener-config" in key for key in lines)
     assert lines["polaris.event-listener.denylisted-attributes"] == "config_response"
     assert lines["polaris.iceberg-metrics.reporting.type"] == "persisting"
     assert "polaris.event-listener.type" not in lines
@@ -158,7 +159,11 @@ def test_polaris_db_starts_with_tls_and_the_repository_pg_hba():
     for setting in ("-c ssl=on", "-c ssl_min_protocol_version=TLSv1.2", "-c hba_file=/opt/lakehouse/pg_hba.conf"):
         assert setting in entrypoint
     assert 'chmod 600 "$tls_dir/server.key"' in entrypoint and "exec docker-entrypoint.sh postgres" in entrypoint
-    assert service["networks"] == ["core"] and STARROCKS["polaris-db"] == {"networks": ["core", "starrocks"]}
+    # Defined in core only, so core-only Compose commands (the reconciler's) never recreate it differently.
+    assert service["networks"] == ["core", "polaris-audit"] and "polaris-db" not in STARROCKS
+    assert "polaris-audit" in STARROCKS["starrocks-fe"]["networks"] and "polaris-audit" in STARROCKS["starrocks-be"]["networks"]
+    network = yaml.safe_load((ROOT / "compose.core.yml").read_text())["networks"]["polaris-audit"]
+    assert network == {"name": "lakehouse-local_polaris-audit", "driver": "bridge", "internal": True}
 
 
 # --- Export (F6, BR-9 to BR-13, BR-17) ------------------------------------------------------

@@ -148,13 +148,33 @@ def test_the_bootstrap_runs_the_catalog_step_non_fatally_and_grants_after_a_crea
 def test_the_audit_product_grants_usage_to_writer_owner_and_developer_only():
     grants = {g for g in bootstrap.role_grants(sr.build_model([DEFAULT, AUDIT])) if g.catalog == "polaris_audit"}
     assert grants == {
-        bootstrap.Grant(f"role_audit_{role}", "USAGE", "polaris_audit", "CATALOG") for role in ("owner", "developer", "writer")
+        grant
+        for role in ("owner", "developer", "writer")
+        for grant in (
+            bootstrap.Grant(f"role_audit_{role}", "USAGE", "polaris_audit", "CATALOG"),
+            bootstrap.Grant(f"role_audit_{role}", "SELECT", "polaris_audit", "ALL TABLES IN DATABASE audit_export"),
+        )
     }
+    # Never Polaris's own schema, never catalog-wide table access.
+    assert not any(g.object in ("ALL TABLES IN ALL DATABASES", "ALL DATABASES") or "polaris_schema" in g.object for g in grants)
 
 
 def test_products_without_the_source_get_no_grant_on_the_catalog():
     sales = dp.parse_product(yaml.safe_load(dp.render_template("sales")), "sales.yaml")
     assert not any(g.catalog == "polaris_audit" for g in bootstrap.role_grants(sr.build_model([DEFAULT, sales])))
+
+
+def test_the_grants_render_as_statements_starrocks_accepts():
+    grants = sorted(g for g in bootstrap.role_grants(sr.build_model([DEFAULT, AUDIT])) if g.catalog == "polaris_audit" and g.role == "role_audit_owner")
+    assert [bootstrap.render_grant(g) for g in grants] == [
+        "SET CATALOG `polaris_audit`;\nGRANT SELECT ON ALL TABLES IN DATABASE `audit_export` TO ROLE `role_audit_owner`;",
+        "GRANT USAGE ON CATALOG `polaris_audit` TO ROLE `role_audit_owner`;",
+    ]
+    parsed, unknown = bootstrap.parse_role_grants("role_audit_owner", [
+        {"Catalog": "polaris_audit", "Grants": "GRANT USAGE ON CATALOG polaris_audit TO ROLE 'role_audit_owner'"},
+        {"Catalog": "polaris_audit", "Grants": "GRANT SELECT ON ALL TABLES IN DATABASE audit_export TO ROLE 'role_audit_owner'"},
+    ])
+    assert parsed == set(grants) and unknown == []
 
 
 def test_grants_are_skipped_while_the_catalog_is_missing(capsys):
@@ -226,4 +246,12 @@ def test_grants_follow_the_declared_levels(levels):
     data["platform_sources"] = {"polaris_audit": levels}
     product = dp.parse_product(data, "sales.yaml")
     grants = {g for g in bootstrap.role_grants(sr.build_model([DEFAULT, product])) if g.catalog == "polaris_audit"}
-    assert grants == {bootstrap.Grant(f"role_sales_{role}", "USAGE", "polaris_audit", "CATALOG") for role, level in levels.items() if level == "read"}
+    assert grants == {
+        grant
+        for role, level in levels.items()
+        if level == "read"
+        for grant in (
+            bootstrap.Grant(f"role_sales_{role}", "USAGE", "polaris_audit", "CATALOG"),
+            bootstrap.Grant(f"role_sales_{role}", "SELECT", "polaris_audit", "ALL TABLES IN DATABASE audit_export"),
+        )
+    }

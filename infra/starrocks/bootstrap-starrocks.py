@@ -140,8 +140,13 @@ def _audit_grants(role: str) -> set[Grant]:
 
 
 def _polaris_audit_grants(role: str) -> set[Grant]:
-    """BR-21: USAGE on the JDBC catalog polaris_audit for a role whose product reads it."""
-    return {Grant(role, "USAGE", polaris_audit_catalog.CATALOG, "CATALOG")}
+    """BR-21: USAGE on the JDBC catalog polaris_audit and SELECT on its audit_export views (a JDBC
+    catalog needs both; verified 2026-11-26) for a role whose product reads it."""
+    catalog = polaris_audit_catalog.CATALOG
+    return {
+        Grant(role, "USAGE", catalog, "CATALOG"),
+        Grant(role, "SELECT", catalog, f"ALL TABLES IN DATABASE {polaris_audit_catalog.EXPORT_DATABASE}"),
+    }
 
 
 def role_grants(model: sr.Model | None = None) -> set[Grant]:

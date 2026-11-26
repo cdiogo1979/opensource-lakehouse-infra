@@ -43,8 +43,7 @@ def test_each_module_owns_the_expected_services():
                                             "polaris-audit-export-init", "polaris-audit-purge"}
     assert services("compose.jupyter.yml") == {"jupyterhub"}
     assert services("compose.jenkins.yml") == {"jenkins"}
-    # polaris-db only gains the starrocks network there (the Polaris audit catalog).
-    assert services("compose.starrocks.yml") == {"starrocks-fe", "starrocks-be", "polaris-db"}
+    assert services("compose.starrocks.yml") == {"starrocks-fe", "starrocks-be"}
 
 
 def test_resource_names_are_unchanged():

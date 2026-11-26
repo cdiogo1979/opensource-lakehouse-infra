@@ -9,7 +9,8 @@ the BE). Its driver is the vendored PostgreSQL JDBC jar in ``drivers/``, verifie
 ``SHOW CREATE CATALOG``, so a fingerprint of the password and the driver hash, stored under
 ``.runtime/state``, tells whether the catalog must be recreated (BR-19, BR-20).
 
-Product roles get ``USAGE`` on the catalog through ``platform_sources.polaris_audit`` in their
+Product roles get ``USAGE`` on the catalog and ``SELECT`` on the tables of ``audit_export`` (a JDBC
+catalog needs both; Polaris's own schema stays unreadable) through ``platform_sources.polaris_audit`` in their
 product file (bootstrap-starrocks.py ``role_grants``). ``--status`` prints one line.
 """
 
@@ -27,6 +28,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import starrocks_common as sr  # noqa: E402
 
 CATALOG = "polaris_audit"
+# The Postgres schema of the three views: StarRocks shows Postgres schemas as databases.
+EXPORT_DATABASE = "audit_export"
 READER = "polaris_audit_reader"
 DRIVER_DIR = Path(__file__).resolve().parent / "drivers"
 LOCK_FILE = DRIVER_DIR / "postgresql.lock"

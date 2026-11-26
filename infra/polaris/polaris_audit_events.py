@@ -176,7 +176,8 @@ def capture_properties() -> str:
         # A short buffer: events not yet flushed are lost if Polaris stops abruptly.
         f"polaris.event-listener.{LISTENER}.buffer-time=5000ms",
         f"polaris.event-listener.{LISTENER}.max-buffer-size=5",
-        f'polaris.event-listener.listener-config."{LISTENER}".enabled-event-types=' + ",".join(RECORDED_EVENT_TYPES),
+        # Per-listener settings sit directly under polaris.event-listener (@WithParentName map).
+        f"polaris.event-listener.{LISTENER}.enabled-event-types=" + ",".join(RECORDED_EVENT_TYPES),
         # The config call's whole response (about 2 KB per event) has no audit value.
         "polaris.event-listener.denylisted-attributes=config_response",
         "polaris.iceberg-metrics.reporting.type=persisting",

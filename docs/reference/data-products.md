@@ -77,7 +77,7 @@ platform_sources:
 ```
 
 - Every role must be listed, with `none` or `read`; an unknown source, role or level fails validation. Without the block, every role has `none`.
-- `read` is `SELECT` on `starrocks_audit_db__.starrocks_audit_tbl__` (`starrocks_audit`) or `USAGE` on the catalog `polaris_audit` (`polaris_audit`) for that role in StarRocks, kept by the StarRocks bootstrap like the other grants and revoked when the block or the level is removed.
+- `read` is `SELECT` on `starrocks_audit_db__.starrocks_audit_tbl__` (`starrocks_audit`) or `USAGE` on the catalog `polaris_audit` with `SELECT` on its `audit_export` views (`polaris_audit`) for that role in StarRocks, kept by the StarRocks bootstrap like the other grants and revoked when the block or the level is removed.
 - `data-products/audit.yaml` declares both for owners, developers and the writer.
 
 ## Access levels

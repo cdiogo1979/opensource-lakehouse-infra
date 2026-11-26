@@ -8,7 +8,7 @@ Polaris persists events and reports in its own database (K1–K3). A one-shot ex
 ## Decisions
 | Id | Decision | Source |
 |---|---|---|
-| PD-1 | `polaris-db` joins network `starrocks` (declared in `compose.starrocks.yml`, so only with the StarRocks module) | Q1:A |
+| PD-1 | A dedicated internal network `polaris-audit` in `compose.core.yml` (only `polaris-db` there; the StarRocks FE and BE join it in `compose.starrocks.yml`). **Revised in Build and Test (2026-11-26)**: first `polaris-db` joined network `starrocks` through `compose.starrocks.yml`, but a core-only Compose command (the reconciler's start) recreated `polaris-db` without it | Q1:A, Build and Test |
 | PD-2 | Views re-created at every start; Polaris upgrades drop `audit_export` first (documented) | Q2:A |
 | PD-3 | Export bootstrap as one-shot Compose service with versioned SQL and `psql` variables for secrets | Q3:A |
 | PD-4 | Own CA for `polaris-db` (one CA per TLS service, existing pattern); SAN `DNS:polaris-db` | K4 |

@@ -22,6 +22,6 @@
 | BR-18 | The driver jar's SHA-256 must equal the lock before any catalog change | FR-4.1, SECURITY-13 |
 | BR-19 | Catalog properties: `type=jdbc`, `user=polaris_audit_reader`, `password`, `jdbc_uri=jdbc:postgresql://polaris-db:5432/polaris?sslmode=verify-full&sslrootcert=/run/certs/polaris-db-ca.crt`, `driver_url=file:///opt/lakehouse/drivers/<jar>`, `driver_class=org.postgresql.Driver` | FR-4.2, PD-6 |
 | BR-20 | The catalog is recreated when a non-secret property or the fingerprint (password, driver) changed; grants are re-applied right after | PD-7 |
-| BR-21 | `platform_sources.polaris_audit` takes `none` or `read` per role (absent: `none`); `read` grants catalog access to that product role only; `audit.yaml`: owner, developer, writer `read`, analyst `none` | FR-4.3, FR-4.4 |
+| BR-21 | `platform_sources.polaris_audit` takes `none` or `read` per role (absent: `none`); `read` grants `USAGE` on the catalog and `SELECT ON ALL TABLES IN DATABASE audit_export` (a JDBC catalog needs both; verified in Build and Test) to that product role only; `audit.yaml`: owner, developer, writer `read`, analyst `none` | FR-4.3, FR-4.4 |
 | BR-22 | Export bootstrap and catalog failures warn and the start continues; `status` shows them | FD Q3:A |
-| BR-23 | Without the StarRocks module, `polaris-db` is not on network `starrocks` and no catalog is created; the views, logins and purge still exist | PD-1 |
+| BR-23 | `polaris-db` is on the internal network `polaris-audit` whatever modules run (defined in core); only the StarRocks FE and BE join it. Without the StarRocks module no catalog is created; the views, logins and purge still exist | PD-1 (revised) |

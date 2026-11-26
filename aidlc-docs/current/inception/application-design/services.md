@@ -8,7 +8,7 @@
 5. Keycloak realm bootstrap (unchanged; Polaris realm bootstrap creates Polaris's tables on a first run).
 6. **`polaris-audit-export-init`** (K6): logins, schema, views. A failure is reported and stops the start, after Polaris is up (Polaris itself is not affected).
 7. **`up -d polaris-audit-purge`** (K8).
-8. StarRocks: certificates, FE and BE (now with `polaris-db` on network `starrocks`, the driver and CA mounted), bootstrap (**K10 verify, K11 catalog, K12 grants**).
+8. StarRocks: certificates, FE and BE (now on network `polaris-audit` with `polaris-db`, the driver and CA mounted), bootstrap (**K10 verify, K11 catalog, K12 grants**).
 9. Reconciler (unchanged).
 
 `lakehouse.sh stop` stops `polaris-audit-purge` with the core services; `status` shows it (K13).
@@ -16,7 +16,7 @@
 ## Services
 | Service | Kind | Network | Mounts (read-only) | Restart |
 |---|---|---|---|---|
-| `polaris-db` (changed) | Postgres 17.11 | `core` (+ `starrocks` via `compose.starrocks.yml`) | data volume (rw), entrypoint, `pg_hba.conf`, server cert and key | on-failure:3 |
+| `polaris-db` (changed) | Postgres 17.11 | `core`, `polaris-audit` (internal; the StarRocks FE and BE join it) | data volume (rw), entrypoint, `pg_hba.conf`, server cert and key | on-failure:3 |
 | `polaris-audit-export-init` (new) | one-shot, profile `audit-export-init` | `core` | SQL, script, two password files, CA, owner pgpass | no |
 | `polaris-audit-purge` (new) | loop | `core` | SQL, script, purge password, CA | unless-stopped |
 | `starrocks-fe`, `starrocks-be` (changed) | — | unchanged | + driver directory, + `polaris-db-ca.crt` | unchanged |
