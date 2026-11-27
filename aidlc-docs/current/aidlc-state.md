@@ -44,7 +44,7 @@
 - [x] Build and Test — 2026-11-27, `construction/build-and-test/build-and-test-summary.md`
 
 ### DEPLOY PHASE
-- [ ] Deploy handoff
+- [x] Deploy handoff — `deploy/deploy-handoff.md` (PR to main pending the user)
 
 ## Extension Configuration
 | Extension | Enabled | Decided At |
