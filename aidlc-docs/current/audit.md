@@ -177,3 +177,23 @@ The complete audit history through intent `20261125-starrocks-audit-capture` is 
 **Email**: cdiogo@gmail.com
 
 ---
+
+## Build and Test — incident: stale single-file mounts after git stash
+**Timestamp**: 2026-11-26T17:57:09Z
+**User Input**: "[No user input]"
+**AI Response**: "Commit reports were still missing at 16:55Z because the 15:20Z and 16:20Z starrocks_audit runs (prod and uat) failed in create_cluster: FileNotFoundError /opt/lakehouse/python/data_products.py. Cause: around 14:50Z I ran git stash / git stash pop in this repository (to compare ruff findings), which replaced the working files; containers with single-file bind mounts kept the deleted files (the documented single-file mount caveat). Affected: airflow-scheduler, airflow-api-server, jupyterhub (data_products.py) and polaris-group-reconciler (data_products.py, starrocks_common.py; unhealthy). Restarted those four. Correction to the previous entry: pytest was 764 passed (not 765). Lesson: never use git stash (or checkout) in this repository while the platform runs; compare with a separate worktree."
+**Context**: CONSTRUCTION - Build and Test.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
+
+## Build and Test — complete
+**Timestamp**: 2026-11-27T11:33:58Z
+**User Input**: "[No user input]" (standing instruction "consider recommended actions approved and proceed")
+**AI Response**: "From ~19:40Z on 2026-11-26 the audit bronze runs failed in Polaris loadTable with expired / unknown RustFS STS credentials while the Spark smoke check worked (root keys verified equal by hash): Polaris kept stale cached storage credentials after the host slept. Restarted Polaris (while two starrocks_audit Spark runs were active; they recovered). Then bronze committed (10:14Z, 326 records) and silver merges committed (10:50Z), each reported as commit reports by srv-audit-writer (engine spark), plus scan reports. Wrote construction/build-and-test/ (build, unit, integration, performance, security instructions and summary); limitations.md gains the stale-credentials entry. Verification complete."
+**Context**: CONSTRUCTION - Build and Test complete; next Deploy handoff.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
