@@ -16,7 +16,7 @@ The product bootstrap also creates Spark smoke tables for `default` across produ
 ## Components
 
 - **Keycloak** provides the `lakehouse` OIDC realm, four groups per data product plus `role-platform-admin`, five bootstrap users, one writer user per product, the `lakehouse-writer` workload client, the `srv-starrocks` catalog service account, and browser-login clients for JupyterHub, Airflow, the RustFS console, and Jenkins. Users and passwords are stored in the LDAP directory through the writable `lakehouse-ldap` provider; groups stay in Keycloak. See `functional-design/lakehouse-product-access.md`.
-- **LDAP directory** (`ldap`, OpenLDAP 2.6.8 from pinned Alpine 3.22 packages, `infra/ldap/`):
+- **LDAP directory** (`ldap`, OpenLDAP 2.6.8 from Alpine 3.22 packages pinned to the 2.6.8 series, `infra/ldap/`; images built here never pin an exact Alpine revision, see the [APK Version Pins intent archive](../../archive/20261130-apk-version-pins/intent-summary.md)):
   - **Holds**: the users and passwords shared by Keycloak and StarRocks.
   - **Access**: LDAPS only (636) plus a local `ldapi` socket for the healthcheck, Argon2 password hashes, no host port, on the `core` network only.
   - **Tree**: `dc=lakehouse,dc=local`, with `ou=people` (users, `uid` = username) and `ou=services` (`cn=keycloak`, the only identity allowed to write `ou=people`).
