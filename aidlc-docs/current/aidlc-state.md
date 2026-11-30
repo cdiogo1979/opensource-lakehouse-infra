@@ -57,11 +57,13 @@
 <!-- intent-lifecycle:start -->
 ```json
 {
+  "archive": "aidlc-docs/archive/20261126-polaris-audit-capture",
   "current_stage": "DEPLOY - Deploy",
   "intent_id": "20261126-polaris-audit-capture",
   "name": "Polaris Audit Capture",
   "previous_intent": "aidlc-docs/archive/20261125-starrocks-audit-capture",
-  "status": "VERIFICATION_COMPLETE"
+  "status": "CLOSED",
+  "summary": "aidlc-docs/archive/20261126-polaris-audit-capture/intent-summary.md"
 }
 ```
 <!-- intent-lifecycle:end -->

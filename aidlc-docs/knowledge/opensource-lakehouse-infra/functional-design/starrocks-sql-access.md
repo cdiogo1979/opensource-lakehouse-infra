@@ -94,6 +94,14 @@ Current since 2026-11-26 ([StarRocks Audit Capture intent archive](../../../arch
 - **Order and failure**: after the root password, BE and LDAP login, before the role grants; a failure prints `ERROR: StarRocks audit capture not set up: ...` and the bootstrap continues; nothing is installed from an unverified package. `audit_capture.py --status` (used by `lakehouse.sh status`) prints the plugin state and the newest row's age.
 - **Masking**: StarRocks itself masks `IDENTIFIED BY` values in its audit log (`'***'`), so the loader's password never reaches the table (verified 2026-11-26).
 
+## Polaris audit catalog (`infra/starrocks/polaris_audit_catalog.py`)
+
+Current since 2026-11-30 ([Polaris Audit Capture intent archive](../../../archive/20261126-polaris-audit-capture/intent-summary.md)).
+- **Catalog** `polaris_audit` (`type=jdbc`): user `polaris_audit_reader`, `jdbc_uri=jdbc:postgresql://polaris-db:5432/polaris?sslmode=verify-full&sslrootcert=/run/certs/polaris-db-ca.crt`, `driver_url=file:///opt/lakehouse/drivers/postgresql-42.7.14.jar`, `driver_class=org.postgresql.Driver`. The driver directory and the `polaris-db` CA are mounted read-only at the same paths in the FE and the BE (the BE runs the scans); both reach `polaris-db` on the internal network `polaris-audit`.
+- **Lifecycle**: the jar's SHA-256 must equal `drivers/postgresql.lock` before any change; the catalog is created when missing and recreated when a non-secret property or the fingerprint `sha256(catalog, password, driver hash)` in `.runtime/state/polaris-audit-catalog.sha256` changes (`SHOW CREATE CATALOG` omits the password). Runs in runtime and full bootstraps after the audit capture; a failure prints `ERROR: StarRocks catalog polaris_audit not set up: …` and the bootstrap continues. After a create or recreate in a runtime run, the role grants are applied right away when the product files load.
+- **Grants**: `platform_sources.polaris_audit: read` gives the product role `USAGE ON CATALOG polaris_audit` and `SELECT ON ALL TABLES IN DATABASE audit_export` (a JDBC catalog needs both); grants on a missing catalog are skipped with a warning. Polaris's own schema stays unreadable (the login has no grant there).
+- **Status**: `polaris_audit_catalog.py --status` prints whether the catalog exists.
+
 ## Opt-out and failure behavior
 - **`STARROCKS_ENABLED=false`** (environment or `.env`; case-insensitive): start, status, and stop leave out the StarRocks file. Both scripts print a notice and exit 0. The scheduled cycle skips StarRocks.
 - **Enabled but unreachable**: the product bootstrap and on-demand reconcile fail with exit 1. The scheduled cycle logs the failure and retries.

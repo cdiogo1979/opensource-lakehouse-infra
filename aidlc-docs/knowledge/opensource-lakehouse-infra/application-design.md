@@ -21,8 +21,8 @@ The product bootstrap also creates Spark smoke tables for `default` across produ
   - **Access**: LDAPS only (636) plus a local `ldapi` socket for the healthcheck, Argon2 password hashes, no host port, on the `core` network only.
   - **Tree**: `dc=lakehouse,dc=local`, with `ou=people` (users, `uid` = username) and `ou=services` (`cn=keycloak`, the only identity allowed to write `ou=people`).
   - **Seeding**: an empty volume is seeded once, and the Keycloak bind hash is refreshed from its protected file at every start.
-- **Apache Polaris** provides Iceberg REST and management APIs, catalogs, namespaces, principal roles, grants, and scoped RustFS credential vending.
-- **PostgreSQL** stores Keycloak and Polaris state in separate databases and named volumes.
+- **Apache Polaris** provides Iceberg REST and management APIs, catalogs, namespaces, principal roles, grants, and scoped RustFS credential vending. It persists its catalog events and the Iceberg scan and commit reports for the audit data product (see [Polaris audit capture](#polaris-audit-capture)).
+- **PostgreSQL** stores Keycloak and Polaris state in separate databases and named volumes. `polaris-db` serves TLS (own CA) and admits the audit export logins only over TLS.
 - **RustFS** (1.0.4) provides S3-compatible storage: three environment buckets per data product. Bootstrap creates missing resources and preserves existing objects. Its console accepts Keycloak OIDC sign-in, with root static keys kept as break-glass. Each bucket also has a checkpoint user `ckpt-<bucket>` limited to its `checkpoints/` prefix (see [Streaming checkpoints](#streaming-checkpoints)).
 - **Host scripts** (`scripts/`): the entry points `lakehouse.sh` (start, status, stop, reset, StarRocks reconcile, Airflow commands) and `bootstrap-default-product.sh`, plus helpers grouped by purpose in `setup/`, `bootstrap/`, `operations/`, `clients/`, and `verify/`. `operations/` holds the operator commands `create-data-product.sh`, `remove-data-product.sh`, and `create-user.sh` (see [Data products](#data-products)).
 - **Data product model** (`infra/products/`): `data_products.py` loads and validates the product files and derives names. `template.yaml` is the `--init` template, `render_jenkins.py` renders the Jenkins configuration, product folders and jobs, and `product-cli.py` holds the operator helpers. Every component reads the files through this module.
@@ -218,7 +218,7 @@ One Compose project, `lakehouse-local`, split into module files. Resource names 
 
 | File | Services | Selected by |
 |---|---|---|
-| `compose.core.yml` | keycloak-db, keycloak, ldap, polaris-db, polaris-schema-init, polaris, polaris-group-reconciler, rustfs; networks core, data-access, rustfs-identity | always |
+| `compose.core.yml` | keycloak-db, keycloak, ldap, polaris-db, polaris-schema-init, polaris-audit-export-init, polaris-audit-purge, polaris, polaris-group-reconciler, rustfs; networks core, data-access, rustfs-identity, polaris-audit (internal: polaris-db, joined by the StarRocks FE and BE) | always |
 | `compose.jupyter.yml` | jupyterhub; network jupyter-user; volume jupyterhub-state | `JUPYTER_ENABLED` (default true) |
 | `compose.jenkins.yml` | jenkins; volume jenkins-home | `JENKINS_ENABLED` (default true) |
 | `compose.starrocks.yml` | starrocks-fe, starrocks-be; network starrocks | `STARROCKS_ENABLED` (default true) |
@@ -233,12 +233,13 @@ One Compose project, `lakehouse-local`, split into module files. Resource names 
 **Start.** `scripts/lakehouse.sh start`:
 1. creates only missing protected runtime credentials (`scripts/setup/prepare-runtime.py`), including the LDAP admin and bind passwords, the Hub maintenance token, the LDAP and StarRocks TLS material, and Keycloak's `truststore-paths`; builds the shared Spark runtime image
 2. if Jupyter is enabled: prepares the Hub broker certificates, checks the user subnet and credentials, and builds the Hub and single-user images
-3. starts the core databases, RustFS, and `ldap` (built from `infra/ldap/`), runs the Polaris schema initialization, then starts Keycloak (which waits for `ldap` and trusts its CA) and Polaris, and waits for health
+3. starts the core databases (`polaris-db` with TLS), RustFS, and `ldap` (built from `infra/ldap/`), runs the Polaris schema initialization, then starts Keycloak (which waits for `ldap` and trusts its CA) and Polaris (recreated when its generated properties changed), and waits for health
 4. runs the Keycloak realm bootstrap:
    - it first ensures and tests the `lakehouse-ldap` provider, so every user created afterwards lands in LDAP
    - it creates `role-platform-admin`, every product's groups (from `data-products/`), the clients, and any missing bootstrap users
    - it gives `role-platform-admin` the `lakehouse` realm's `realm-admin` role, and never changes an existing user
-5. starts each enabled module (JupyterHub, Jenkins, StarRocks with its TLS material and runtime bootstrap), and prints a notice for each disabled one
+5. runs the Polaris audit export bootstrap (`polaris-audit-export-init`; a failure warns) and starts `polaris-audit-purge`
+6. starts each enabled module (JupyterHub, Jenkins, StarRocks with its TLS material and runtime bootstrap, including the catalog `polaris_audit`), and prints a notice for each disabled one
 
 **Product bootstrap.** `scripts/bootstrap-default-product.sh` provisions provider resources and grants for **every** product file (`default` first), then records the applied names:
 1. reruns `start` and the realm bootstrap, then `scripts/bootstrap/bootstrap-users.sh`, which resets the five bootstrap users to their default password and single group
@@ -253,7 +254,7 @@ Reruns preserve bucket objects and do not duplicate smoke rows. The realm and po
 **Reset.** `scripts/lakehouse.sh reset` (`scripts/operations/reset-lakehouse.py`) deletes all local platform state:
 - `lakehouse-local` containers, plus Jupyter user servers and Airflow Spark runs by runtime-role label
 - the nine data volumes (including StarRocks and `ldap-data`) and the `lakehouse-jupyter-home-*` volumes
-- the seven networks (including `lakehouse-local_starrocks`)
+- the eight networks (including `lakehouse-local_starrocks` and `lakehouse-local_polaris-audit`)
 - `.runtime/credentials`, `.runtime/container-mounts`, `.runtime/airflow-dag-bundles`, and `.runtime/state` (the applied product names)
 
 It lists what it will delete first. The product files in `data-products/` are kept, and the rebuild recreates every product with empty buckets. It needs the typed word `reset`, or `--yes`, and `--dry-run` only lists. A path guard refuses symlinks and other paths. Images, other projects, other `.runtime` entries such as `backups`, and anything outside the repository are kept. It is irreversible, and a rebuild is `bootstrap-default-product.sh`.
@@ -312,6 +313,15 @@ Since 2026-11-26 ([StarRocks Audit Capture intent archive](../../archive/2026112
 - **Connections for workload code**: `lakehouse_starrocks.connect()` (PyMySQL, in the lock) over TLS verified with the StarRocks CA: in Airflow runs as the product writer with the run's token (renewed through `POST /v1/runs/token`), in Jupyter as the signed-in user's Keycloak username with a `getpass` password. The DAG factory mounts the CA into run containers and sets `LAKEHOUSE_STARROCKS_HOST`, `_PORT`, `_CA`, `_USER`; the JupyterHub spawner mounts the CA (checked through the Hub's own read-only copy) and sets the same variables, the user from the validated `preferred_username` (JupyterHub's own user name is the Keycloak ID).
 - **Start order**: `.runtime/starrocks-audit` is created before StarRocks starts, and the StarRocks certificates before JupyterHub (the Hub mounts the CA; Docker would otherwise create a directory in its place).
 - **Verified 2026-11-26**: plugin installed and idempotent; rows within a minute including logins; the loader's password change captured masked by StarRocks (`IDENTIFIED BY '***'`); grants only for the audit product's owner, developer and writer; the audit product's uat loads through the writer's token login; Jupyter password login.
+
+## Polaris audit capture
+
+Since 2026-11-30 ([Polaris Audit Capture intent archive](../../archive/20261126-polaris-audit-capture/intent-summary.md)). Design: `functional-design/polaris-audit-export.md`.
+- **Capture**: `prepare-runtime.py` merges the managed keys of `infra/polaris/polaris_audit_events.py` into Polaris's properties: listener `persistence-in-memory-buffer` (5 s / 5 events), an allowlist of every Polaris 1.8.0 event type except `CHECK_EXISTS_TABLE` (147 of 149), `config_response` dropped, reporter `persisting`. `lakehouse_spark` leaves Iceberg's REST metrics reporting on, so Spark sends scan and commit reports; StarRocks' catalogs send scan reports as `service-account-srv-starrocks`.
+- **Exposure**: `polaris-audit-export-init` (one-shot, every start) creates the logins `polaris_audit_reader` (read-only, three views) and `polaris_audit_purge` (`DELETE` on the three source tables) and the schema `audit_export` with `polaris_events`, `polaris_scan_reports`, `polaris_commit_reports` (realm `lakehouse`, names resolved, `jsonb` as text), in one transaction. StarRocks reads them through the JDBC catalog `polaris_audit` (vendored PostgreSQL JDBC 42.7.14, SHA-256 locked, `verify-full`), granted by `platform_sources.polaris_audit` (`USAGE` on the catalog and `SELECT` on `audit_export`).
+- **Retention**: `polaris-audit-purge` deletes rows older than 30 days hourly, in bounded batches, over TLS; `status` shows it as `audit-purge`.
+- **Upgrades**: the views block Polaris schema migrations: drop `audit_export` before upgrading Polaris, and refresh the event-type allowlist from the new image.
+- **Verified 2026-11-27/30**: TLS required for the new logins; filter and grants; purge; Spark commit and scan reports; the audit product's uat and production loads. Incidents during the deploy (recorded in the archive): a wrong allowlist key stopped Polaris for 7 minutes; a core-only Compose command recreated `polaris-db` without a module network (hence the core-defined `polaris-audit` network); stale storage credentials after the host slept (restart Polaris; in `limitations.md`).
 
 ## Verification status and known limits
 
