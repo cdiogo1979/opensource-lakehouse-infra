@@ -37,7 +37,7 @@ def test_the_full_volume_and_network_lists_cover_every_v2_store():
         "keycloak-db-data", "polaris-db-data", "rustfs-data", "ldap-data", "jupyterhub-state", "jenkins-home", "airflow-postgres-data",
         "starrocks-fe-meta", "starrocks-be-storage")}
     assert set(reset.NETWORKS) == {f"lakehouse-local_{n}" for n in (
-        "core", "jupyter-user", "data-access", "rustfs-identity", "airflow-internal", "airflow-spark", "starrocks", "polaris-audit")}
+        "core", "jupyter-user", "data-access", "rustfs-identity", "airflow-internal", "airflow-spark", "starrocks", "polaris-audit", "airflow-audit")}
 
 
 def test_directory_guard_refuses_anything_but_the_generated_runtime_directories(tmp_path):

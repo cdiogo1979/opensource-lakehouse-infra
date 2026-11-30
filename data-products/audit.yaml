@@ -62,9 +62,13 @@ repo:
 # commit reports (30 days), which the Polaris bronze task pulls (requirement FR-6.2 of the
 # audit product's intent 20261126-polaris-catalog-audit). Analysts get none: the events name
 # every principal and table, and scan filters may hold literal values.
+# airflow_audit is the StarRocks catalog over Airflow's DAG runs, task instances and tries,
+# and audit log, which the Airflow bronze task pulls (audit product intent
+# 20261130-airflow-job-audit). Analysts get none: run arguments are exposed as triggered.
 platform_sources:
   starrocks_audit: {owner: read, developer: read, analyst: none, writer: read}
   polaris_audit: {owner: read, developer: read, analyst: none, writer: read}
+  airflow_audit: {owner: read, developer: read, analyst: none, writer: read}
 # Service user for the product's workloads; its password file is written when
 # the user is created (default password ChangeM3!) and never reset afterwards.
 writer_user:

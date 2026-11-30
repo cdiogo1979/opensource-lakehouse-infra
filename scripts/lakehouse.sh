@@ -79,11 +79,11 @@ show_status() {
   # Polaris audit purge (hourly; unhealthy means no run succeeded lately) and the export views.
   state="$(docker inspect --format '{{.State.Status}}{{if .State.Health}} ({{.State.Health.Status}}){{end}}' lakehouse-local-polaris-audit-purge-1 2>/dev/null || true)"
   printf '%-16s %s\n' "audit-purge" "${state:-not created}"
-  # StarRocks audit capture (AuditLoader plugin and staging table) and the Polaris audit catalog;
-  # silent when StarRocks is off or down.
+  # StarRocks audit capture (AuditLoader plugin and staging table) and the audit catalogs
+  # (polaris_audit, airflow_audit); silent when StarRocks is off or down.
   if [[ "$STARROCKS_ENABLED" == true && "$(service_state starrocks-fe)" == healthy ]]; then
     python3 infra/starrocks/audit_capture.py --status 2>/dev/null || true
-    python3 infra/starrocks/polaris_audit_catalog.py --status 2>/dev/null || true
+    python3 infra/starrocks/audit_catalogs.py --status 2>/dev/null || true
   fi
 }
 
@@ -257,6 +257,25 @@ wait_for_airflow_services() {
   done
 }
 
+# Airflow audit export (intent 20261130-airflow-audit-exposure, AR-14): `drop` before airflow-init
+# migrates (views over Airflow's tables can block an upgrade's migration), `apply` after it.
+# A failure warns and start-airflow continues: Airflow is unaffected, and the audit product's
+# Airflow bronze fails visibly until the next start-airflow.
+airflow_audit_export() {
+  local mode="$1"
+  if ! "${AIRFLOW_COMPOSE[@]}" --profile airflow-audit-export run --rm airflow-audit-export-init "$mode"; then
+    echo "WARNING: Airflow audit export (${mode}) failed; the audit product's Airflow source is unavailable (see the output above)." >&2
+  fi
+}
+
+show_airflow_audit_export_status() {
+  local container views
+  container="$("${AIRFLOW_COMPOSE[@]}" ps -q airflow-postgres)"
+  [[ -n "$container" ]] || return 0
+  views="$(docker exec "$container" psql -U airflow -d airflow -Atc "SELECT count(*) FROM information_schema.views WHERE table_schema = 'audit_export'" 2>/dev/null || true)"
+  printf '%-24s %s\n' "audit-export" "views ${views:-?}/4"
+}
+
 start_airflow() {
   require_tools
   if ! [[ "$TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
@@ -285,11 +304,17 @@ start_airflow() {
   python3 infra/keycloak/bootstrap-realm.py \
     --airflow-secret-file .runtime/credentials/keycloak-airflow-client-secret
   docker build -t local/lakehouse-spark-runtime:3.5.9_1.10.2 -f infra/spark-runtime/Dockerfile .
+  # Airflow's database first (with TLS for the audit login), and the audit views dropped
+  # before airflow-init migrates; they are re-created below.
+  "${AIRFLOW_COMPOSE[@]}" up -d airflow-postgres
+  wait_for_airflow_services airflow-postgres
+  airflow_audit_export drop
   "${AIRFLOW_COMPOSE[@]}" up --build -d airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-token-broker
   if [[ "$fingerprint" != "$recorded" ]]; then
     "${AIRFLOW_COMPOSE[@]}" up -d --no-deps --force-recreate airflow-token-broker
   fi
   wait_for_airflow_services airflow-postgres airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-token-broker
+  airflow_audit_export apply
   AIRFLOW_DAG_VERIFY_TIMEOUT_SECONDS="$TIMEOUT_SECONDS" bash scripts/verify/airflow-dags.sh
   python3 scripts/setup/airflow-bundle-state.py record "$fingerprint"
   echo "Airflow is ready at http://127.0.0.1:${AIRFLOW_HOST_PORT}; each data product's production and UAT Bundles are registered (no DAG was run)."
@@ -306,6 +331,7 @@ case "${1:-}" in
     require_tools
     prepare_airflow_environment
     show_airflow_status
+    show_airflow_audit_export_status
     ;;
   stop-airflow)
     require_tools

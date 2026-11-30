@@ -271,6 +271,13 @@ networks:
     name: lakehouse-local_polaris-audit
     driver: bridge
     internal: true
+  # airflow-postgres and the StarRocks FE and BE only (the catalog airflow_audit, intent
+  # 20261130-airflow-audit-exposure): defined here, like polaris-audit, so it exists whichever
+  # module files a Compose command passes.
+  airflow-audit:
+    name: lakehouse-local_airflow-audit
+    driver: bridge
+    internal: true
 
 volumes:
   keycloak-db-data:

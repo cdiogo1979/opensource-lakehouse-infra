@@ -28,7 +28,7 @@ from typing import Literal
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import starrocks_common as sr  # noqa: E402
 import audit_capture  # noqa: E402
-import polaris_audit_catalog  # noqa: E402
+import audit_catalogs  # noqa: E402
 
 BACKEND = ("starrocks-be", 9050)
 CREDENTIAL_KEY = "iceberg.catalog.oauth2.credential"
@@ -139,13 +139,12 @@ def _audit_grants(role: str) -> set[Grant]:
     return {Grant(role, "SELECT", sr.INTERNAL_CATALOG, f"TABLE {audit_capture.QUALIFIED_TABLE}")}
 
 
-def _polaris_audit_grants(role: str) -> set[Grant]:
-    """BR-21: USAGE on the JDBC catalog polaris_audit and SELECT on its audit_export views (a JDBC
+def _audit_catalog_grants(role: str, catalog: str) -> set[Grant]:
+    """BR-21, AR-13: USAGE on a JDBC audit catalog and SELECT on its audit_export views (a JDBC
     catalog needs both; verified 2026-11-26) for a role whose product reads it."""
-    catalog = polaris_audit_catalog.CATALOG
     return {
         Grant(role, "USAGE", catalog, "CATALOG"),
-        Grant(role, "SELECT", catalog, f"ALL TABLES IN DATABASE {polaris_audit_catalog.EXPORT_DATABASE}"),
+        Grant(role, "SELECT", catalog, f"ALL TABLES IN DATABASE {audit_catalogs.EXPORT_DATABASE}"),
     }
 
 
@@ -153,8 +152,9 @@ def role_grants(model: sr.Model | None = None) -> set[Grant]:
     grants: set[Grant] = set()
     for role in (model or sr.MODEL).audit_readers:
         grants |= _audit_grants(role)
-    for role in (model or sr.MODEL).polaris_audit_readers:
-        grants |= _polaris_audit_grants(role)
+    for catalog, roles in (model or sr.MODEL).catalog_readers.items():
+        for role in roles:
+            grants |= _audit_catalog_grants(role, catalog)
     for scope in (model or sr.MODEL).scopes:
         grants |= _catalog_grants(scope.role, scope.catalog, scope.level, scope.database)
         if scope.mv_database:
@@ -328,10 +328,11 @@ def ensure_mv_databases(runner: sr.SqlRunner, dry_run: bool, model: sr.Model | N
 def ensure_roles(runner: sr.SqlRunner, dry_run: bool, model: sr.Model | None = None) -> None:
     model = model or sr.MODEL
     desired = role_grants(model)
-    if any(g.catalog == polaris_audit_catalog.CATALOG for g in desired) and not polaris_audit_catalog.catalog_exists(runner):
-        # The catalog step failed or hasn't run (BR-22): grant the rest; the next bootstrap adds these.
-        desired = {g for g in desired if g.catalog != polaris_audit_catalog.CATALOG}
-        print(f"WARNING: StarRocks catalog {polaris_audit_catalog.CATALOG} is missing; its grants are skipped.")
+    for spec in audit_catalogs.SPECS:
+        if any(g.catalog == spec.name for g in desired) and not audit_catalogs.catalog_exists(runner, spec):
+            # The catalog step failed or hasn't run (BR-22, AR-15): grant the rest; the next bootstrap adds these.
+            desired = {g for g in desired if g.catalog != spec.name}
+            print(f"WARNING: StarRocks catalog {spec.name} is missing; its grants are skipped.")
     current: set[Grant] = set()
     unknown: list[str] = []
     existing = {row.get("Name") or row.get("RoleName") or "" for row in runner.query("SHOW ROLES;", "list roles")}
@@ -452,15 +453,19 @@ def main(argv: list[str] | None = None) -> int:
                 print("StarRocks audit capture: " + ", ".join(f"{key} {value}" for key, value in sorted(report.items())) + ".")
             except sr.StarRocksError as error:
                 print(f"ERROR: StarRocks audit capture not set up: {error}", file=sys.stderr)
-            # The Polaris audit catalog: also non-fatal (BR-22). A created or recreated catalog has
-            # no grants, so they are applied right away when the product files load (BR-20).
-            try:
-                outcome = polaris_audit_catalog.ensure_catalog(runner, dry_run=args.dry_run)
-                print(f"StarRocks catalog {polaris_audit_catalog.CATALOG}: {outcome}.")
-                if args.runtime_only and outcome in ("created", "recreated") and sr.PRODUCT_ERROR is None:
-                    ensure_roles(runner, args.dry_run)
-            except sr.StarRocksError as error:
-                print(f"ERROR: StarRocks catalog {polaris_audit_catalog.CATALOG} not set up: {error}", file=sys.stderr)
+            # The audit catalogs (polaris_audit, airflow_audit): each non-fatal, and one's failure
+            # never stops the other (BR-22, AR-15). A created or recreated catalog has no grants, so
+            # they are applied right away when the product files load (BR-20).
+            changed = False
+            for spec in audit_catalogs.SPECS:
+                try:
+                    outcome = audit_catalogs.ensure_catalog(runner, spec, dry_run=args.dry_run)
+                    print(f"StarRocks catalog {spec.name}: {outcome}.")
+                    changed = changed or outcome in ("created", "recreated")
+                except sr.StarRocksError as error:
+                    print(f"ERROR: StarRocks catalog {spec.name} not set up: {error}", file=sys.stderr)
+            if args.runtime_only and changed and sr.PRODUCT_ERROR is None:
+                ensure_roles(runner, args.dry_run)
         if args.runtime_only:
             return 0
         if args.inventory:

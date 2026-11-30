@@ -49,15 +49,41 @@ services:
       POSTGRES_USER: airflow
       POSTGRES_PASSWORD_FILE: /run/secrets/airflow_postgres_password
     secrets: [airflow_postgres_password]
+    # TLS for the audit export login (intent 20261130-airflow-audit-exposure): the entrypoint
+    # stages the certificate for Postgres and starts it with ssl=on and the repository's pg_hba.conf.
+    entrypoint: [/bin/sh, /opt/lakehouse/airflow-postgres-entrypoint.sh]
     volumes:
       - airflow-postgres-data:/var/lib/postgresql/data
-    networks: [airflow-internal]
+      - ./infra/airflow/airflow-postgres-entrypoint.sh:/opt/lakehouse/airflow-postgres-entrypoint.sh:ro
+      - ./infra/airflow/pg_hba.conf:/opt/lakehouse/pg_hba.conf:ro
+      - ./.runtime/credentials/airflow-db-server.crt:/run/secrets/airflow_db_server_crt:ro
+      - ./.runtime/credentials/airflow-db-server-key.pem:/run/secrets/airflow_db_server_key:ro
+    # airflow-audit (defined in compose.core.yml): reached only by the StarRocks FE and BE.
+    networks: [airflow-internal, airflow-audit]
     healthcheck:
       test: [CMD-SHELL, pg_isready -U airflow -d airflow]
       interval: 5s
       timeout: 3s
       retries: 20
     restart: on-failure:3
+
+  # Audit export (intent 20261130-airflow-audit-exposure): `drop` before airflow-init (an
+  # Airflow upgrade can then migrate the tables the views use), `apply` after it (login
+  # airflow_audit_reader, schema audit_export and its four read-only views). Run by
+  # lakehouse.sh start-airflow with `run --rm`, so every run mounts the current files.
+  airflow-audit-export-init:
+    image: postgres:17.11-alpine3.24@sha256:1bcc18d81671b02906296aad470ec9778a6b71016ce953092024b680bad007b0
+    profiles: [airflow-audit-export]
+    entrypoint: [/bin/sh, /opt/lakehouse/audit-export-init.sh]
+    command: [apply]
+    volumes:
+      - ./infra/airflow/audit-export-init.sh:/opt/lakehouse/audit-export-init.sh:ro
+      - ./infra/airflow/audit-export.sql:/opt/lakehouse/audit-export.sql:ro
+      - ./infra/airflow/audit-export-drop.sql:/opt/lakehouse/audit-export-drop.sql:ro
+      - ./.runtime/credentials/airflow-audit-pgpass:/run/airflow/pgpass:ro
+      - ./.runtime/credentials/airflow-audit-reader-password:/run/secrets/airflow_audit_reader_password:ro
+    networks: [airflow-internal]
+    restart: "no"
 
   airflow-init:
     <<: *airflow-common

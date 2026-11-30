@@ -20,8 +20,8 @@ def test_only_the_fe_publishes_ports_and_only_on_loopback():
 
 
 def test_networks_volumes_and_limits():
-    assert "networks: [core, data-access, starrocks, polaris-audit]" in COMPOSE
-    assert "networks: [data-access, starrocks, polaris-audit]" in COMPOSE
+    assert "networks: [core, data-access, starrocks, polaris-audit, airflow-audit]" in COMPOSE
+    assert "networks: [data-access, starrocks, polaris-audit, airflow-audit]" in COMPOSE
     assert "name: lakehouse-local_starrocks" in COMPOSE and "internal: true" in COMPOSE
     assert "starrocks-fe-meta:/opt/starrocks/fe/meta" in COMPOSE and "starrocks-be-storage:/opt/starrocks/be/storage" in COMPOSE
     assert "mem_limit: ${STARROCKS_FE_MEMORY_LIMIT:-2g}" in COMPOSE and "mem_limit: ${STARROCKS_BE_MEMORY_LIMIT:-4g}" in COMPOSE
@@ -38,9 +38,11 @@ def test_no_secrets_in_compose_or_config():
         "- ./.runtime/container-mounts/starrocks-keystore-password:/run/secrets/starrocks_keystore_password:ro",
         "- ./.runtime/container-mounts/ldap-ca.crt:/run/certs/ldap-ca.crt:ro",
         "- ./.runtime/starrocks-audit:/opt/lakehouse/starrocks-audit:ro",
-        # The Polaris audit catalog verifies polaris-db with its CA, on the FE and the BE.
+        # The audit catalogs verify polaris-db and airflow-postgres with their CAs, on the FE and the BE.
         "- ./.runtime/container-mounts/polaris-db-ca.crt:/run/certs/polaris-db-ca.crt:ro",
+        "- ./.runtime/container-mounts/airflow-db-ca.crt:/run/certs/airflow-db-ca.crt:ro",
         "- ./.runtime/container-mounts/polaris-db-ca.crt:/run/certs/polaris-db-ca.crt:ro",
+        "- ./.runtime/container-mounts/airflow-db-ca.crt:/run/certs/airflow-db-ca.crt:ro",
     ]
     for name in ("fe.conf", "be.conf"):
         text = (ROOT / "infra/starrocks/conf" / name).read_text()

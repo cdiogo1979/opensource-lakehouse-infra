@@ -28,7 +28,7 @@ Decisions: Functional Design plan Q1:B (all events except `CHECK_EXISTS_TABLE`),
 `lakehouse_spark.catalog_settings()` no longer sets `rest-metrics-reporting-enabled`; images rebuilt (BR-5).
 
 ## F4 TLS material (K4, U2)
-`prepare-polaris-db-certificates.py`: as the StarRocks script: CA RSA 3072, 1825 days, `CN=Lakehouse Polaris DB CA`; server RSA 2048, 397 days, SAN `DNS:polaris-db`; create missing material once, renew the server certificate when it expires within 30 days, validate chain, SAN and modes on every run (BR-6).
+`prepare-polaris-db-certificates.py` (a wrapper over `postgres_tls.py` since 2026-11-30, shared with `airflow-postgres`; behavior unchanged): as the StarRocks script: CA RSA 3072, 1825 days, `CN=Lakehouse Polaris DB CA`; server RSA 2048, 397 days, SAN `DNS:polaris-db`; create missing material once, renew the server certificate when it expires within 30 days, validate chain, SAN and modes on every run (BR-6).
 
 ## F5 `polaris-db` start (K5, U2)
 `polaris-db-entrypoint.sh`: copy server cert and key into `/var/lib/postgresql/tls/` (owner postgres, key 0600), then `exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=… -c ssl_key_file=… -c ssl_min_protocol_version=TLSv1.2 -c hba_file=/opt/lakehouse/pg_hba.conf` (BR-7, BR-8).
@@ -52,7 +52,7 @@ Health: last success younger than 2 intervals + 600 s.
 
 ## F8 Driver, catalog, grants (K10–K12, U3)
 1. `verify_driver`: read `postgresql.lock` (`file`, `version`, `sha256`, `url`); compute SHA-256 of the jar; mismatch → error, catalog step skipped (BR-18).
-2. `ensure_polaris_audit_catalog`: desired properties (BR-19); `SHOW CATALOGS`; absent → create; present → compare non-secret properties from `SHOW CREATE CATALOG` and the stored fingerprint `sha256(password ‖ driver sha256)` in `.runtime/state/polaris-audit-catalog.sha256`; differ → `DROP CATALOG` + `CREATE`, then the grant step re-applies grants (BR-20).
+2. `audit_catalogs.ensure_catalog(runner, POLARIS)` (generalized 2026-11-30 for `airflow_audit`; Polaris behavior unchanged): desired properties (BR-19); `SHOW CATALOGS`; absent → create; present → compare non-secret properties from `SHOW CREATE CATALOG` and the stored fingerprint `sha256(password ‖ driver sha256)` in `.runtime/state/polaris-audit-catalog.sha256`; differ → `DROP CATALOG` + `CREATE`, then the grant step re-applies grants (BR-20).
 3. Grants: `platform_source_grants` maps `polaris_audit: read` to `USAGE ON CATALOG polaris_audit` and `SELECT ON ALL TABLES IN DATABASE audit_export` for the product role; `plan_grants` applies and revokes (BR-21).
 4. A failure in 1–3 is reported as a warning; the StarRocks bootstrap continues with its other steps (Q3:A, BR-22).
 

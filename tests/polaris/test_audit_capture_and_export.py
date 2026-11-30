@@ -2,13 +2,9 @@
 
 import importlib.util
 import re
-import shutil
-import stat
-import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 import yaml
 from hypothesis import given, settings, strategies as st
 
@@ -25,7 +21,6 @@ def load(name, relative):
 
 
 runtime = load("prepare_runtime_audit", "scripts/setup/prepare-runtime.py")
-certificates = load("prepare_polaris_db_certificates", "scripts/setup/prepare-polaris-db-certificates.py")
 CORE = yaml.safe_load((ROOT / "compose.core.yml").read_text())["services"]
 STARROCKS = yaml.safe_load((ROOT / "compose.starrocks.yml").read_text())["services"]
 EXPORT_SQL = (ROOT / "infra/polaris/audit-export.sql").read_text()
@@ -95,50 +90,7 @@ def test_the_workload_spark_session_reports_to_polaris():
 # --- polaris-db TLS (F4, F5, BR-6 to BR-8) --------------------------------------------------
 
 
-@pytest.fixture
-def material(tmp_path, monkeypatch):
-    if shutil.which("openssl") is None:
-        pytest.skip("openssl not available")
-    credentials, mounts = tmp_path / "credentials", tmp_path / "mounts"
-    paths = {
-        "CREDENTIALS": credentials, "MOUNTS": mounts,
-        "CA_KEY": credentials / "polaris-db-ca-key.pem", "CA_CERT": mounts / "polaris-db-ca.crt",
-        "SERVER_CERT": credentials / "polaris-db-server.crt", "SERVER_KEY": credentials / "polaris-db-server-key.pem",
-    }
-    for name, value in paths.items():
-        monkeypatch.setattr(certificates, name, value)
-    monkeypatch.setattr(certificates, "MATERIALS", (paths["CA_KEY"], paths["CA_CERT"], paths["SERVER_CERT"], paths["SERVER_KEY"]))
-    monkeypatch.setattr(certificates, "PRIVATE", (paths["CA_KEY"], paths["SERVER_KEY"]))
-    return paths
-
-
-def test_certificates_are_created_once_then_validated(material):
-    assert certificates.prepare() == "created"
-    for name in ("CA_KEY", "SERVER_KEY"):
-        assert stat.S_IMODE(material[name].stat().st_mode) == 0o600
-    assert stat.S_IMODE(material["CA_CERT"].stat().st_mode) == 0o644
-    san = subprocess.run(["openssl", "x509", "-in", str(material["SERVER_CERT"]), "-noout", "-ext", "subjectAltName"], capture_output=True, text=True).stdout
-    assert "DNS:polaris-db" in san
-    before = material["SERVER_CERT"].read_bytes()
-    assert certificates.prepare() == "valid" and material["SERVER_CERT"].read_bytes() == before
-
-
-def test_partial_or_unsafe_material_is_refused(material):
-    certificates.prepare()
-    material["SERVER_KEY"].chmod(0o644)
-    with pytest.raises(RuntimeError, match="0600"):
-        certificates.prepare()
-    material["SERVER_KEY"].unlink()
-    with pytest.raises(RuntimeError, match="incomplete"):
-        certificates.prepare()
-
-
-def test_a_certificate_close_to_expiry_is_renewed_from_the_same_ca(material, monkeypatch):
-    certificates.prepare()
-    ca = material["CA_CERT"].read_bytes()
-    monkeypatch.setattr(certificates, "RENEW_SECONDS", 400 * 86400)
-    assert certificates.prepare() == "renewed"
-    assert material["CA_CERT"].read_bytes() == ca
+# The certificate tests are shared with Airflow's database: tests/operations/test_postgres_tls.py.
 
 
 def test_pg_hba_admits_the_audit_logins_only_over_tls_and_keeps_the_rest():
@@ -260,4 +212,4 @@ def test_start_recreates_polaris_on_a_changed_configuration_and_warns_on_export_
     assert "--force-recreate polaris" in restart and "polaris-properties.sha256" in restart
     airflow = LAKEHOUSE[LAKEHOUSE.index("start_airflow() {"):]
     assert "restart_polaris_if_changed" in airflow
-    assert 'printf \'%-16s %s\\n\' "audit-purge"' in LAKEHOUSE and "polaris_audit_catalog.py --status" in LAKEHOUSE
+    assert 'printf \'%-16s %s\\n\' "audit-purge"' in LAKEHOUSE and "audit_catalogs.py --status" in LAKEHOUSE
