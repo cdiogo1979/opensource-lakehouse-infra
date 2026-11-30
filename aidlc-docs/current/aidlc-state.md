@@ -2,59 +2,59 @@
 
 ## Project Information
 - Project Type: Brownfield
-- Start Date: 2026-11-30T12:36:14Z
+- Start Date: 2026-11-30T15:14:00Z
 - Current Stage: DEPLOY - Deploy
-- Intent: Platform support for the audit data product's Airflow source: expose Airflow's DAG runs, task instances, task history and audit log read-only, over TLS, through a StarRocks JDBC catalog `airflow_audit`, with `platform_sources.airflow_audit` grants.
-- Intent ID: 20261130-airflow-audit-exposure
-- Previous Intent: aidlc-docs/archive/20261130-apk-version-pins (closed)
-- Paired intent: opensource-lakehouse-audit-dp `20261130-airflow-job-audit` (Application Design approved; AD-1 is this intent's views contract)
-- Depth: Standard (follows the Polaris audit capture pattern)
+- Intent: Airflow run hygiene, the follow-ups of intent 20261130-airflow-audit-exposure: (1) why the audit product's `starrocks_audit` loads failed nearly every hour from 2026-11-26 to 2026-11-30, (2) idle Spark run containers left behind, (3) Airflow task logs lost when its containers are recreated.
+- Intent ID: 20261130-airflow-run-hygiene
+- Previous Intent: aidlc-docs/archive/20261130-airflow-audit-exposure (closed; PR #7 open)
+- Depth: Minimal (small)
 
 ## Workspace State
-- **Existing Code**: Yes. Branch `airflow-audit-exposure` from main `3154669`.
-- **Reverse Engineering Needed**: No (canonical knowledge current; `functional-design/polaris-audit-export.md` is the pattern).
+- **Existing Code**: Yes. Branch `fix-airflow-run-hygiene` from `close-airflow-audit-exposure` (PR #7 merges first); the checkout's code files are identical to main (only `aidlc-docs/` differ), so the switch rewrote no mounted file.
+- **Reverse Engineering Needed**: No.
 
-### Findings (2026-11-30, live, read-only)
-1. Airflow 3.3.2, metadata DB `airflow-postgres` (postgres 17.11, alembic `d2f4e1b3c5a7`), network `airflow-internal` only, `ssl=off`, image-default `pg_hba.conf` (`host all all all scram-sha-256`), one role `airflow`.
-2. Every AD-1 column exists. Keys: `dag_run.id` (unique `dag_id, run_id`), `task_instance.id` uuid (unique `dag_id, task_id, run_id, map_index`), `task_instance_history.task_instance_id` uuid (unique with `try_number`), `log.id`.
-3. `airflow-init` runs `airflow db migrate` on every `start-airflow`; Airflow has no row purge here (retention unchanged, audit-dp FR-1).
-4. `start` (core, StarRocks) and `start-airflow` are separate commands; the StarRocks FE and BE mount CA files at start, so the Airflow DB CA must exist before StarRocks starts.
+### Findings (2026-11-30, read-only)
+1. **Failed tries of audit DAGs since 2026-11-26: 405.**
+   - 85 ended in Airflow's `heartbeat timeout` (no heartbeat for 300 s; killed), at all hours, consistent with the Mac and the Docker VM sleeping. The Mac sleeps or dark-wakes 190–520 times a day.
+   - 172 were fast (< 1 min) failures of `submit_starrocks_audit_event_fe_brz_load`, from 11-26 08:51 to 11-30 08:47.
+2. **RustFS refused storage credentials** (`ExpiredToken`, `InvalidAccessKeyId`) every day from 11-26 (12–89 a day) until 2026-11-30 08:53:40, and never since. That matches finding 1's fast failures: the Iceberg writes failed on stale or unknown temporary credentials. Polaris was last restarted 11-27 09:44 (errors continued), so a Polaris restart didn't clear it. Something around 08:55–09:00 today did, probably the Polaris rollout's `lakehouse.sh start`. The VM clock is in sync now (+0.04 s); past drift can't be measured.
+3. **Leftover containers:** all seven `airflow-spark-run` containers (`sleep infinity`) belong to runs where `stop_cluster` itself hit a heartbeat timeout mid-cleanup. `stop_cluster` removes the container before revoking the broker run, so only a killed `stop_cluster` (or a scheduler crash) leaks one. Labels carry only the role and the run handle, not the DAG run.
+4. **Task logs:** `/opt/airflow/logs` lives in each container's writable layer (no volume), so recreating the scheduler loses every task log; that's why findings 1–2 can't be traced to error messages.
+5. **Other:** the 11-30 09:50–13:20 `create_cluster` failures were the single-file mount incident (already fixed); 22 `create_cluster` fast failures over the period.
 
 ## Stage Progress
 ### INCEPTION PHASE
 - [x] Workspace Detection
 - [x] Reverse Engineering — SKIP
 - [x] Requirements Analysis — approved 2026-11-30 (`inception/requirements/requirements.md`)
-- [x] User Stories — SKIP (platform plumbing; consumer is the paired product intent)
+- [x] User Stories — SKIP
 - [x] Workflow Planning — `inception/plans/execution-plan.md`
-- [x] Application Design — approved 2026-11-30 (`inception/application-design/`)
-- [x] Units Generation — SKIP (one unit `airflow-audit-exposure`)
+- [x] Application Design — SKIP (small)
+- [x] Units Generation — SKIP
 ### CONSTRUCTION PHASE
-- [x] Functional Design — approved 2026-11-30 (`construction/airflow-audit-exposure/functional-design/`)
+- [x] Functional Design — inside requirements
 - [x] NFR Requirements, NFR Design, Infrastructure Design — SKIP
-- [x] Code Generation — approved 2026-11-30 (`construction/airflow-audit-exposure/code/summary.md`)
-- [x] Build and Test — passed 2026-11-30 (`construction/build-and-test/build-and-test-summary.md`); the audit product's uat and production loads passed
+- [x] Code Generation — `construction/airflow-run-hygiene/code/summary.md`
+- [x] Build and Test — passed 2026-11-30 (`construction/build-and-test/build-and-test-summary.md`)
 ### DEPLOY PHASE
-- [x] Deploy handoff — PR #6 merged 2026-11-30 15:03Z; the running platform already ran this code
+- [ ] Deploy handoff
 
 ## Extension Configuration
 | Extension | Enabled | Decided At |
 |---|---|---|
 | Security Baseline | Yes | Requirements Analysis |
 | Resiliency Baseline | No (PoC) | Requirements Analysis |
-| Property-Based Testing | Partial (pure functions) | Requirements Analysis |
+| Property-Based Testing | No (small) | Requirements Analysis |
 
 ## Intent Lifecycle
 <!-- intent-lifecycle:start -->
 ```json
 {
-  "archive": "aidlc-docs/archive/20261130-airflow-audit-exposure",
   "current_stage": "DEPLOY - Deploy",
-  "intent_id": "20261130-airflow-audit-exposure",
-  "name": "Airflow Audit Exposure",
-  "previous_intent": "aidlc-docs/archive/20261130-apk-version-pins",
-  "status": "CLOSED",
-  "summary": "aidlc-docs/archive/20261130-airflow-audit-exposure/intent-summary.md"
+  "intent_id": "20261130-airflow-run-hygiene",
+  "name": "Airflow Run Hygiene",
+  "previous_intent": "aidlc-docs/archive/20261130-airflow-audit-exposure",
+  "status": "ACTIVE"
 }
 ```
 <!-- intent-lifecycle:end -->

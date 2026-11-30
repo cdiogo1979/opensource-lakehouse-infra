@@ -50,6 +50,16 @@ Every product with a `repo` block gets two Git bundles, `<name>-main` (its `prod
 - **Which writer**: the broker takes the product from the DAG ID, which must start with the bundle name (`default-main-test_environment` writes as `srv-default-writer`). It then asks Airflow, as the read-only user `lakehouse-broker`, which bundle the DAG really comes from, and refuses the run unless that is the product's own bundle. A refused run fails at `create_cluster` with `unknown_product`, `unknown_dag`, or `bundle_mismatch`.
 - **Run length**: a run's broker registration lasts 24 hours; tokens are renewed through it until then.
 
+## Run hygiene
+
+Intent `20261130-airflow-run-hygiene`:
+- **Host sleep**: a task that sends no heartbeat for 30 minutes is failed (`AIRFLOW__SCHEDULER__TASK_INSTANCE_HEARTBEAT_TIMEOUT=1800`; Airflow's default is 5). A task frozen while the Mac or the Docker VM sleeps resumes when it wakes, instead of being killed mid-run.
+- **Leftover Spark containers**:
+  - Each run container is labeled `lakehouse-local.dag-id` and `lakehouse-local.run-id`, besides its role and run handle.
+  - `create_cluster` first removes any run container created more than 24 hours ago (the broker's maximum run lifetime, `AIRFLOW_BROKER_MAX_RUN_SECONDS`), the leftover of a run whose `stop_cluster` was killed.
+  - `airflow-status` shows `spark-run-containers  <n> (<m> older than 24h)`. A leftover's broker registration counts against the broker's 10 active runs until it expires.
+- **Task logs**: `/opt/airflow/logs` is the named volume `airflow-logs` (scheduler, API server, DAG processor, triggerer), so logs survive `start-airflow` recreating the containers. `airflow-log-cleanup` deletes logs older than 30 days once a day; `reset` removes the volume.
+
 ## Workflow files
 
 A product repository declares DAGs in `workflows/<name>.json` and keeps its code in `notebooks/` and its settings in `configs/` (both also used from Jupyter). Its only DAG file is the stub `dags/lakehouse.py`, which calls the platform factory `infra/airflow/lakehouse_dags` (mounted read-only into the dag-processor and the scheduler). The factory builds `<bundle>-<name>` with `create_cluster`, `install_requirements` (the repository's optional root `requirements.txt`; see [Workload Python environment](workload-python.md)), `validate_environment` (the repository's own `config_loader`, run inside the Spark container), one `submit_<task>` per task in `runs_after` order, `stop_cluster`, and `verify_workloads_succeeded`. No repository code runs in the scheduler, which holds the Docker socket and the broker token.
