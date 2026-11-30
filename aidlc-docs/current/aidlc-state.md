@@ -31,9 +31,9 @@
 ### CONSTRUCTION PHASE
 - [x] Functional Design, NFR Requirements, NFR Design, Infrastructure Design — SKIP (no logic, no design change)
 - [x] Code Generation — Dockerfiles (reconciler `mariadb-client~11.8`, LDAP `openldap*~2.6.8`), tests (`test_vulnerability_scan.py` exact-pin check; LDAP and StarRocks contracts), `docs/reference/vulnerability-alerts.md`
-- [ ] Build and Test
+- [x] Build and Test — `construction/build-and-test/build-and-test-summary.md`
 ### DEPLOY PHASE
-- [ ] Deploy handoff
+- [x] Deploy handoff — PR #4 merged; scan green on main
 
 ## Extension Configuration
 | Extension | Enabled | Decided At |
@@ -46,11 +46,13 @@
 <!-- intent-lifecycle:start -->
 ```json
 {
-  "current_stage": "CONSTRUCTION - Code Generation",
+  "archive": "aidlc-docs/archive/20261130-apk-version-pins",
+  "current_stage": "DEPLOY - Deploy",
   "intent_id": "20261130-apk-version-pins",
   "name": "APK Version Pins",
   "previous_intent": "aidlc-docs/archive/20261126-polaris-audit-capture",
-  "status": "ACTIVE"
+  "status": "CLOSED",
+  "summary": "aidlc-docs/archive/20261130-apk-version-pins/intent-summary.md"
 }
 ```
 <!-- intent-lifecycle:end -->
