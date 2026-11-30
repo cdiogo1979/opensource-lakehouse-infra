@@ -218,11 +218,11 @@ One Compose project, `lakehouse-local`, split into module files. Resource names 
 
 | File | Services | Selected by |
 |---|---|---|
-| `compose.core.yml` | keycloak-db, keycloak, ldap, polaris-db, polaris-schema-init, polaris-audit-export-init, polaris-audit-purge, polaris, polaris-group-reconciler, rustfs; networks core, data-access, rustfs-identity, polaris-audit (internal: polaris-db, joined by the StarRocks FE and BE) | always |
+| `compose.core.yml` | keycloak-db, keycloak, ldap, polaris-db, polaris-schema-init, polaris-audit-export-init, polaris-audit-purge, polaris, polaris-group-reconciler, rustfs; networks core, data-access, rustfs-identity, polaris-audit (internal: polaris-db, joined by the StarRocks FE and BE), airflow-audit (internal: airflow-postgres, joined by the StarRocks FE and BE) | always |
 | `compose.jupyter.yml` | jupyterhub; network jupyter-user; volume jupyterhub-state | `JUPYTER_ENABLED` (default true) |
 | `compose.jenkins.yml` | jenkins; volume jenkins-home | `JENKINS_ENABLED` (default true) |
 | `compose.starrocks.yml` | starrocks-fe, starrocks-be; network starrocks | `STARROCKS_ENABLED` (default true) |
-| `compose.airflow.yml` | Airflow and its token broker; networks airflow-internal, airflow-spark | the `start-airflow`, `airflow-status`, and `stop-airflow` commands |
+| `compose.airflow.yml` | Airflow (`airflow-postgres` with TLS), its token broker, the one-shot `airflow-audit-export-init`; networks airflow-internal, airflow-spark | the `start-airflow`, `airflow-status`, and `stop-airflow` commands |
 
 - **One file list**: `scripts/lakehouse.sh` reads the flags from the environment or `.env` (case-insensitive) and builds `COMPOSE` (core plus enabled modules) and `AIRFLOW_COMPOSE` (that plus Airflow) in one place. Every other script passes its files explicitly, and no command relies on a default Compose file.
 - **Reproducible builds**: both entry scripts export `BUILDX_NO_DEFAULT_ATTESTATIONS=1`. With the containerd image store, BuildKit otherwise adds a timestamped attestation, so every cached build gets a new image ID and running containers are recreated on each start.
@@ -239,7 +239,7 @@ One Compose project, `lakehouse-local`, split into module files. Resource names 
    - it creates `role-platform-admin`, every product's groups (from `data-products/`), the clients, and any missing bootstrap users
    - it gives `role-platform-admin` the `lakehouse` realm's `realm-admin` role, and never changes an existing user
 5. runs the Polaris audit export bootstrap (`polaris-audit-export-init`; a failure warns) and starts `polaris-audit-purge`
-6. starts each enabled module (JupyterHub, Jenkins, StarRocks with its TLS material and runtime bootstrap, including the catalog `polaris_audit`), and prints a notice for each disabled one
+6. starts each enabled module (JupyterHub, Jenkins, StarRocks with its TLS material and runtime bootstrap, including the catalogs `polaris_audit` and `airflow_audit`), and prints a notice for each disabled one
 
 **Product bootstrap.** `scripts/bootstrap-default-product.sh` provisions provider resources and grants for **every** product file (`default` first), then records the applied names:
 1. reruns `start` and the realm bootstrap, then `scripts/bootstrap/bootstrap-users.sh`, which resets the five bootstrap users to their default password and single group
@@ -254,7 +254,7 @@ Reruns preserve bucket objects and do not duplicate smoke rows. The realm and po
 **Reset.** `scripts/lakehouse.sh reset` (`scripts/operations/reset-lakehouse.py`) deletes all local platform state:
 - `lakehouse-local` containers, plus Jupyter user servers and Airflow Spark runs by runtime-role label
 - the nine data volumes (including StarRocks and `ldap-data`) and the `lakehouse-jupyter-home-*` volumes
-- the eight networks (including `lakehouse-local_starrocks` and `lakehouse-local_polaris-audit`)
+- the nine networks (including `lakehouse-local_starrocks`, `lakehouse-local_polaris-audit` and `lakehouse-local_airflow-audit`)
 - `.runtime/credentials`, `.runtime/container-mounts`, `.runtime/airflow-dag-bundles`, and `.runtime/state` (the applied product names)
 
 It lists what it will delete first. The product files in `data-products/` are kept, and the rebuild recreates every product with empty buckets. It needs the typed word `reset`, or `--yes`, and `--dry-run` only lists. A path guard refuses symlinks and other paths. Images, other projects, other `.runtime` entries such as `backups`, and anything outside the repository are kept. It is irreversible, and a rebuild is `bootstrap-default-product.sh`.
@@ -263,8 +263,8 @@ It lists what it will delete first. The product files in `data-products/` are ke
 1. prepares Airflow secrets (including the broker's Viewer password) and certificates
 2. stages the product writers and generates and validates the bundle list
 3. additively bootstraps the Keycloak Airflow client and group mapper
-4. builds the Airflow images and starts the control plane (`airflow-init` recreates the `lakehouse-broker` Viewer); recreates the broker when the fingerprint changed
-5. waits for service readiness
+4. starts `airflow-postgres` (TLS) and drops the audit views (`airflow-audit-export-init drop`), then builds the Airflow images and starts the control plane (`airflow-init` migrates and recreates the `lakehouse-broker` Viewer); recreates the broker when the fingerprint changed
+5. waits for service readiness, then re-creates the audit login and views (`airflow-audit-export-init apply`; a failure warns)
 6. waits for DAGs from every product bundle (`scripts/verify/airflow-dags.sh`), warning about DAG IDs without their bundle prefix, without running DAGs
 7. records the fingerprint
 
@@ -322,6 +322,25 @@ Since 2026-11-30 ([Polaris Audit Capture intent archive](../../archive/20261126-
 - **Retention**: `polaris-audit-purge` deletes rows older than 30 days hourly, in bounded batches, over TLS; `status` shows it as `audit-purge`.
 - **Upgrades**: the views block Polaris schema migrations: drop `audit_export` before upgrading Polaris, and refresh the event-type allowlist from the new image.
 - **Verified 2026-11-27/30**: TLS required for the new logins; filter and grants; purge; Spark commit and scan reports; the audit product's uat and production loads. Incidents during the deploy (recorded in the archive): a wrong allowlist key stopped Polaris for 7 minutes; a core-only Compose command recreated `polaris-db` without a module network (hence the core-defined `polaris-audit` network); stale storage credentials after the host slept (restart Polaris; in `limitations.md`).
+
+## Airflow audit exposure
+
+Since 2026-11-30 ([Airflow Audit Exposure intent archive](../../archive/20261130-airflow-audit-exposure/intent-summary.md)). Design: `functional-design/airflow-audit-export.md`.
+- **Exposure**:
+  - `airflow-audit-export-init apply` creates the login `airflow_audit_reader` (read-only; four views; nothing on `public`) and the schema `audit_export`, in one transaction. Its views are `airflow_dag_runs`, `airflow_task_instances`, `airflow_task_instance_history` and `airflow_log`: every row, timestamps in UTC, `jsonb`/uuid as text, `updated_at_ms`/`dttm_ms` for watermarks.
+  - StarRocks reads them through the JDBC catalog `airflow_audit` (same driver and lifecycle as `polaris_audit`, `verify-full`), granted by `platform_sources.airflow_audit`.
+- **Transport**:
+  - `airflow-postgres` serves TLS with its own CA. `infra/airflow/pg_hba.conf` admits the reader only over `hostssl`; Airflow's own connections are unchanged.
+  - The internal network `airflow-audit` (core-defined) is shared only with the StarRocks FE and BE.
+- **Upgrades**: `start-airflow` drops the views before `airflow-init` migrates and re-creates them after (views block a migration that changes a used column; verified on a schema copy).
+- **Retention**: none (Airflow keeps its rows).
+- **Shared code**: `infra/starrocks/audit_catalogs.py` (`CatalogSpec` per catalog) and `scripts/setup/postgres_tls.py` (`TlsTarget` per database) serve both Polaris and Airflow. Polaris properties, fingerprint and files are unchanged (`polaris_audit` stayed `unchanged` live).
+- **Verified 2026-11-30**:
+  - TLS-only reader, `verify-full`, wrong CA refused, read-only, no access to Airflow's tables;
+  - network members; StarRocks types and counts; grants only to the audit product's owner, developer and writer;
+  - status lines; audit loads after the change.
+
+  Incident during Build and Test: branch switches while the platform ran broke single-file mounts (audit runs failed 09:50–13:20Z, Polaris purge failed); the containers were recreated (recorded in the archive).
 
 ## Verification status and known limits
 

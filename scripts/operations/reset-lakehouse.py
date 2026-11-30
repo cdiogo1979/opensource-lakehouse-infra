@@ -27,7 +27,7 @@ VOLUMES = tuple(f"{PROJECT}_{name}" for name in (
 ))
 VOLUME_PREFIXES = ("lakehouse-jupyter-home-",)
 NETWORKS = tuple(f"{PROJECT}_{name}" for name in (
-    "core", "jupyter-user", "data-access", "rustfs-identity", "airflow-internal", "airflow-spark", "starrocks", "polaris-audit",
+    "core", "jupyter-user", "data-access", "rustfs-identity", "airflow-internal", "airflow-spark", "starrocks", "polaris-audit", "airflow-audit",
 ))
 RUNTIME_ROLES = ("jupyter-user-server", "airflow-spark-run")
 # state: the data products' applied names, void once their objects are deleted.

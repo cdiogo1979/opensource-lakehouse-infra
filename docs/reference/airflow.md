@@ -7,6 +7,33 @@ Reference: scheduled Spark workloads built from each product repository. Back to
 - **Start and stop**: start it with `./scripts/lakehouse.sh start-airflow`. Use `airflow-status` and `stop-airflow` to check and stop it.
 - **Sign-in**: the UI at <http://127.0.0.1:8085> uses Keycloak sign-in. Roles come from each product file's `apps.airflow`, read at every sign-in, and apply to the whole Airflow. The local FAB login is for recovery only and is limited to `AIRFLOW_ADMIN_USERNAME`.
 
+## Audit exposure
+
+The audit data product reads Airflow's DAG runs, task instances and their earlier tries, and audit log through the StarRocks catalog `airflow_audit` (intent `20261130-airflow-audit-exposure`).
+
+- **What is exposed**:
+  - `start-airflow` runs `airflow-audit-export-init` (`infra/airflow/audit-export.sql`). It creates the login `airflow_audit_reader` and the schema `audit_export` in Airflow's database, with four read-only views:
+    - `airflow_dag_runs` (`dag_run`);
+    - `airflow_task_instances` (`task_instance`);
+    - `airflow_task_instance_history` (`task_instance_history`);
+    - `airflow_log` (`log`).
+  - The views hold every row, for every product's DAGs. Timestamps are in UTC, `conf` and ids are text, and `updated_at_ms` / `dttm_ms` (epoch milliseconds) serve as the product's watermark. Airflow's internal and binary columns are left out.
+- **TLS**:
+  - `airflow-postgres` serves TLS with its own CA (`scripts/setup/prepare-airflow-db-certificates.py`, run by `prepare-runtime.py`).
+  - `infra/airflow/pg_hba.conf` admits `airflow_audit_reader` only over TLS ([Security](../security.md#5-transport-and-network)).
+  - Airflow's own connections keep their rule (they negotiate TLS without verifying the server).
+- **Network**: `airflow-postgres` also joins the internal network `airflow-audit` (defined in `compose.core.yml`), shared only with the StarRocks FE and BE.
+- **Upgrades need no manual step**: `start-airflow` runs the following, and `airflow-status` shows `audit-export  views 4/4`:
+  1. start `airflow-postgres`;
+  2. drop `audit_export` (mode `drop`);
+  3. start the rest (`airflow-init` migrates);
+  4. re-create the views (mode `apply`).
+
+  The views are absent for about a minute per `start-airflow`; an audit bronze run in that window fails, and the next one catches up. A failure prints `WARNING: Airflow audit export (...) failed` and `start-airflow` continues.
+- **After an upgrade that changes a column the views use**, `apply` fails with a warning until `audit-export.sql` is updated. The audit product's views contract (AD-1 of its intent `20261130-airflow-job-audit`) changes with it.
+- **Who reads it**: product roles with `platform_sources.airflow_audit: read` ([Data products](data-products.md#platform-sources), [StarRocks](starrocks.md#audit-catalogs)). Run arguments (`conf`) are exposed as triggered.
+- **Retention**: Airflow keeps its rows; nothing purges them.
+
 ## The image
 
 `infra/airflow/Dockerfile` builds on the slim Airflow 3.3.2 image (Python 3.10) and installs only what the platform uses (`requirements.txt`): the `fab` (sign-in), `standard` (operators), `git` (bundles), `docker` (Spark containers) and `postgres` (metadata database) providers, `authlib`, `pymysql` (materialized views), and `httpx2` and `graphviz` (without them, warnings on stdout break the CLI's JSON output). Airflow's 3.3.2 constraints select the versions; `security-overrides.txt` then pins fixed releases newer than those constraints, and the build fails if `pip check` finds a conflict. On an Airflow upgrade, drop the overrides its constraints already cover. A DAG that needs another provider adds it to `requirements.txt`.

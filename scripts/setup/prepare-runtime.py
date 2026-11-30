@@ -191,6 +191,10 @@ def main() -> None:
     # catalog polaris_audit reads three views; the purge service deletes old rows.
     read_or_create("polaris-audit-reader-password", secrets.token_hex(32))
     purge_password = read_or_create("polaris-audit-purge-password", secrets.token_hex(32))
+    # Airflow audit export login (intent 20261130-airflow-audit-exposure): the StarRocks catalog
+    # airflow_audit reads four views of Airflow's database. Made here, not in start-airflow, so
+    # the catalog can be created before Airflow first runs.
+    read_or_create("airflow-audit-reader-password", secrets.token_hex(32))
 
     keycloak_config = "\n".join((
         "db=postgres",
@@ -275,9 +279,15 @@ def main() -> None:
         stage_readonly_mount(filename, 0o400 if filename.startswith("jupyterhub-") else 0o644)
 
     # TLS material for LDAP (always), StarRocks (always, so core services can
-    # mount the StarRocks CA even while the StarRocks module is disabled) and
-    # Polaris's database (the audit export logins connect over TLS only).
-    for script in ("prepare-ldap-certificates.py", "prepare-starrocks-certificates.py", "prepare-polaris-db-certificates.py"):
+    # mount the StarRocks CA even while the StarRocks module is disabled),
+    # Polaris's database (the audit export logins connect over TLS only) and Airflow's
+    # database (here, not only in start-airflow: the StarRocks FE and BE mount its CA).
+    for script in (
+        "prepare-ldap-certificates.py",
+        "prepare-starrocks-certificates.py",
+        "prepare-polaris-db-certificates.py",
+        "prepare-airflow-db-certificates.py",
+    ):
         result = subprocess.run([sys.executable, str(ROOT / "scripts/setup" / script)], check=False)
         if result.returncode:
             raise RuntimeError(f"TLS material could not be prepared ({script}).")

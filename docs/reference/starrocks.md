@@ -82,12 +82,23 @@ StarRocks writes every audit event (queries, slow queries, logins and logouts) t
 - **From workload code**: `lakehouse_starrocks.connect()` ([Workload Python](workload-python.md#starrocks-connections)).
 - **Updating the plugin**: download the new package from `https://releases.starrocks.io/resources/auditloader.zip`, check `plugin.properties` (version, supported StarRocks versions), replace the vendored file, and update every field of `auditloader.lock` in the same reviewed commit; the next `start` reinstalls it.
 
-## Polaris audit catalog
+## Audit catalogs
 
-The JDBC catalog `polaris_audit` reads Polaris's audit export ([Polaris — audit capture](polaris.md#audit-capture)): `SELECT * FROM polaris_audit.audit_export.polaris_events` (and `polaris_scan_reports`, `polaris_commit_reports`).
+Two JDBC catalogs read the platform's audit exports, both through `infra/starrocks/audit_catalogs.py` (one `CatalogSpec` each):
 
-- **What `start` sets up** (`infra/starrocks/polaris_audit_catalog.py`, run by `bootstrap-starrocks.py`; safe to repeat): the catalog as `polaris_audit_reader` over TLS (`sslmode=verify-full`, the `polaris-db` CA mounted in the FE and the BE), with the PostgreSQL JDBC driver vendored at `infra/starrocks/drivers/` and checked against `postgresql.lock` (SHA-256) first. The FE and the BE join the internal network `polaris-audit` (defined in `compose.core.yml`, where only `polaris-db` is), so the BE reaches it. A changed password or driver recreates the catalog (a fingerprint in `.runtime/state/`, since `SHOW CREATE CATALOG` masks the password), and its grants are applied again.
-- **Who can read it**: product roles with `platform_sources.polaris_audit: read` get `USAGE` on the catalog and `SELECT` on the tables of its database `audit_export` (a JDBC catalog needs both; Polaris's own schema stays unreadable) ([Data products](data-products.md#platform-sources)); today the audit product's owners, developers and writer.
-- **Status**: `./scripts/lakehouse.sh status` prints `polaris-audit    catalog polaris_audit present`.
-- **If it fails**: the start continues and prints `ERROR: StarRocks catalog polaris_audit not set up: ...`; grants on a missing catalog are skipped with a warning.
-- **Updating the driver**: download the jar and its `.sha1` from Maven Central, check the SHA-1, replace the vendored file and update every field of `postgresql.lock` in the same reviewed commit; the next `start` recreates the catalog.
+- `polaris_audit` reads Polaris's audit export ([Polaris — audit capture](polaris.md#audit-capture)): `SELECT * FROM polaris_audit.audit_export.polaris_events` (and `polaris_scan_reports`, `polaris_commit_reports`);
+- `airflow_audit` reads Airflow's ([Airflow — audit exposure](airflow.md#audit-exposure)): `airflow_audit.audit_export.airflow_dag_runs` (and `airflow_task_instances`, `airflow_task_instance_history`, `airflow_log`).
+
+- **What `start` sets up** (run by `bootstrap-starrocks.py`; safe to repeat):
+  - Each catalog connects over TLS with its own reader: `polaris_audit_reader` and `airflow_audit_reader`, with `sslmode=verify-full`.
+  - The `polaris-db` and `airflow-postgres` CAs are mounted in the FE and the BE.
+  - Both use the PostgreSQL JDBC driver vendored at `infra/starrocks/drivers/`, checked against `postgresql.lock` (SHA-256) first.
+  - The FE and the BE join the internal networks `polaris-audit` and `airflow-audit` (defined in `compose.core.yml`, each shared with its one database), so the BE reaches them.
+  - `airflow_audit` is created even while Airflow is stopped; its queries fail until Airflow runs.
+  - A changed password or driver recreates a catalog: a fingerprint is kept in `.runtime/state/`, since `SHOW CREATE CATALOG` masks the password. Its grants are then applied again.
+- **Who can read them**:
+  - Product roles with `platform_sources.<catalog>: read` get `USAGE` on the catalog and `SELECT` on the tables of its database `audit_export`. A JDBC catalog needs both, and the databases' own schemas stay unreadable ([Data products](data-products.md#platform-sources)).
+  - Today that's the audit product's owners, developers and writer.
+- **Status**: `./scripts/lakehouse.sh status` prints `polaris-audit    catalog polaris_audit present` and `airflow-audit    catalog airflow_audit present`.
+- **If one fails**: the start continues, prints `ERROR: StarRocks catalog <name> not set up: ...`, and still sets up the other. Grants on a missing catalog are skipped with a warning.
+- **Updating the driver**: download the jar and its `.sha1` from Maven Central, check the SHA-1, replace the vendored file and update every field of `postgresql.lock` in the same reviewed commit; the next `start` recreates both catalogs.

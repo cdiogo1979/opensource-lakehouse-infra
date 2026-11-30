@@ -72,4 +72,19 @@ create_secret_if_absent airflow-broker-control-token hex32
 create_secret_if_absent airflow-broker-viewer-password hex32
 create_secret_if_absent keycloak-airflow-client-secret hex32
 
+# The Airflow audit export one-shot (intent 20261130-airflow-audit-exposure) logs in as the
+# database owner with this pgpass file; rewritten from the owner's password on every run.
+write_audit_export_pgpass() {
+  local path="${CREDENTIAL_DIR}/airflow-audit-pgpass"
+  local temporary="${path}.tmp.$$"
+  if [[ -L "${path}" ]]; then
+    echo "ERROR: Refusing to use a symlink for airflow-audit-pgpass." >&2
+    return 1
+  fi
+  printf 'airflow-postgres:5432:airflow:airflow:%s\n' "$(cat "${CREDENTIAL_DIR}/airflow-postgres-password")" > "${temporary}"
+  chmod 600 "${temporary}"
+  mv -f "${temporary}" "${path}"
+}
+write_audit_export_pgpass
+
 echo "Airflow secret files are ready under .runtime/credentials; values were not displayed."

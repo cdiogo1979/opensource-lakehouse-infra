@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
-"""The StarRocks JDBC catalog ``polaris_audit`` over Polaris's audit export (intent 20261126-polaris-audit-capture).
+"""The StarRocks JDBC catalogs over the platform's audit exports.
 
-The catalog reads the three views of schema ``audit_export`` in Polaris's database (contract
-AD-1 of the audit data product) as ``polaris_audit_reader``, over TLS with the server
-certificate verified (``sslmode=verify-full``, CA ``polaris-db-ca.crt`` mounted in the FE and
-the BE). Its driver is the vendored PostgreSQL JDBC jar in ``drivers/``, verified against
-``drivers/postgresql.lock`` before any change (BR-18). StarRocks masks the password in
-``SHOW CREATE CATALOG``, so a fingerprint of the password and the driver hash, stored under
-``.runtime/state``, tells whether the catalog must be recreated (BR-19, BR-20).
+- ``polaris_audit`` (intent 20261126-polaris-audit-capture) reads the views of schema
+  ``audit_export`` in Polaris's database as ``polaris_audit_reader``;
+- ``airflow_audit`` (intent 20261130-airflow-audit-exposure) reads the views of schema
+  ``audit_export`` in Airflow's metadata database as ``airflow_audit_reader``.
 
-Product roles get ``USAGE`` on the catalog and ``SELECT`` on the tables of ``audit_export`` (a JDBC
-catalog needs both; Polaris's own schema stays unreadable) through ``platform_sources.polaris_audit`` in their
-product file (bootstrap-starrocks.py ``role_grants``). ``--status`` prints one line.
+Both connect over TLS with the server certificate verified (``sslmode=verify-full``, the
+database's CA mounted in the FE and the BE). Their driver is the vendored PostgreSQL JDBC jar in
+``drivers/``, verified against ``drivers/postgresql.lock`` before any change (BR-18).
+StarRocks masks the password in ``SHOW CREATE CATALOG``, so a fingerprint of the password and
+the driver hash, stored under ``.runtime/state``, tells whether a catalog must be recreated
+(BR-19, BR-20, AR-12).
+
+Product roles get ``USAGE`` on a catalog and ``SELECT`` on the tables of its ``audit_export``
+(a JDBC catalog needs both; the databases' own schemas stay unreadable) through
+``platform_sources.<catalog>`` in their product file (bootstrap-starrocks.py ``role_grants``).
+``--status`` prints one line per catalog.
 """
 
 from __future__ import annotations
@@ -27,26 +32,70 @@ from typing import Literal
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import starrocks_common as sr  # noqa: E402
 
-CATALOG = "polaris_audit"
-# The Postgres schema of the three views: StarRocks shows Postgres schemas as databases.
+# The Postgres schema of the views: StarRocks shows Postgres schemas as databases.
 EXPORT_DATABASE = "audit_export"
-READER = "polaris_audit_reader"
 DRIVER_DIR = Path(__file__).resolve().parent / "drivers"
 LOCK_FILE = DRIVER_DIR / "postgresql.lock"
-# Same path in the FE and the BE containers (compose.starrocks.yml).
+# Same paths in the FE and the BE containers (compose.starrocks.yml).
 CONTAINER_DRIVER_DIR = "/opt/lakehouse/drivers"
-CONTAINER_CA = "/run/certs/polaris-db-ca.crt"
-PASSWORD_FILE = sr.CREDENTIALS / "polaris-audit-reader-password"
-STATE_FILE = sr.ROOT / ".runtime" / "state" / "polaris-audit-catalog.sha256"
-JDBC_URI = f"jdbc:postgresql://polaris-db:5432/polaris?sslmode=verify-full&sslrootcert={CONTAINER_CA}"
+CONTAINER_CERTS = "/run/certs"
+STATE_DIR = sr.ROOT / ".runtime" / "state"
 SECRET_KEYS = frozenset({"password"})
 LOCK_KEYS = ("version", "file", "source_url", "sha256", "license", "retrieved")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _JAR = re.compile(r"postgresql-[0-9][0-9A-Za-z.\-]*\.jar")
 
 
+@dataclass(frozen=True)
+class CatalogSpec:
+    """One audit catalog: its name (also the ``platform_sources`` key), login, database and files."""
+
+    name: str
+    reader: str
+    host: str
+    database: str
+    ca_file: str
+    password_file: Path
+    state_file: Path
+    label: str
+
+    @property
+    def jdbc_uri(self) -> str:
+        return f"jdbc:postgresql://{self.host}:5432/{self.database}?sslmode=verify-full&sslrootcert={CONTAINER_CERTS}/{self.ca_file}"
+
+
+POLARIS = CatalogSpec(
+    name="polaris_audit",
+    reader="polaris_audit_reader",
+    host="polaris-db",
+    database="polaris",
+    ca_file="polaris-db-ca.crt",
+    password_file=sr.CREDENTIALS / "polaris-audit-reader-password",
+    state_file=STATE_DIR / "polaris-audit-catalog.sha256",
+    label="polaris-audit",
+)
+AIRFLOW = CatalogSpec(
+    name="airflow_audit",
+    reader="airflow_audit_reader",
+    host="airflow-postgres",
+    database="airflow",
+    ca_file="airflow-db-ca.crt",
+    password_file=sr.CREDENTIALS / "airflow-audit-reader-password",
+    state_file=STATE_DIR / "airflow-audit-catalog.sha256",
+    label="airflow-audit",
+)
+SPECS = (POLARIS, AIRFLOW)
+
+
+def spec_for(name: str) -> CatalogSpec:
+    for spec in SPECS:
+        if spec.name == name:
+            return spec
+    raise KeyError(name)
+
+
 class CatalogError(sr.StarRocksError):
-    """A safe failure of the polaris_audit catalog step (never a password)."""
+    """A safe failure of an audit catalog step (never a password)."""
 
 
 @dataclass(frozen=True)
@@ -93,21 +142,21 @@ def verify_driver(lock_file: Path = LOCK_FILE) -> DriverLock:
     return lock
 
 
-def catalog_properties(password: str, lock: DriverLock) -> dict[str, str]:
-    """The catalog's properties (BR-19)."""
+def catalog_properties(spec: CatalogSpec, password: str, lock: DriverLock) -> dict[str, str]:
+    """The catalog's properties (BR-19, AR-12)."""
     return {
         "type": "jdbc",
-        "user": READER,
+        "user": spec.reader,
         "password": password,
-        "jdbc_uri": JDBC_URI,
+        "jdbc_uri": spec.jdbc_uri,
         "driver_url": f"file://{CONTAINER_DRIVER_DIR}/{lock.file}",
         "driver_class": "org.postgresql.Driver",
     }
 
 
-def fingerprint(password: str, lock: DriverLock) -> str:
-    """Changes with the password or the driver; nothing else is derivable from it."""
-    return hashlib.sha256(f"{CATALOG}\0{password}\0{lock.sha256}".encode("utf-8")).hexdigest()
+def fingerprint(spec: CatalogSpec, password: str, lock: DriverLock) -> str:
+    """Changes with the catalog, the password or the driver; nothing else is derivable from it."""
+    return hashlib.sha256(f"{spec.name}\0{password}\0{lock.sha256}".encode("utf-8")).hexdigest()
 
 
 def plan(existing: dict[str, str] | None, desired: dict[str, str], stored: str | None, current: str) -> Literal["create", "unchanged", "recreate"]:
@@ -120,68 +169,75 @@ def plan(existing: dict[str, str] | None, desired: dict[str, str], stored: str |
     return "unchanged" if stored == current else "recreate"
 
 
-def read_state(path: Path = STATE_FILE) -> str | None:
+def read_state(path: Path) -> str | None:
     if path.is_symlink() or not path.is_file():
         return None
     value = path.read_text(encoding="utf-8").strip()
     return value if _SHA256.fullmatch(value) else None
 
 
-def write_state(value: str, path: Path = STATE_FILE) -> None:
+def write_state(value: str, path: Path) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.parent.chmod(0o700)
     path.write_text(value + "\n", encoding="utf-8")
     path.chmod(0o600)
 
 
-def catalog_exists(runner: sr.SqlRunner) -> bool:
-    return any(row.get("Catalog") == CATALOG for row in runner.query("SHOW CATALOGS;", "list catalogs"))
+def catalog_exists(runner: sr.SqlRunner, spec: CatalogSpec) -> bool:
+    return any(row.get("Catalog") == spec.name for row in runner.query("SHOW CATALOGS;", "list catalogs"))
 
 
 def ensure_catalog(
     runner: sr.SqlRunner,
+    spec: CatalogSpec,
     dry_run: bool = False,
-    password_file: Path = PASSWORD_FILE,
+    password_file: Path | None = None,
     lock_file: Path = LOCK_FILE,
-    state_file: Path = STATE_FILE,
+    state_file: Path | None = None,
 ) -> str:
     """Create, keep or recreate the catalog; returns ``created``, ``unchanged`` or ``recreated``."""
+    password_file = spec.password_file if password_file is None else password_file
+    state_file = spec.state_file if state_file is None else state_file
     lock = verify_driver(lock_file)
     password = sr.read_secret(password_file)
-    desired = catalog_properties(password, lock)
-    current = fingerprint(password, lock)
+    desired = catalog_properties(spec, password, lock)
+    current = fingerprint(spec, password, lock)
     existing = None
-    if catalog_exists(runner):
-        rows = runner.query(f"SHOW CREATE CATALOG {sr.quote_identifier(CATALOG)};", f"read catalog {CATALOG}")
+    if catalog_exists(runner, spec):
+        rows = runner.query(f"SHOW CREATE CATALOG {sr.quote_identifier(spec.name)};", f"read catalog {spec.name}")
         existing = sr.parse_catalog_properties(rows[0].get("Create Catalog", "") if rows else "")
     outcome = plan(existing, desired, read_state(state_file), current)
     if dry_run or outcome == "unchanged":
         return outcome if not dry_run else f"{outcome} (dry run)"
-    name = sr.quote_identifier(CATALOG)
+    name = sr.quote_identifier(spec.name)
     if outcome == "recreate":
-        runner.execute(f"DROP CATALOG {name};", f"drop catalog {CATALOG}")
-    runner.execute(f"CREATE EXTERNAL CATALOG {name}\n{sr.render_catalog_properties(desired)};", f"create catalog {CATALOG}")
+        runner.execute(f"DROP CATALOG {name};", f"drop catalog {spec.name}")
+    runner.execute(f"CREATE EXTERNAL CATALOG {name}\n{sr.render_catalog_properties(desired)};", f"create catalog {spec.name}")
     write_state(current, state_file)
     return "created" if outcome == "create" else "recreated"
 
 
-def status_line(runner: sr.SqlRunner) -> str:
-    return f"polaris-audit    catalog {CATALOG} {'present' if catalog_exists(runner) else 'missing'}"
+def status_line(runner: sr.SqlRunner, spec: CatalogSpec) -> str:
+    return f"{spec.label:<16} catalog {spec.name} {'present' if catalog_exists(runner, spec) else 'missing'}"
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--status", action="store_true", help="print whether the catalog exists")
+    parser.add_argument("--status", action="store_true", help="print whether each catalog exists")
+    parser.add_argument("--catalog", choices=[spec.name for spec in SPECS], help="only this catalog (default: all)")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--transport", choices=("docker", "network"), default="docker")
     parser.add_argument("--root-password-file", type=Path, default=sr.CREDENTIALS / "starrocks-root-password")
     args = parser.parse_args(argv)
     try:
         runner = sr.root_runner(args.transport, args.root_password_file)
+        specs = [spec_for(args.catalog)] if args.catalog else list(SPECS)
         if args.status:
-            print(status_line(runner))
+            for spec in specs:
+                print(status_line(runner, spec))
             return 0
-        print(f"StarRocks catalog {CATALOG}: {ensure_catalog(runner, dry_run=args.dry_run)}.")
+        for spec in specs:
+            print(f"StarRocks catalog {spec.name}: {ensure_catalog(runner, spec, dry_run=args.dry_run)}.")
     except sr.StarRocksError as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1

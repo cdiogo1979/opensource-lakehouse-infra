@@ -2,57 +2,57 @@
 
 ## Project Information
 - Project Type: Brownfield
-- Start Date: 2026-11-30T09:29:21Z
-- Current Stage: CONSTRUCTION - Code Generation
-- Intent: Fix the failing "Vulnerability scan" workflow: the Polaris group reconciler image pins an Alpine package revision (`mariadb-client=11.8.9-r0`) that Alpine has replaced (11.8.10-r0), so the image can't be built (since the scheduled run of 2026-11-23); the LDAP image has the same exact-revision pins.
-- Intent ID: 20261130-apk-version-pins
-- Previous Intent: aidlc-docs/archive/20261126-polaris-audit-capture (closed)
-- Depth: Minimal (small fix)
+- Start Date: 2026-11-30T12:36:14Z
+- Current Stage: CONSTRUCTION - Build and Test
+- Intent: Platform support for the audit data product's Airflow source: expose Airflow's DAG runs, task instances, task history and audit log read-only, over TLS, through a StarRocks JDBC catalog `airflow_audit`, with `platform_sources.airflow_audit` grants.
+- Intent ID: 20261130-airflow-audit-exposure
+- Previous Intent: aidlc-docs/archive/20261130-apk-version-pins (closed)
+- Paired intent: opensource-lakehouse-audit-dp `20261130-airflow-job-audit` (Application Design approved; AD-1 is this intent's views contract)
+- Depth: Standard (follows the Polaris audit capture pattern)
 
 ## Workspace State
-- **Existing Code**: Yes. Branch `fix-apk-version-pins` from `close-polaris-audit-capture` (PR #3, the previous intent's closure, merges first).
-- **Reverse Engineering Needed**: No (canonical knowledge current).
+- **Existing Code**: Yes. Branch `airflow-audit-exposure` from main `3154669`.
+- **Reverse Engineering Needed**: No (canonical knowledge current; `functional-design/polaris-audit-export.md` is the pattern).
 
-### Findings (2026-11-30)
-1. Run of 2026-11-30 09:07Z: `Failed targets: lakehouse-polaris-group-reconciler-1.0.0`; `apk add mariadb-client=11.8.9-r0` → "mariadb-client-11.8.10-r0 breaks: world[mariadb-client=11.8.9-r0]". All other targets scanned and submitted; the failure is the build, not the findings.
-2. Alpine keeps only a package's latest revision per branch: exact `=<version>-r<n>` pins break at every fix release. Base `python:3.12-alpine` (pinned digest) is Alpine 3.24.2; `mariadb-client~11.8` resolves to 11.8.10-r0.
-3. `infra/ldap/Dockerfile` pins `openldap*=2.6.8-r0` on Alpine 3.22 (still current, same latent break).
-4. `tests/starrocks/test_starrocks_bootstrap_contract.py` asserts the old pin.
+### Findings (2026-11-30, live, read-only)
+1. Airflow 3.3.2, metadata DB `airflow-postgres` (postgres 17.11, alembic `d2f4e1b3c5a7`), network `airflow-internal` only, `ssl=off`, image-default `pg_hba.conf` (`host all all all scram-sha-256`), one role `airflow`.
+2. Every AD-1 column exists. Keys: `dag_run.id` (unique `dag_id, run_id`), `task_instance.id` uuid (unique `dag_id, task_id, run_id, map_index`), `task_instance_history.task_instance_id` uuid (unique with `try_number`), `log.id`.
+3. `airflow-init` runs `airflow db migrate` on every `start-airflow`; Airflow has no row purge here (retention unchanged, audit-dp FR-1).
+4. `start` (core, StarRocks) and `start-airflow` are separate commands; the StarRocks FE and BE mount CA files at start, so the Airflow DB CA must exist before StarRocks starts.
 
 ## Stage Progress
 ### INCEPTION PHASE
 - [x] Workspace Detection
 - [x] Reverse Engineering — SKIP
-- [x] Requirements Analysis — minimal (`inception/requirements/requirements.md`)
-- [x] User Stories — SKIP
-- [x] Workflow Planning — minimal (`inception/plans/execution-plan.md`)
-- [x] Application Design — SKIP
-- [x] Units Generation — SKIP
+- [x] Requirements Analysis — approved 2026-11-30 (`inception/requirements/requirements.md`)
+- [x] User Stories — SKIP (platform plumbing; consumer is the paired product intent)
+- [x] Workflow Planning — `inception/plans/execution-plan.md`
+- [x] Application Design — approved 2026-11-30 (`inception/application-design/`)
+- [x] Units Generation — SKIP (one unit `airflow-audit-exposure`)
 ### CONSTRUCTION PHASE
-- [x] Functional Design, NFR Requirements, NFR Design, Infrastructure Design — SKIP (no logic, no design change)
-- [x] Code Generation — Dockerfiles (reconciler `mariadb-client~11.8`, LDAP `openldap*~2.6.8`), tests (`test_vulnerability_scan.py` exact-pin check; LDAP and StarRocks contracts), `docs/reference/vulnerability-alerts.md`
-- [x] Build and Test — `construction/build-and-test/build-and-test-summary.md`
+- [x] Functional Design — approved 2026-11-30 (`construction/airflow-audit-exposure/functional-design/`)
+- [x] NFR Requirements, NFR Design, Infrastructure Design — SKIP
+- [x] Code Generation — approved 2026-11-30 (`construction/airflow-audit-exposure/code/summary.md`)
+- [ ] Build and Test — platform side passed 2026-11-30 (`construction/build-and-test/build-and-test-summary.md`); the audit product's Airflow loads in uat pending (paired intent)
 ### DEPLOY PHASE
-- [x] Deploy handoff — PR #4 merged; scan green on main
+- [ ] Deploy handoff
 
 ## Extension Configuration
 | Extension | Enabled | Decided At |
 |---|---|---|
-| Security Baseline | Yes (SECURITY-10 supply chain applies) | Requirements Analysis |
+| Security Baseline | Yes | Requirements Analysis |
 | Resiliency Baseline | No (PoC) | Requirements Analysis |
-| Property-Based Testing | No (no logic) | Requirements Analysis |
+| Property-Based Testing | Partial (pure functions) | Requirements Analysis |
 
 ## Intent Lifecycle
 <!-- intent-lifecycle:start -->
 ```json
 {
-  "archive": "aidlc-docs/archive/20261130-apk-version-pins",
-  "current_stage": "DEPLOY - Deploy",
-  "intent_id": "20261130-apk-version-pins",
-  "name": "APK Version Pins",
-  "previous_intent": "aidlc-docs/archive/20261126-polaris-audit-capture",
-  "status": "CLOSED",
-  "summary": "aidlc-docs/archive/20261130-apk-version-pins/intent-summary.md"
+  "current_stage": "CONSTRUCTION - Build and Test",
+  "intent_id": "20261130-airflow-audit-exposure",
+  "name": "Airflow Audit Exposure",
+  "previous_intent": "aidlc-docs/archive/20261130-apk-version-pins",
+  "status": "ACTIVE"
 }
 ```
 <!-- intent-lifecycle:end -->

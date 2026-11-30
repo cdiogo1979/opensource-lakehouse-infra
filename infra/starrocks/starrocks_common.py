@@ -12,7 +12,7 @@ import re
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -64,11 +64,14 @@ class Model:
     mv_databases: tuple[str, ...]
     # Roles that read the StarRocks audit log staging table (platform_sources.starrocks_audit: read).
     audit_readers: tuple[str, ...] = ()
-    # Roles that read the catalog polaris_audit (platform_sources.polaris_audit: read).
-    polaris_audit_readers: tuple[str, ...] = ()
+    # Roles that read each audit catalog, by catalog name (platform_sources.<catalog>: read):
+    # polaris_audit, airflow_audit (audit_catalogs.SPECS).
+    catalog_readers: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 PLATFORM_ADMIN_GROUP = data_products.PLATFORM_ADMIN_GROUP
+# The platform sources served by a JDBC audit catalog of the same name (audit_catalogs.SPECS).
+AUDIT_CATALOG_SOURCES = ("polaris_audit", "airflow_audit")
 PLATFORM_ADMIN_ROLE = "role_platform_admin"
 PLATFORM_ADMIN_BUILTINS = ("user_admin", "db_admin", "cluster_admin")
 SERVICE_ACCOUNT_PREFIX = "service-account-"
@@ -110,12 +113,15 @@ def build_model(products: list) -> Model:
         for role in data_products.ROLES
         if product.platform_source_level("starrocks_audit", role) == "read"
     )
-    polaris_audit_readers = tuple(
-        data_products.starrocks_role(product.groups[role])
-        for product in products
-        for role in data_products.ROLES
-        if product.platform_source_level("polaris_audit", role) == "read"
-    )
+    catalog_readers = {
+        source: tuple(
+            data_products.starrocks_role(product.groups[role])
+            for product in products
+            for role in data_products.ROLES
+            if product.platform_source_level(source, role) == "read"
+        )
+        for source in AUDIT_CATALOG_SOURCES
+    }
     return Model(
         environments=environments_of(default) if default else (),
         group_roles=group_roles,
@@ -123,7 +129,7 @@ def build_model(products: list) -> Model:
         scopes=tuple(scopes),
         mv_databases=mv_databases,
         audit_readers=audit_readers,
-        polaris_audit_readers=polaris_audit_readers,
+        catalog_readers=catalog_readers,
     )
 
 
