@@ -2,8 +2,10 @@ FROM python:3.12-alpine@sha256:1b668429b3511ab407d8e00648891631b0b1a4d7e15e3ca70
 
 # Take the base's distribution fixes as they are released (built-image-os-upgrades).
 RUN apk upgrade --no-cache
-# MySQL-protocol client for the scheduled StarRocks user reconcile.
-RUN apk add --no-cache mariadb-client=11.8.9-r0
+# MySQL-protocol client for the scheduled StarRocks user reconcile. Pinned to its version series
+# (~11.8), not an exact revision: Alpine keeps only a package's latest revision, so an exact pin
+# stops building at its next fix release (it did on 2026-11-23, 11.8.9-r0 -> 11.8.10-r0).
+RUN apk add --no-cache "mariadb-client~11.8"
 # The product model parses the mounted data product files.
 RUN python -m pip install --no-cache-dir PyYAML==6.0.3
 
