@@ -126,7 +126,7 @@ def test_wiring_in_lifecycle_bootstrap_reset_and_reconciler():
     assert product.index("scripts/bootstrap/smoke-spark.sh") < product.index("bootstrap-starrocks.py") < product.index("reconcile-starrocks-users.py --transport docker")
     run = (ROOT / "infra/polaris/reconciler/run.sh").read_text()
     assert '"${STARROCKS_ENABLED:-true}" != "false"' in run and "--transport network" in run
-    assert "mariadb-client=11.8.9-r0" in (ROOT / "infra/polaris/reconciler/Dockerfile").read_text()
+    assert '"mariadb-client~11.8"' in (ROOT / "infra/polaris/reconciler/Dockerfile").read_text()
     compose = (ROOT / "compose.core.yml").read_text()
     assert "starrocks-root-password:/run/secrets/starrocks_root_password:ro" in compose
     login = (ROOT / "scripts/clients/starrocks-login.sh").read_text()

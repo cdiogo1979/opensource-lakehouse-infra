@@ -22,7 +22,8 @@ MIGRATION = (ROOT / "scripts/operations/migrate-users-to-ldap.py").read_text()
 def test_image_is_pinned_to_the_probed_packages():
     assert re.search(r"FROM alpine:3\.22@sha256:[0-9a-f]{64}", DOCKERFILE)
     for package in ("openldap", "openldap-back-mdb", "openldap-clients", "openldap-passwd-argon2"):
-        assert f"{package}=2.6.8-r0" in DOCKERFILE
+        # The 2.6.8 series, never an exact Alpine revision (apk-version-pins).
+        assert f'"{package}~2.6.8"' in DOCKERFILE
 
 
 def test_ldaps_only_argon2_and_least_privilege_acls():
