@@ -34,6 +34,9 @@ x-airflow-common: &airflow-common
     LAKEHOUSE_SPARK_DOCKER_NETWORK: lakehouse-local_airflow-spark
     LAKEHOUSE_SPARK_DATA_NETWORK: lakehouse-local_data-access
     AIRFLOW_BROKER_CONTROL_TOKEN_FILE: /run/secrets/airflow_broker_control_token
+    # Intent 20261130-airflow-run-hygiene: a task frozen while the host sleeps resumes instead of
+    # being failed after 5 minutes without a heartbeat; a dead task is failed after 30 minutes.
+    AIRFLOW__SCHEDULER__TASK_INSTANCE_HEARTBEAT_TIMEOUT: "1800"
   secrets: &airflow-common-secrets
     - airflow_postgres_password
     - airflow_fernet_key
@@ -131,6 +134,7 @@ services:
       - ${LAKEHOUSE_BUNDLE_HOST_ROOT:?Set by scripts/lakehouse.sh}:${LAKEHOUSE_BUNDLE_CONTAINER_ROOT:-/opt/airflow/dag_bundles}:ro
       - ./infra/products/data_products.py:/opt/airflow/data_products.py:ro
       - ./data-products:/opt/airflow/data-products:ro
+      - airflow-logs:/opt/airflow/logs
     networks: [airflow-internal, core]
     command: [api-server]
     healthcheck:
@@ -176,6 +180,8 @@ services:
       - ${LAKEHOUSE_CHECKPOINT_KEYS_HOST_DIR:?Set by scripts/lakehouse.sh}:/run/secrets/checkpoint-keys:ro
       # The platform DAG factory: builds product DAGs from workflows/*.json and runs their tasks.
       - ./infra/airflow/lakehouse_dags:/opt/lakehouse/python/lakehouse_dags:ro
+      # Task logs survive recreation (intent 20261130-airflow-run-hygiene); the UI reads them here.
+      - airflow-logs:/opt/airflow/logs
     networks: [airflow-internal, core]
     command: [scheduler]
     restart: unless-stopped
@@ -194,6 +200,7 @@ services:
       - ${LAKEHOUSE_BUNDLE_HOST_ROOT:?Set by scripts/lakehouse.sh}:${LAKEHOUSE_BUNDLE_CONTAINER_ROOT:-/opt/airflow/dag_bundles}
       # The platform DAG factory, imported by each product bundle's dags/lakehouse.py stub.
       - ./infra/airflow/lakehouse_dags:/opt/lakehouse/python/lakehouse_dags:ro
+      - airflow-logs:/opt/airflow/logs
     networks: [airflow-internal]
     command: [dag-processor]
     restart: unless-stopped
@@ -205,8 +212,26 @@ services:
       airflow-init:
         condition: service_completed_successfully
     secrets: *airflow-common-secrets
+    volumes:
+      - airflow-logs:/opt/airflow/logs
     networks: [airflow-internal]
     command: [triggerer]
+    restart: unless-stopped
+
+  # Deletes task and component logs older than 30 days, once a day (intent
+  # 20261130-airflow-run-hygiene). It has only the logs volume: no network, secret or socket.
+  airflow-log-cleanup:
+    image: local/lakehouse-airflow:3.3.2
+    profiles: [airflow]
+    user: "${AIRFLOW_UID:?Set by scripts/lakehouse.sh}:0"
+    entrypoint: [/bin/bash, /opt/lakehouse/airflow-log-cleanup.sh]
+    environment:
+      LOG_RETENTION_DAYS: "30"
+      LOG_CLEANUP_INTERVAL_SECONDS: "86400"
+    volumes:
+      - airflow-logs:/opt/airflow/logs
+      - ./infra/airflow/airflow-log-cleanup.sh:/opt/lakehouse/airflow-log-cleanup.sh:ro
+    network_mode: none
     restart: unless-stopped
 
   airflow-token-broker:
@@ -255,6 +280,8 @@ services:
 volumes:
   airflow-postgres-data:
     name: lakehouse-local_airflow-postgres-data
+  airflow-logs:
+    name: lakehouse-local_airflow-logs
 
 networks:
   airflow-internal:

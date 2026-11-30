@@ -253,7 +253,7 @@ Reruns preserve bucket objects and do not duplicate smoke rows. The realm and po
 
 **Reset.** `scripts/lakehouse.sh reset` (`scripts/operations/reset-lakehouse.py`) deletes all local platform state:
 - `lakehouse-local` containers, plus Jupyter user servers and Airflow Spark runs by runtime-role label
-- the nine data volumes (including StarRocks and `ldap-data`) and the `lakehouse-jupyter-home-*` volumes
+- the ten data volumes (including StarRocks, `ldap-data` and `airflow-logs`) and the `lakehouse-jupyter-home-*` volumes
 - the nine networks (including `lakehouse-local_starrocks`, `lakehouse-local_polaris-audit` and `lakehouse-local_airflow-audit`)
 - `.runtime/credentials`, `.runtime/container-mounts`, `.runtime/airflow-dag-bundles`, and `.runtime/state` (the applied product names)
 

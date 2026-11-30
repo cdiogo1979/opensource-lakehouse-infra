@@ -14,7 +14,7 @@ export COMPOSE_IGNORE_ORPHANS=true
 TIMEOUT_SECONDS="${STARTUP_TIMEOUT_SECONDS:-600}"
 SERVICES=(keycloak-db polaris-db rustfs ldap keycloak polaris)
 STARROCKS_SERVICES=(starrocks-fe starrocks-be)
-AIRFLOW_SERVICES=(airflow-postgres airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-token-broker)
+AIRFLOW_SERVICES=(airflow-postgres airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-token-broker airflow-log-cleanup)
 
 if [[ -f .env ]]; then
   while IFS='=' read -r key value; do
@@ -79,6 +79,10 @@ show_status() {
   # Polaris audit purge (hourly; unhealthy means no run succeeded lately) and the export views.
   state="$(docker inspect --format '{{.State.Status}}{{if .State.Health}} ({{.State.Health.Status}}){{end}}' lakehouse-local-polaris-audit-purge-1 2>/dev/null || true)"
   printf '%-16s %s\n' "audit-purge" "${state:-not created}"
+  # Storage credential refusals in the last hour (intent 20261130-airflow-run-hygiene, FR-4):
+  # above 0, Spark writes fail at once; see docs/reference/limitations.md. Counts only, never keys.
+  refusals="$(docker logs --since 1h lakehouse-local-rustfs-1 2>&1 | grep -cE 'S3Error \{ code: (ExpiredToken|InvalidAccessKeyId|AccessDenied)' || true)"
+  printf '%-16s %s\n' "rustfs-auth" "${refusals:-0} credential refusal(s) in the last hour"
   # StarRocks audit capture (AuditLoader plugin and staging table) and the audit catalogs
   # (polaris_audit, airflow_audit); silent when StarRocks is off or down.
   if [[ "$STARROCKS_ENABLED" == true && "$(service_state starrocks-fe)" == healthy ]]; then
@@ -268,6 +272,24 @@ airflow_audit_export() {
   fi
 }
 
+# Spark run containers (intent 20261130-airflow-run-hygiene, FR-2): leftovers older than the
+# broker's maximum run lifetime are removed by the next run's create_cluster.
+show_airflow_run_containers() {
+  local ids summary
+  ids="$(docker ps -aq --filter label=lakehouse-local.role=airflow-spark-run)"
+  if [[ -z "$ids" ]]; then
+    summary="0 (0 older than 24h)"
+  else
+    # shellcheck disable=SC2086
+    summary="$(docker inspect --format '{{.Created}}' $ids | python3 -c '
+import datetime as d, sys
+now = d.datetime.now(d.timezone.utc)
+times = [d.datetime.fromisoformat(line.strip()[:19] + "+00:00") for line in sys.stdin if line.strip()]
+print(f"{len(times)} ({sum(now - t > d.timedelta(hours=24) for t in times)} older than 24h)")')"
+  fi
+  printf '%-24s %s\n' "spark-run-containers" "$summary"
+}
+
 show_airflow_audit_export_status() {
   local container views
   container="$("${AIRFLOW_COMPOSE[@]}" ps -q airflow-postgres)"
@@ -309,7 +331,7 @@ start_airflow() {
   "${AIRFLOW_COMPOSE[@]}" up -d airflow-postgres
   wait_for_airflow_services airflow-postgres
   airflow_audit_export drop
-  "${AIRFLOW_COMPOSE[@]}" up --build -d airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-token-broker
+  "${AIRFLOW_COMPOSE[@]}" up --build -d airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-token-broker airflow-log-cleanup
   if [[ "$fingerprint" != "$recorded" ]]; then
     "${AIRFLOW_COMPOSE[@]}" up -d --no-deps --force-recreate airflow-token-broker
   fi
@@ -332,6 +354,7 @@ case "${1:-}" in
     prepare_airflow_environment
     show_airflow_status
     show_airflow_audit_export_status
+    show_airflow_run_containers
     ;;
   stop-airflow)
     require_tools

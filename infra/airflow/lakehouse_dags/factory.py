@@ -72,6 +72,54 @@ class LakehouseOperator(PythonOperator):
     template_ext = ()
 
 
+RUN_CONTAINER_ROLE = "airflow-spark-run"
+# A run container older than this can't serve a live run: the broker's maximum run lifetime
+# (AIRFLOW_BROKER_MAX_RUN_SECONDS, default 86400) caps every run's token renewals.
+STALE_RUN_CONTAINER_AGE = timedelta(seconds=int(os.environ.get("AIRFLOW_BROKER_MAX_RUN_SECONDS", "86400")))
+
+
+def stale_run_containers(containers: list[tuple[str, datetime | None]], now: datetime, max_age: timedelta = STALE_RUN_CONTAINER_AGE) -> list[str]:
+    """Names of run containers created more than ``max_age`` before ``now`` (intent 20261130-airflow-run-hygiene, FR-2).
+
+    Args:
+        containers: ``(name, created)`` pairs; ``created`` is timezone-aware, or ``None`` when unknown.
+        now: The current time, timezone-aware.
+        max_age: The age past which a run container is a leftover.
+
+    Returns:
+        The leftover names, sorted. A container without a known creation time is kept.
+    """
+    return sorted(name for name, created in containers if created is not None and now - created > max_age)
+
+
+def _created_at(container: object) -> datetime | None:
+    """A Docker container's creation time (``attrs["Created"]``, RFC 3339 with nanoseconds), or ``None``."""
+    text = str(getattr(container, "attrs", {}).get("Created") or "")
+    match = re.fullmatch(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})", text)
+    if not match:
+        return None
+    zone = "+00:00" if match.group(3) == "Z" else match.group(3)
+    return datetime.fromisoformat(match.group(1) + zone)
+
+
+def _remove_stale_run_containers(client: object) -> None:
+    """Remove leftover run containers of any DAG (FR-2): a run killed during ``stop_cluster`` leaves its container."""
+    try:
+        containers = client.containers.list(all=True, filters={"label": f"lakehouse-local.role={RUN_CONTAINER_ROLE}"})
+        stale = set(stale_run_containers([(c.name, _created_at(c)) for c in containers], datetime.now(timezone.utc)))
+    except Exception as error:  # noqa: BLE001 - cleanup must never fail the run (FR-2.2)
+        LOGGER.warning("Leftover Spark run containers were not checked: %s", type(error).__name__)
+        return
+    for container in containers:
+        if container.name not in stale:
+            continue
+        try:
+            container.remove(force=True)
+            LOGGER.info("Removed leftover Spark run container %s (older than %s).", container.name, STALE_RUN_CONTAINER_AGE)
+        except Exception as error:  # noqa: BLE001 - another run may be removing it at the same time
+            LOGGER.warning("Leftover Spark run container %s was not removed: %s", container.name, type(error).__name__)
+
+
 def _container_name(dag_id: str, run_id: str) -> str:
     """A stable, Docker-safe container name for one DAG run."""
     safe_dag_id = re.sub(r"[^a-zA-Z0-9_.-]", "-", dag_id)
@@ -194,6 +242,7 @@ def _create_spark_container(
     client = docker.DockerClient(base_url=docker_url)
     container = None
     try:
+        _remove_stale_run_containers(client)
         try:
             client.containers.get(container_name).remove(force=True)
         except docker.errors.NotFound:
@@ -204,7 +253,13 @@ def _create_spark_container(
             name=container_name,
             network=network,
             entrypoint=["/bin/bash", "-lc"],
-            labels={"lakehouse-local.role": "airflow-spark-run", "lakehouse-local.run-handle": run_handle},
+            labels={
+                "lakehouse-local.role": RUN_CONTAINER_ROLE,
+                "lakehouse-local.run-handle": run_handle,
+                # What the container belongs to, for operators (FR-2); run ids are visible in Airflow.
+                "lakehouse-local.dag-id": dag_id,
+                "lakehouse-local.run-id": str(context["run_id"]),
+            },
             environment={
                 "AWS_REGION": aws_region,
                 "AWS_DEFAULT_REGION": aws_region,

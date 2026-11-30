@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / ".runtime"
 PROJECT = "lakehouse-local"
 VOLUMES = tuple(f"{PROJECT}_{name}" for name in (
-    "keycloak-db-data", "polaris-db-data", "rustfs-data", "ldap-data", "jupyterhub-state", "jenkins-home", "airflow-postgres-data",
+    "keycloak-db-data", "polaris-db-data", "rustfs-data", "ldap-data", "jupyterhub-state", "jenkins-home", "airflow-postgres-data", "airflow-logs",
     "starrocks-fe-meta", "starrocks-be-storage",
 ))
 VOLUME_PREFIXES = ("lakehouse-jupyter-home-",)

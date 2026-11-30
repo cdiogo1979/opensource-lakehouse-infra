@@ -7,7 +7,7 @@ are faked; nothing here starts a container.
 
 import json
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -201,7 +201,7 @@ class FakeContainer:
 
 class FakeDocker:
     def __init__(self, container):
-        self.container, self.created, self.connected = container, None, []
+        self.container, self.created, self.connected, self.others, self.listed = container, None, [], [], None
         outer = self
 
         class Containers:
@@ -214,6 +214,10 @@ class FakeDocker:
             def create(self, **kwargs):
                 outer.created = kwargs
                 return outer.container
+
+            def list(self, all, filters):
+                outer.listed = filters
+                return list(outer.others)
 
         class Networks:
             def get(self, name):
@@ -516,3 +520,67 @@ def test_a_failed_view_fails_the_task_and_starrocks_off_skips(monkeypatch):
     monkeypatch.setenv("STARROCKS_ENABLED", "false")
     monkeypatch.setattr(factory, "_broker_request", lambda *a: pytest.fail("no token when StarRocks is off"))
     factory._deploy_materialized_views({"mv_daily": MV_SQL}, "default", "uat", **context())
+
+
+# --- Run hygiene (intent 20261130-airflow-run-hygiene, FR-2) --------------------------------
+
+
+class AgedContainer:
+    def __init__(self, name, created):
+        self.name, self.attrs, self.removed = name, {"Created": created}, False
+
+    def remove(self, force):
+        self.removed = True
+
+
+def test_stale_run_containers_are_those_older_than_the_broker_run_lifetime():
+    now = datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc)
+    containers = [("old", now - timedelta(hours=25)), ("edge", now - timedelta(hours=24)), ("new", now - timedelta(minutes=5)), ("unknown", None)]
+    assert factory.stale_run_containers(containers, now) == ["old"]
+    assert factory.STALE_RUN_CONTAINER_AGE == timedelta(seconds=86400)
+
+
+def test_docker_creation_times_are_parsed_or_ignored():
+    created = factory._created_at(AgedContainer("x", "2026-11-27T04:29:52.325549292Z"))
+    assert created == datetime(2026, 11, 27, 4, 29, 52, tzinfo=timezone.utc)
+    assert factory._created_at(AgedContainer("x", "2026-11-27T04:29:52+01:00")).utcoffset() == timedelta(hours=1)
+    assert factory._created_at(AgedContainer("x", "garbage")) is None and factory._created_at(object()) is None
+
+
+def test_create_cluster_removes_leftovers_and_labels_its_container(monkeypatch):
+    container = FakeContainer()
+    fake = FakeDocker(container)
+    old, new = AgedContainer("lakehouse-old", "2026-01-01T00:00:00Z"), AgedContainer("lakehouse-new", datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"))
+    fake.others = [old, new]
+    monkeypatch.setattr(factory.docker, "DockerClient", lambda base_url: fake)
+    monkeypatch.setattr(factory, "_read_broker_control_token", lambda: "t" * 40)
+    monkeypatch.setattr(factory, "_broker_request", lambda *a: {"run_handle": "h", "renewal_capability": "cap", "access_token": "tok"})
+    factory._create_spark_container("img", "net", "data", "unix://x", "/opt/airflow/dag_bundles/default-uat/versions/abc",
+                                    "uat", "default", "us-east-1", "/ca", "/run/ca", **context())
+    assert fake.listed == {"label": "lakehouse-local.role=airflow-spark-run"}
+    assert old.removed and not new.removed
+    assert fake.created["labels"] == {
+        "lakehouse-local.role": "airflow-spark-run", "lakehouse-local.run-handle": "h",
+        "lakehouse-local.dag-id": "default-uat-test_environment", "lakehouse-local.run-id": "manual__1"}
+
+
+def test_a_failing_sweep_never_fails_the_run(monkeypatch, caplog):
+    container = FakeContainer()
+    fake = FakeDocker(container)
+
+    class Broken:
+        name, attrs = "lakehouse-x", {"Created": "2020-01-01T00:00:00Z"}
+
+        def remove(self, force):
+            raise RuntimeError("daemon hiccup")
+
+    later = AgedContainer("lakehouse-later", "2020-01-01T00:00:00Z")
+    fake.others = [Broken(), later]
+    monkeypatch.setattr(factory.docker, "DockerClient", lambda base_url: fake)
+    monkeypatch.setattr(factory, "_read_broker_control_token", lambda: "t" * 40)
+    monkeypatch.setattr(factory, "_broker_request", lambda *a: {"run_handle": "h", "renewal_capability": "cap", "access_token": "tok"})
+    state = factory._create_spark_container("img", "net", "data", "unix://x", "/opt/airflow/dag_bundles/default-uat/versions/abc",
+                                            "uat", "default", "us-east-1", "/ca", "/run/ca", **context())
+    assert state["run_handle"] == "h" and container.started
+    assert "Leftover Spark run container lakehouse-x was not removed: RuntimeError" in caplog.text
+    assert later.removed  # one failed removal (another run removing it) doesn't skip the others
