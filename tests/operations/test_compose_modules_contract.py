@@ -50,7 +50,8 @@ def test_resource_names_are_unchanged():
     text = "".join((ROOT / name).read_text() for name in MODULES)
     for resource in ("lakehouse-local_core", "lakehouse-local_jupyter-user", "lakehouse-local_data-access", "lakehouse-local_rustfs-identity",
                      "lakehouse-local_keycloak-db-data", "lakehouse-local_polaris-db-data", "lakehouse-local_rustfs-data", "lakehouse-local_ldap-data",
-                     "lakehouse-local_jupyterhub-state", "lakehouse-local_jenkins-home", "lakehouse-local_starrocks"):
+                     "lakehouse-local_jupyterhub-state", "lakehouse-local_jenkins-home", "lakehouse-local_starrocks",
+                     "lakehouse-local_polaris-audit"):
         assert resource in text, resource
 
 
