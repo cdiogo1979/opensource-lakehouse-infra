@@ -92,9 +92,10 @@ def catalog_settings(default_catalog: str) -> dict[str, str]:
             prefix + ".io-impl": "org.apache.iceberg.io.ResolvingFileIO",
             prefix + ".header.Polaris-Realm": "lakehouse",
             prefix + ".header.X-Iceberg-Access-Delegation": "vended-credentials",
-            # Best-effort scan and commit reports to Polaris: unused here, and the report of a
-            # table-creating write arrives before the table exists, which logs a misleading WARN.
-            prefix + ".rest-metrics-reporting-enabled": "false",
+            # Scan and commit reports go to Polaris (Iceberg's default), which persists them for
+            # the audit data product (intent 20261126-polaris-audit-capture). The report of a
+            # table-creating write arrives before the table exists: Polaris logs a WARN and
+            # drops that one report; the creation itself is in Polaris's events.
         })
     return settings
 

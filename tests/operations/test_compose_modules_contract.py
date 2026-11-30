@@ -39,7 +39,8 @@ def test_each_module_owns_the_expected_services():
         body = text.split("\nservices:\n", 1)[1]
         body = re.split(r"\n(?:networks|volumes|secrets):\n", body, maxsplit=1)[0]
         return set(re.findall(r"^  ([a-z][a-z0-9-]*):$", body, re.M))
-    assert services("compose.core.yml") == {"keycloak-db", "keycloak", "polaris-db", "polaris-schema-init", "polaris", "polaris-group-reconciler", "rustfs", "ldap"}
+    assert services("compose.core.yml") == {"keycloak-db", "keycloak", "polaris-db", "polaris-schema-init", "polaris", "polaris-group-reconciler", "rustfs", "ldap",
+                                            "polaris-audit-export-init", "polaris-audit-purge"}
     assert services("compose.jupyter.yml") == {"jupyterhub"}
     assert services("compose.jenkins.yml") == {"jenkins"}
     assert services("compose.starrocks.yml") == {"starrocks-fe", "starrocks-be"}
@@ -120,7 +121,7 @@ def test_stop_stops_the_scheduled_reconciler_first_and_start_brings_it_back():
     stop = lakehouse[lakehouse.index("  stop)\n"):]
     stop = stop[:stop.index(";;")]
     assert 'if reconciler_exists; then "${RECONCILER_COMPOSE[@]}" stop polaris-group-reconciler; fi' in stop
-    assert stop.index("stop polaris-group-reconciler") < stop.index("stop starrocks-be") < stop.index("stop keycloak polaris")
+    assert stop.index("stop polaris-group-reconciler") < stop.index("stop starrocks-be") < stop.index("stop polaris-audit-purge keycloak polaris")
     start = lakehouse[lakehouse.index("start_stack() {"):lakehouse.index("prepare_airflow_environment() {")]
     assert start.index('"${RECONCILER_COMPOSE[@]}" up -d polaris-group-reconciler') > start.index('up -d "${STARROCKS_SERVICES[@]}"')
     assert "reconciler_exists()" in lakehouse and "--profile scheduled-reconciliation" in lakehouse

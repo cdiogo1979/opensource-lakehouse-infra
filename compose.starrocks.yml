@@ -31,7 +31,12 @@ services:
       # its metadata) and the built plugin package, which must stay at its install path.
       - starrocks-fe-plugins:/opt/starrocks/fe/plugins
       - ./.runtime/starrocks-audit:/opt/lakehouse/starrocks-audit:ro
-    networks: [core, data-access, starrocks]
+      # Catalog polaris_audit (JDBC over TLS to polaris-db): the vendored driver and the
+      # polaris-db CA, at the same paths on the FE and the BE.
+      - ./infra/starrocks/drivers:/opt/lakehouse/drivers:ro
+      - ./.runtime/container-mounts/polaris-db-ca.crt:/run/certs/polaris-db-ca.crt:ro
+    # polaris-audit (defined in compose.core.yml): reaches polaris-db for the catalog polaris_audit.
+    networks: [core, data-access, starrocks, polaris-audit]
     mem_limit: ${STARROCKS_FE_MEMORY_LIMIT:-2g}
     healthcheck:
       <<: *starrocks-health
@@ -45,7 +50,10 @@ services:
     volumes:
       - ./infra/starrocks/conf/be.conf:/opt/starrocks/be/conf/be.conf:ro
       - starrocks-be-storage:/opt/starrocks/be/storage
-    networks: [data-access, starrocks]
+      - ./infra/starrocks/drivers:/opt/lakehouse/drivers:ro
+      - ./.runtime/container-mounts/polaris-db-ca.crt:/run/certs/polaris-db-ca.crt:ro
+    # The BE runs the catalog polaris_audit's scans; polaris-audit reaches only polaris-db.
+    networks: [data-access, starrocks, polaris-audit]
     mem_limit: ${STARROCKS_BE_MEMORY_LIMIT:-4g}
     depends_on:
       starrocks-fe:

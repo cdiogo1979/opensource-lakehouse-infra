@@ -58,8 +58,13 @@ repo:
 # Platform sources: the StarRocks audit log staging table (every statement of every
 # user, 7 days), which the product's bronze task pulls. Analysts get none, as for the
 # namespaces above: they read only the masked views of the prod MV database.
+# polaris_audit is the StarRocks catalog over Polaris's catalog events and Spark's scan and
+# commit reports (30 days), which the Polaris bronze task pulls (requirement FR-6.2 of the
+# audit product's intent 20261126-polaris-catalog-audit). Analysts get none: the events name
+# every principal and table, and scan filters may hold literal values.
 platform_sources:
   starrocks_audit: {owner: read, developer: read, analyst: none, writer: read}
+  polaris_audit: {owner: read, developer: read, analyst: none, writer: read}
 # Service user for the product's workloads; its password file is written when
 # the user is created (default password ChangeM3!) and never reset afterwards.
 writer_user:

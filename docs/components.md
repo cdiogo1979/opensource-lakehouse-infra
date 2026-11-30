@@ -24,7 +24,7 @@ The stack is one Compose project, `lakehouse-local`, split into module files. `s
 
 | File | Module | Services | Runs |
 |---|---|---|---|
-| `compose.core.yml` | Core | Keycloak and its database, Polaris and its database, schema init, the scheduled group reconciler, RustFS | always |
+| `compose.core.yml` | Core | Keycloak and its database, Polaris and its database, schema init, the Polaris audit export init and purge, the scheduled group reconciler, RustFS | always |
 | `compose.jupyter.yml` | Jupyter | JupyterHub and per-user Spark servers | unless `JUPYTER_ENABLED=false` |
 | `compose.jenkins.yml` | Jenkins | Jenkins | unless `JENKINS_ENABLED=false` |
 | `compose.starrocks.yml` | StarRocks | StarRocks FE and BE | unless `STARROCKS_ENABLED=false` |
