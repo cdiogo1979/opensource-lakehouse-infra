@@ -37,7 +37,7 @@
 - [x] Code Generation — `construction/airflow-run-hygiene/code/summary.md`
 - [x] Build and Test — passed 2026-11-30 (`construction/build-and-test/build-and-test-summary.md`)
 ### DEPLOY PHASE
-- [ ] Deploy handoff
+- [x] Deploy handoff — PR #8 merged 2026-11-30 17:10Z; the running platform already runs it
 
 ## Extension Configuration
 | Extension | Enabled | Decided At |
@@ -50,11 +50,13 @@
 <!-- intent-lifecycle:start -->
 ```json
 {
+  "archive": "aidlc-docs/archive/20261130-airflow-run-hygiene",
   "current_stage": "DEPLOY - Deploy",
   "intent_id": "20261130-airflow-run-hygiene",
   "name": "Airflow Run Hygiene",
   "previous_intent": "aidlc-docs/archive/20261130-airflow-audit-exposure",
-  "status": "ACTIVE"
+  "status": "CLOSED",
+  "summary": "aidlc-docs/archive/20261130-airflow-run-hygiene/intent-summary.md"
 }
 ```
 <!-- intent-lifecycle:end -->
