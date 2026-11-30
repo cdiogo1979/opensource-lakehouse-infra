@@ -268,6 +268,12 @@ It lists what it will delete first. The product files in `data-products/` are ke
 6. waits for DAGs from every product bundle (`scripts/verify/airflow-dags.sh`), warning about DAG IDs without their bundle prefix, without running DAGs
 7. records the fingerprint
 
+**Airflow run hygiene** (since 2026-11-30, [Airflow Run Hygiene intent archive](../../archive/20261130-airflow-run-hygiene/intent-summary.md)):
+- **Heartbeat timeout:** 30 minutes, so tasks frozen while the host sleeps resume.
+- **Task logs:** on the named volume `airflow-logs` (scheduler, API server, DAG processor, triggerer), cleaned of files older than 30 days daily by `airflow-log-cleanup` (no network).
+- **Leftover run containers:** removed by `create_cluster` after 24 hours.
+- **Status lines:** `airflow-status` shows `spark-run-containers`; `status` shows `rustfs-auth`, the storage credential refusals in the last hour.
+
 `scripts/lakehouse.sh stop-airflow` stops Airflow services and Spark runs while preserving provider data, Airflow metadata, and Bundle checkouts. Keycloak clients and mappers are persistent realm configuration and are not removed by stopping services.
 
 **Secrets.** All published host endpoints bind to loopback. Protected credentials remain under `.runtime/credentials/` and must be backed up separately using encrypted storage. No secrets belong in source control, reports, or command output.
