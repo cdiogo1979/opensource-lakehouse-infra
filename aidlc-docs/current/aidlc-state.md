@@ -3,7 +3,7 @@
 ## Project Information
 - Project Type: Brownfield
 - Start Date: 2026-11-30T12:36:14Z
-- Current Stage: CONSTRUCTION - Build and Test
+- Current Stage: DEPLOY - Deploy
 - Intent: Platform support for the audit data product's Airflow source: expose Airflow's DAG runs, task instances, task history and audit log read-only, over TLS, through a StarRocks JDBC catalog `airflow_audit`, with `platform_sources.airflow_audit` grants.
 - Intent ID: 20261130-airflow-audit-exposure
 - Previous Intent: aidlc-docs/archive/20261130-apk-version-pins (closed)
@@ -33,9 +33,9 @@
 - [x] Functional Design — approved 2026-11-30 (`construction/airflow-audit-exposure/functional-design/`)
 - [x] NFR Requirements, NFR Design, Infrastructure Design — SKIP
 - [x] Code Generation — approved 2026-11-30 (`construction/airflow-audit-exposure/code/summary.md`)
-- [ ] Build and Test — platform side passed 2026-11-30 (`construction/build-and-test/build-and-test-summary.md`); the audit product's Airflow loads in uat pending (paired intent)
+- [x] Build and Test — passed 2026-11-30 (`construction/build-and-test/build-and-test-summary.md`); the audit product's uat and production loads passed
 ### DEPLOY PHASE
-- [ ] Deploy handoff
+- [x] Deploy handoff — PR #6 merged 2026-11-30 15:03Z; the running platform already ran this code
 
 ## Extension Configuration
 | Extension | Enabled | Decided At |
@@ -48,11 +48,13 @@
 <!-- intent-lifecycle:start -->
 ```json
 {
-  "current_stage": "CONSTRUCTION - Build and Test",
+  "archive": "aidlc-docs/archive/20261130-airflow-audit-exposure",
+  "current_stage": "DEPLOY - Deploy",
   "intent_id": "20261130-airflow-audit-exposure",
   "name": "Airflow Audit Exposure",
   "previous_intent": "aidlc-docs/archive/20261130-apk-version-pins",
-  "status": "ACTIVE"
+  "status": "CLOSED",
+  "summary": "aidlc-docs/archive/20261130-airflow-audit-exposure/intent-summary.md"
 }
 ```
 <!-- intent-lifecycle:end -->
