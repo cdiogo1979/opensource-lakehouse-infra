@@ -71,3 +71,11 @@ def test_the_visitor_covers_streaming_reads_and_python_udfs_and_never_throws():
     for node in ("StreamingDataSourceV2Relation", "LogicalRDD", "BaseEvalPython", "SparkInputPartition", "PlanUtils3.getDatasetIdentifier"):
         assert node in source
     assert source.count("catch (Exception | LinkageError error)") == 2
+
+
+def test_the_transformer_merges_lineage_bucket_inputs_and_is_the_s3_transports_wrapper():
+    source = (EXTENSION / "src/main/java/local/lakehouse/spark/lineage/LineageBucketInputs.java").read_text()
+    assert "implements EventTransformer" in source and "catch (Exception | LinkageError error)" in source and "return event;" in source
+    spark = (ROOT / "infra/workload-python/python/lakehouse_spark.py").read_text()
+    assert '"spark.openlineage.transport.type": "transform"' in spark and '"spark.openlineage.transport.transport.type": "s3"' in spark
+    assert 'LINEAGE_TRANSFORMER = "local.lakehouse.spark.lineage.LineageBucketInputs"' in spark

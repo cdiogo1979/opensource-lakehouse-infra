@@ -51,5 +51,7 @@ OpenLineage 1.55 resolves input columns only for batch reads (`DataSourceV2Relat
 - a `StreamingDataSourceV2Relation`, or the `LogicalRDD` Spark 3.5 wraps every `foreachBatch` micro-batch in (its Iceberg `SparkInputPartition`s name the table), becomes an input with the table's columns, named exactly as OpenLineage names a batch read of the table;
 - a `BatchEvalPython`/`ArrowEvalPython` result depends on the columns its UDF reads.
 
-It never throws (anything unexpected is left to OpenLineage). `scripts/verify/openlineage-streaming-lineage.sh` checks a batch-read `MERGE`, a stream `MERGE` and a stream `MERGE` with a Python UDF in the runtime image: all three must map every column from the bronze table.
+It never throws (anything unexpected is left to OpenLineage).
+
+The same jar holds `LineageBucketInputs`, which sessions use as OpenLineage's `transform` transport around the S3 transport: a Spark file stream names every file it reads as its own input, so a job reading the lineage bucket (the audit product's lineage bronze) wrote events that grew with the files read (11 MB for 2,800 files, three times per run). In the bucket's namespace it cuts `/<day>/<run>[/<ms>.json]` from names and merges the duplicate inputs and column-lineage sources (one input per `<product>/<environment>`); other datasets and facets pass unchanged. `scripts/verify/openlineage-streaming-lineage.sh` checks a batch-read `MERGE`, a stream `MERGE` and a stream `MERGE` with a Python UDF in the runtime image: all three must map every column from the bronze table.
 - See [Known limitations](limitations.md).

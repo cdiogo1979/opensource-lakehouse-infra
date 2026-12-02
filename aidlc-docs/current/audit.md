@@ -125,3 +125,13 @@ The complete audit history through intent `20261130-airflow-run-hygiene` is pres
 **Email**: cdiogo@gmail.com
 
 ---
+
+## Production: lineage silver out of memory
+**Timestamp**: 2026-12-02T19:10:00Z
+**User Input**: "merged both , this task is failing http://localhost:8085/dags/audit-main-lineage_audit/runs/scheduled__2026-12-02T17:05:00+00:00/tasks/submit_lineage_load"
+**AI Response**: "OutOfMemoryError (1 GB driver) on production's first lineage silver run. Cause: the lineage bronze job's own events listed every file it read (10.9 MB each). Platform: LineageBucketInputs transformer merges lineage-bucket inputs (events 115 kB to 6 kB in the test); lakehouse_spark uses the transform transport around S3; image rebuilt and tagged live. Audit product: per-table event schemas and a join instead of a per-row search (paired intent), so the existing large events load within 1 GB."
+**Context**: DEPLOY - production verification.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---

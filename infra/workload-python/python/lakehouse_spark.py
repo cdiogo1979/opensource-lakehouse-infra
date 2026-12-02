@@ -68,6 +68,7 @@ QUIET_LOGGERS = (
 LINEAGE_KEY_DIR = Path("/run/secrets/lakehouse-lineage")
 LINEAGE_READER_KEY_DIR = Path("/run/secrets/lakehouse-lineage-readers")
 LINEAGE_BUCKET = "lakehouse-lineage"
+LINEAGE_TRANSFORMER = "local.lakehouse.spark.lineage.LineageBucketInputs"
 LINEAGE_LISTENER = "io.openlineage.spark.agent.OpenLineageSparkListener"
 LINEAGE_DISABLED_FACETS = "[spark_unknown;spark.logicalPlan;debug]"
 LINEAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$")
@@ -177,10 +178,15 @@ def lineage_settings(product: str, environment: str, run_id: str, day: datetime)
     """The listener and S3 transport settings of a session with a lineage key (OL-1 to OL-5)."""
     return {
         "spark.extraListeners": LINEAGE_LISTENER,
-        "spark.openlineage.transport.type": "s3",
-        "spark.openlineage.transport.endpoint": RUSTFS_ENDPOINT,
-        "spark.openlineage.transport.bucketName": LINEAGE_BUCKET,
-        "spark.openlineage.transport.fileNamePrefix": lineage_prefix(product, environment, day, run_id),
+        # The S3 transport, behind the platform's transformer that merges a lineage-bucket reader's
+        # per-file inputs (lakehouse-openlineage-streaming): events stay small whatever the job reads.
+        "spark.openlineage.transport.type": "transform",
+        "spark.openlineage.transport.transformerClass": LINEAGE_TRANSFORMER,
+        "spark.openlineage.transport.transformerProperties.namespace": f"s3://{LINEAGE_BUCKET}",
+        "spark.openlineage.transport.transport.type": "s3",
+        "spark.openlineage.transport.transport.endpoint": RUSTFS_ENDPOINT,
+        "spark.openlineage.transport.transport.bucketName": LINEAGE_BUCKET,
+        "spark.openlineage.transport.transport.fileNamePrefix": lineage_prefix(product, environment, day, run_id),
         "spark.openlineage.namespace": f"lakehouse.{product}.{environment}",
         "spark.openlineage.facets.disabled": LINEAGE_DISABLED_FACETS,
     }

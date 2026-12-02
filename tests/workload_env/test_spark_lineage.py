@@ -44,10 +44,13 @@ def test_settings_add_the_listener_the_s3_transport_and_disable_risky_facets():
     s = ls.lineage_settings("audit", "prod", RUN, NOW)
     assert s == {
         "spark.extraListeners": "io.openlineage.spark.agent.OpenLineageSparkListener",
-        "spark.openlineage.transport.type": "s3",
-        "spark.openlineage.transport.endpoint": "http://rustfs:9000",
-        "spark.openlineage.transport.bucketName": "lakehouse-lineage",
-        "spark.openlineage.transport.fileNamePrefix": f"audit/prod/2026-12-02/{RUN}/",
+        "spark.openlineage.transport.type": "transform",
+        "spark.openlineage.transport.transformerClass": "local.lakehouse.spark.lineage.LineageBucketInputs",
+        "spark.openlineage.transport.transformerProperties.namespace": "s3://lakehouse-lineage",
+        "spark.openlineage.transport.transport.type": "s3",
+        "spark.openlineage.transport.transport.endpoint": "http://rustfs:9000",
+        "spark.openlineage.transport.transport.bucketName": "lakehouse-lineage",
+        "spark.openlineage.transport.transport.fileNamePrefix": f"audit/prod/2026-12-02/{RUN}/",
         "spark.openlineage.namespace": "lakehouse.audit.prod",
         "spark.openlineage.facets.disabled": "[spark_unknown;spark.logicalPlan;debug]",
     }
@@ -67,7 +70,7 @@ def test_an_airflow_task_uses_the_factory_run_id_and_parent_and_never_sets_the_j
                "LAKEHOUSE_LINEAGE_PARENT_NAMESPACE": "lakehouse.default.uat", "LAKEHOUSE_LINEAGE_PARENT_NAME": "default-uat-tpch_medallion.submit_tpch_region_load",
                "LAKEHOUSE_LINEAGE_PARENT_RUN_ID": RUN}
     s = ls._session_lineage(environ, NOW)
-    assert s["spark.openlineage.transport.fileNamePrefix"] == f"default/uat/2026-12-02/{RUN}/"
+    assert s["spark.openlineage.transport.transport.fileNamePrefix"] == f"default/uat/2026-12-02/{RUN}/"
     assert (s["spark.openlineage.parentJobNamespace"], s["spark.openlineage.parentJobName"], s["spark.openlineage.parentRunId"]) == (
         "lakehouse.default.uat", "default-uat-tpch_medallion.submit_tpch_region_load", RUN)
     assert "spark.driver.extraJavaOptions" not in s  # set by the factory on spark-submit (OL-6)
@@ -82,7 +85,7 @@ def test_a_partial_parent_is_left_out(keys):
 def test_a_jupyter_session_gets_a_new_run_and_the_key_on_the_driver_jvm_only(keys):
     (keys[0] / "default-dev").write_text("[default]\n")
     s = ls._session_lineage({"JUPYTERHUB_API_TOKEN": "t", "LAKEHOUSE_PRODUCT": "default"}, NOW)
-    run = s["spark.openlineage.transport.fileNamePrefix"].split("/")[3]
+    run = s["spark.openlineage.transport.transport.fileNamePrefix"].split("/")[3]
     assert uuid.UUID(run) and s["spark.openlineage.namespace"] == "lakehouse.default.dev"
     assert s["spark.driver.extraJavaOptions"] == f"-Daws.sharedCredentialsFile={keys[0] / 'default-dev'}"
 
@@ -106,7 +109,7 @@ def test_quiet_loggers_include_the_openlineage_noise():
 def test_settings_are_stable_and_never_carry_an_environment_secret(product, environment, run, secrets):
     first = ls.lineage_settings(product, environment, str(run), NOW)
     assert first == ls.lineage_settings(product, environment, str(run), NOW)
-    assert first["spark.openlineage.transport.fileNamePrefix"] == ls.lineage_prefix(product, environment, NOW, str(run))
+    assert first["spark.openlineage.transport.transport.fileNamePrefix"] == ls.lineage_prefix(product, environment, NOW, str(run))
     assert all(f in first["spark.openlineage.facets.disabled"] for f in ("spark_unknown", "spark.logicalPlan", "debug"))
     values = " ".join(first.values())
     assert not any(secret in values for secret in secrets.values() if secret.strip() and secret not in (product, environment))
