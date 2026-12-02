@@ -75,3 +75,13 @@ The complete audit history through intent `20261130-airflow-run-hygiene` is pres
 **Email**: cdiogo@gmail.com
 
 ---
+
+## Code Generation approval; Build and Test start
+**Timestamp**: 2026-12-02T13:30:00Z
+**User Input**: "approve and continue"
+**AI Response**: "Code Generation approved. Build and Test: fast-forward the running checkout to the worktree commit, check single-file mounts, rebuild images and restart the stack (start, start-airflow), then run the live checks."
+**Context**: CONSTRUCTION - Build and Test.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
