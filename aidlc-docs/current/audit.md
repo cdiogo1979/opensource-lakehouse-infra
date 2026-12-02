@@ -5,3 +5,63 @@ The complete audit history through intent `20261130-airflow-run-hygiene` is pres
 ## Intent Closure: 20261130-airflow-run-hygiene
 **Archive**: `aidlc-docs/archive/20261130-airflow-run-hygiene`
 **Summary**: `aidlc-docs/archive/20261130-airflow-run-hygiene/intent-summary.md`
+
+## Intent Start and Requirements Analysis: 20261202-spark-openlineage-capture
+**Timestamp**: 2026-12-02T09:30:00Z
+**User Input**: "lets stop this . before we need to enable lineage in spark jobs so that the table lineage gets recorded as well" / "i would like column level lineaage... instead of database , could the openlineage listener not dump the events to a audit buckt location ?" / "would the pltaform job not be a normal bronze silver as now as we have for all other audit sources?" / "start an intent with 1" / answers: "Coverage: All sessions; Retention: 30 days; Write keys: Per product environment; Subproject: lineage" (all Recommended)
+**AI Response**: "Opened on branch spark-openlineage-capture from main (the Metabase intent stays paused on its branch). Findings: one session builder and one runtime image for Airflow and Jupyter; Polaris reports already hold Spark app ids (table-level lineage); OpenLineage 1.55.0 with an S3 transport (default-chain credentials, HEAD before put, ms file names, trust-all TLS moot on internal HTTP). requirements.md: FR-1 capture in every session (jars locked, listener in lakehouse_spark, column lineage, no secrets, run identity with Airflow parent), FR-2 platform bucket lakehouse-lineage (30 days), FR-3 put-only keys per product environment, FR-4 platform_sources.spark_lineage, FR-5 operations; NFRs; a trial first."
+**Context**: INCEPTION - Requirements Analysis; awaiting approval.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
+
+## Requirements approval and Workflow Planning
+**Timestamp**: 2026-12-02T09:45:00Z
+**User Input**: "approve and continue"
+**AI Response**: "Requirements approved (both intents). Execution plan written and approved under the standing instruction; the trial runs first. Trial finding so far: the runtime image's iceberg-aws-bundle 1.10.2 contains AWS SDK v2 2.33.0 (S3 client, no url-connection-client), so the S3 transport also needs url-connection-client 2.33.0."
+**Context**: INCEPTION - Trial.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
+
+## Trial (part 1, offline)
+**Timestamp**: 2026-12-02T10:40:00Z
+**User Input**: (none; trial approved with the plan)
+**AI Response**: "Trial findings L-1 to L-12 (inception/trial/trial-findings.md): two jars suffice (transports-s3 shades its AWS SDK; unrelocated Netty ran fine locally); no measurable overhead; column lineage works for CTAS, INSERT with join and aggregate, and DataFrame writes, but not from in-memory merge sources; Airflow parent and application id chain works; no planted secret leaked; key rights as planned except overwrite, which bucket versioning makes harmless; RustFS accepts lifecycle and versioning; versioned-bucket removal needs explicit version ids. Trial resources removed."
+**Context**: INCEPTION - Trial done.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
+
+## Trial approval and Application Design
+**Timestamp**: 2026-12-02T10:55:00Z
+**User Input**: "approve and continue"
+**AI Response**: "Trial results accepted. Application Design plan Q1-Q4 answered with the recommended options under the standing instruction (Jupyter uses the started product's dev key; Airflow parent per task attempt via spark-submit --conf; key code generalized from checkpoint keys; reader keys per reading product). Artifacts: components L1-L9, methods, services, dependencies, application-design LD-1..LD-9 with Security compliance (no blocking finding; internal HTTP accepted as for all data traffic)."
+**Context**: INCEPTION - Application Design; awaiting approval.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
+
+## Application Design approval and Functional Design
+**Timestamp**: 2026-12-02T11:05:00Z
+**User Input**: "approve and continue"
+**AI Response**: "Application Design approved. Functional Design plan Q1 (key only on the driver JVM via aws.sharedCredentialsFile) and Q2 (run id: Airflow parent UUID v5, Jupyter UUID4) answered with the recommended options under the standing instruction. Generated business-logic-model (F1-F8), business-rules (OL-1 to OL-13), domain-entities with PBT properties."
+**Context**: CONSTRUCTION - Functional Design; awaiting approval.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
+
+## Functional Design approval; Code Generation start
+**Timestamp**: 2026-12-02T11:15:00Z
+**User Input**: "approve and continue"
+**AI Response**: "Functional Design approved. Code is written in a separate worktree (../infra-lineage-dev, branch spark-openlineage-capture-dev), because the DAG factory directory is a live mount in the scheduler and several files are single-file mounts; the changes are applied to the running checkout together at Build and Test, followed by a mount check and container recreation."
+**Context**: CONSTRUCTION - Code Generation.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
