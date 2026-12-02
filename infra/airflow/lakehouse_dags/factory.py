@@ -428,15 +428,18 @@ def _submit_spark_job(entrypoint: str, environment: str, spark_master: str, args
     LOGGER.info("Workflow arguments: %s", redact_spark_output(json.dumps(list(args))))
     if values:
         LOGGER.info("Effective arguments with this run's task_args: %s", redact_spark_output(json.dumps(run_args)))
-    lineage_key, exec_environment = None, None
+    ti = context["ti"]
+    task_id = getattr(ti, "task_id", None)
+    # The task's full name for the job's own records (for example a bronze table's copy_task); not a secret.
+    exec_environment = {"LAKEHOUSE_JOB_NAME": f"{context['dag'].dag_id}.{task_id}"} if task_id else {}
+    lineage_key = None
     name = f"{product}-{environment}"
     staged = LINEAGE_KEYS_DIR / name
     if LINEAGE_NAME.fullmatch(product or "") and staged.is_file() and not staged.is_symlink():
         lineage_key = f"{LINEAGE_KEY_TARGET}/{name}"
-        ti = context["ti"]
-        exec_environment = lineage_parent(context["dag"].dag_id, str(context["run_id"]), ti.task_id, int(getattr(ti, "try_number", 1) or 1), product, environment)
+        exec_environment.update(lineage_parent(context["dag"].dag_id, str(context["run_id"]), ti.task_id, int(getattr(ti, "try_number", 1) or 1), product, environment))
     _run_in_container(
-        submit_command(entrypoint, environment, spark_master, tuple(run_args), lineage_key), f"Spark workload {entrypoint}", docker_url, exec_environment, **context
+        submit_command(entrypoint, environment, spark_master, tuple(run_args), lineage_key), f"Spark workload {entrypoint}", docker_url, exec_environment or None, **context
     )
 
 

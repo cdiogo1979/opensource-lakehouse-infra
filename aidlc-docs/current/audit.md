@@ -95,3 +95,13 @@ The complete audit history through intent `20261130-airflow-run-hygiene` is pres
 **Email**: cdiogo@gmail.com
 
 ---
+
+## Follow-up from the paired audit intent: task name for jobs
+**Timestamp**: 2026-12-02T16:40:00Z
+**User Input**: "go ahead with all four and the delete the existing data for a fresh load . furthermore can have  cosolidated gold tables, one per column and one per table with the "latest" lineage info?"
+**AI Response**: "The DAG factory now always passes LAKEHOUSE_JOB_NAME=<dag_id>.<task_id> in each submit task's exec environment (with or without lineage), so product jobs can record the full task name (the audit product's copy_task). Factory tests updated (127 passed); airflow.md documents it. The rest of the request is in the audit product."
+**Context**: CONSTRUCTION - Build and Test follow-up (applied live: lakehouse_dags is a directory mount).
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---

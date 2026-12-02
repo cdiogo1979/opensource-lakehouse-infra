@@ -638,7 +638,8 @@ def test_a_task_with_a_staged_key_passes_the_parent_in_its_exec_environment(tmp_
     factory._submit_spark_job("tpch/bronze/x.py", "uat", "local[2]", [], "unix://x", "tpch_region_load", "default", **ctx)
     command, environment = calls[0]
     assert "spark.driver.extraJavaOptions=-Daws.sharedCredentialsFile=/run/secrets/lakehouse-lineage/default-uat" in command
-    assert environment == factory.lineage_parent("default-uat-tpch_medallion", "manual__1", "submit_tpch_region_load", 1, "default", "uat")
+    job = {"LAKEHOUSE_JOB_NAME": "default-uat-tpch_medallion.submit_tpch_region_load"}
+    assert environment == {**job, **factory.lineage_parent("default-uat-tpch_medallion", "manual__1", "submit_tpch_region_load", 1, "default", "uat")}
     calls.clear()
     factory._submit_spark_job("tpch/bronze/x.py", "uat", "local[2]", [], "unix://x", "tpch_region_load", "other", **ctx)
-    assert calls[0][1] is None and not any("extraJavaOptions" in part for part in calls[0][0])
+    assert calls[0][1] == job and not any("extraJavaOptions" in part for part in calls[0][0])
