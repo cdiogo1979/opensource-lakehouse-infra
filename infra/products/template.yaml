@@ -54,11 +54,13 @@ apps:
 # polaris_audit is the StarRocks catalog over Polaris's catalog events and Iceberg scan and
 # commit reports (every Spark read and write, 30 days); airflow_audit is the StarRocks
 # catalog over Airflow's DAG runs, task instances and tries, and audit log (every product's
-# DAGs, with run arguments as triggered). All three are meant for the audit data product only.
+# DAGs, with run arguments as triggered); spark_lineage is the platform's bucket of OpenLineage
+# events of every Spark run. All four are meant for the audit data product only.
 # platform_sources:
 #   starrocks_audit: {owner: none, developer: none, analyst: none, writer: none}
 #   polaris_audit: {owner: none, developer: none, analyst: none, writer: none}
 #   airflow_audit: {owner: none, developer: none, analyst: none, writer: none}
+#   spark_lineage: {owner: none, developer: none, analyst: none, writer: none}
 # Service user for the product's workloads; its password file is written when
 # the user is created (default password ChangeM3!) and never reset afterwards.
 writer_user:

@@ -93,8 +93,9 @@ OPTIONAL_TOP_LEVEL_KEYS = ("repo", "platform_sources")
 # the StarRocks audit log staging table, the StarRocks catalog polaris_audit over Polaris's
 # catalog events and scan and commit reports (intent 20261126-polaris-audit-capture), and the
 # StarRocks catalog airflow_audit over Airflow's DAG runs, task instances and audit log
-# (intent 20261130-airflow-audit-exposure).
-PLATFORM_SOURCES = ("starrocks_audit", "polaris_audit", "airflow_audit")
+# (intent 20261130-airflow-audit-exposure), and the platform's Spark lineage bucket of OpenLineage
+# events (intent 20261202-spark-openlineage-capture).
+PLATFORM_SOURCES = ("starrocks_audit", "polaris_audit", "airflow_audit", "spark_lineage")
 PLATFORM_SOURCE_LEVELS = ("none", "read")
 REPO_KEYS = ("url", "prod_branch", "uat_branch")
 # Airflow Git bundles: <name>-main (prod branch) and <name>-uat (UAT branch).

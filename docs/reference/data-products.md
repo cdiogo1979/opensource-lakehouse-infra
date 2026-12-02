@@ -65,22 +65,24 @@ repo:                      # optional: the product's DAG and CI repository (read
 
 ## Platform sources
 
-The optional `platform_sources` block grants a product's roles read access to platform-wide data. All three sources are meant for the audit data product only:
+The optional `platform_sources` block grants a product's roles read access to platform-wide data. All four sources are meant for the audit data product only:
 
 - `starrocks_audit`: the StarRocks audit log staging table ([StarRocks — audit capture](starrocks.md#audit-capture)), every statement of every user;
 - `polaris_audit`: the StarRocks catalog over Polaris's catalog events and Iceberg scan and commit reports ([Polaris — audit capture](polaris.md#audit-capture)), every Spark read and write;
-- `airflow_audit`: the StarRocks catalog over Airflow's DAG runs, task instances and tries, and audit log ([Airflow — audit exposure](airflow.md#audit-exposure)), every product's DAGs, with run arguments as triggered.
+- `airflow_audit`: the StarRocks catalog over Airflow's DAG runs, task instances and tries, and audit log ([Airflow — audit exposure](airflow.md#audit-exposure)), every product's DAGs, with run arguments as triggered;
+- `spark_lineage`: the OpenLineage events of every Spark session in the platform bucket `lakehouse-lineage` ([Spark lineage](spark-lineage.md)), with column lineage, kept 30 days.
 
 ```yaml
 platform_sources:
   starrocks_audit: {owner: read, developer: read, analyst: none, writer: read}
   polaris_audit: {owner: read, developer: read, analyst: none, writer: read}
   airflow_audit: {owner: read, developer: read, analyst: none, writer: read}
+  spark_lineage: {owner: read, developer: read, analyst: none, writer: read}
 ```
 
 - Every role must be listed, with `none` or `read`; an unknown source, role or level fails validation. Without the block, every role has `none`.
-- `read` is `SELECT` on `starrocks_audit_db__.starrocks_audit_tbl__` (`starrocks_audit`) or `USAGE` on the catalog `polaris_audit` / `airflow_audit` with `SELECT` on its `audit_export` views (`polaris_audit`, `airflow_audit`) for that role in StarRocks, kept by the StarRocks bootstrap like the other grants and revoked when the block or the level is removed.
-- `data-products/audit.yaml` declares all three for owners, developers and the writer.
+- `read` is `SELECT` on `starrocks_audit_db__.starrocks_audit_tbl__` (`starrocks_audit`) or `USAGE` on the catalog `polaris_audit` / `airflow_audit` with `SELECT` on its `audit_export` views (`polaris_audit`, `airflow_audit`) for that role in StarRocks, kept by the StarRocks bootstrap like the other grants and revoked when the block or the level is removed. For `spark_lineage`, `read` is a RustFS reader key for the lineage bucket, mounted in the product's Airflow runs and in its owners' and developers' Jupyter servers.
+- `data-products/audit.yaml` declares all four for owners, developers and the writer.
 
 ## Access levels
 

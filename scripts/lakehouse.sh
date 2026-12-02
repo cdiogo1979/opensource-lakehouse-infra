@@ -44,7 +44,7 @@ AIRFLOW_COMPOSE=("${COMPOSE[@]}" -f compose.airflow.yml --profile airflow)
 RECONCILER_COMPOSE=(docker compose -f compose.core.yml --profile scheduled-reconciliation)
 reconciler_exists() { docker inspect lakehouse-local-polaris-group-reconciler-1 >/dev/null 2>&1; }
 
-usage() { echo "Usage: scripts/lakehouse.sh {start|status|stop|start-airflow|airflow-status|stop-airflow|reconcile-starrocks [--dry-run]|rotate-checkpoint-keys [--product FILE]|reset [--yes|--dry-run]}" >&2; }
+usage() { echo "Usage: scripts/lakehouse.sh {start|status|stop|start-airflow|airflow-status|stop-airflow|reconcile-starrocks [--dry-run]|rotate-checkpoint-keys [--product FILE]|rotate-lineage-keys [--product FILE]|reset [--yes|--dry-run]}" >&2; }
 
 # The staged checkpoint keys are bind-mounted into the Hub and the Airflow scheduler; create the
 # folder first so Docker never creates it, and say which buckets still lack a key.
@@ -52,6 +52,16 @@ prepare_checkpoint_keys() {
   mkdir -p "$ROOT_DIR/.runtime/container-mounts/checkpoint-keys"
   chmod 755 "$ROOT_DIR/.runtime/container-mounts/checkpoint-keys"
   python3 infra/rustfs/bootstrap-checkpoint-keys.py --check-staged
+}
+
+# Spark lineage keys (intent 20261202-spark-openlineage-capture) are staged here and bind-mounted
+# into the Hub and the Airflow scheduler; create the folders first so Docker never creates them.
+prepare_lineage_dirs() {
+  local dir
+  for dir in lineage-keys lineage-reader-keys; do
+    mkdir -p "$ROOT_DIR/.runtime/container-mounts/$dir"
+    chmod 755 "$ROOT_DIR/.runtime/container-mounts/$dir"
+  done
 }
 
 require_tools() {
@@ -83,6 +93,8 @@ show_status() {
   # above 0, Spark writes fail at once; see docs/reference/limitations.md. Counts only, never keys.
   refusals="$(docker logs --since 1h lakehouse-local-rustfs-1 2>&1 | grep -cE 'S3Error \{ code: (ExpiredToken|InvalidAccessKeyId|AccessDenied)' || true)"
   printf '%-16s %s\n' "rustfs-auth" "${refusals:-0} credential refusal(s) in the last hour"
+  # Spark lineage bucket: versioning, events in the last hour, oldest event (lifecycle working).
+  python3 infra/rustfs/bootstrap-lineage.py --status 2>/dev/null || printf '%-16s %s\n' "lineage" "status unavailable"
   # StarRocks audit capture (AuditLoader plugin and staging table) and the audit catalogs
   # (polaris_audit, airflow_audit); silent when StarRocks is off or down.
   if [[ "$STARROCKS_ENABLED" == true && "$(service_state starrocks-fe)" == healthy ]]; then
@@ -143,13 +155,16 @@ start_stack() {
     return 2
   fi
   python3 scripts/setup/prepare-runtime.py
+  prepare_lineage_dirs
   # Airflow runs and the Spark smoke checks use the shared Spark runtime image.
   docker build -t local/lakehouse-spark-runtime:3.5.9_1.10.2 -f infra/spark-runtime/Dockerfile .
   if [[ "$JUPYTER_ENABLED" == true ]]; then
     python3 scripts/setup/prepare-jupyterhub-broker-certificates.py
     JUPYTERHUB_BROKER_CA_HOST_PATH="$ROOT_DIR/.runtime/container-mounts/jupyterhub-broker-ca.crt"
     JUPYTERHUB_CHECKPOINT_KEYS_HOST_DIR="$ROOT_DIR/.runtime/container-mounts/checkpoint-keys"
-    export JUPYTERHUB_BROKER_CA_HOST_PATH JUPYTERHUB_CHECKPOINT_KEYS_HOST_DIR
+    JUPYTERHUB_LINEAGE_KEYS_HOST_DIR="$ROOT_DIR/.runtime/container-mounts/lineage-keys"
+    JUPYTERHUB_LINEAGE_READER_KEYS_HOST_DIR="$ROOT_DIR/.runtime/container-mounts/lineage-reader-keys"
+    export JUPYTERHUB_BROKER_CA_HOST_PATH JUPYTERHUB_CHECKPOINT_KEYS_HOST_DIR JUPYTERHUB_LINEAGE_KEYS_HOST_DIR JUPYTERHUB_LINEAGE_READER_KEYS_HOST_DIR
     python3 scripts/setup/check-jupyter-user-network.py
     python3 scripts/setup/validate-jupyterhub-credentials.py
     # A first bootstrap starts the stack before the keys exist; spawns then fail only for those buckets.
@@ -160,6 +175,8 @@ start_stack() {
   fi
   "${COMPOSE[@]}" up -d --build keycloak-db polaris-db rustfs ldap
   wait_for_services keycloak-db polaris-db rustfs ldap
+  # The platform's Spark lineage bucket and keys (idempotent); without them runs record no lineage.
+  python3 infra/rustfs/bootstrap-lineage.py || echo "WARNING: Spark lineage storage was not set up; Spark runs record no lineage until the next start." >&2
   "${COMPOSE[@]}" --profile schema-init run --rm polaris-schema-init
   "${COMPOSE[@]}" up -d keycloak polaris
   wait_for_services keycloak polaris
@@ -220,10 +237,14 @@ prepare_airflow_environment() {
   LAKEHOUSE_BROKER_CA_HOST_PATH="${LAKEHOUSE_BROKER_CA_HOST_PATH:-${ROOT_DIR}/.runtime/container-mounts/airflow-token-broker-ca.crt}"
   LAKEHOUSE_STARROCKS_CA_HOST_PATH="${LAKEHOUSE_STARROCKS_CA_HOST_PATH:-${ROOT_DIR}/.runtime/container-mounts/starrocks-ca.crt}"
   LAKEHOUSE_CHECKPOINT_KEYS_HOST_DIR="${ROOT_DIR}/.runtime/container-mounts/checkpoint-keys"
+  LAKEHOUSE_LINEAGE_KEYS_HOST_DIR="${ROOT_DIR}/.runtime/container-mounts/lineage-keys"
+  LAKEHOUSE_LINEAGE_READER_KEYS_HOST_DIR="${ROOT_DIR}/.runtime/container-mounts/lineage-reader-keys"
+  prepare_lineage_dirs
   LAKEHOUSE_BUNDLE_CONFIG_LIST="$(python3 scripts/setup/airflow-bundle-config.py)"
   AIRFLOW_HOST_PORT="${AIRFLOW_HOST_PORT:-8085}"
   export AIRFLOW_UID DOCKER_GID LAKEHOUSE_BUNDLE_HOST_ROOT
   export LAKEHOUSE_BUNDLE_CONTAINER_ROOT LAKEHOUSE_BROKER_CA_HOST_PATH LAKEHOUSE_STARROCKS_CA_HOST_PATH LAKEHOUSE_CHECKPOINT_KEYS_HOST_DIR LAKEHOUSE_BUNDLE_CONFIG_LIST AIRFLOW_HOST_PORT
+  export LAKEHOUSE_LINEAGE_KEYS_HOST_DIR LAKEHOUSE_LINEAGE_READER_KEYS_HOST_DIR
 }
 
 airflow_service_state() {
@@ -347,6 +368,7 @@ case "${1:-}" in
   reset) require_tools; python3 scripts/operations/reset-lakehouse.py "${@:2}" ;;
   reconcile-starrocks) require_tools; python3 infra/starrocks/reconcile-starrocks-users.py "${@:2}" ;;
   rotate-checkpoint-keys) require_tools; python3 infra/rustfs/bootstrap-checkpoint-keys.py --rotate "${@:2}" ;;
+  rotate-lineage-keys) require_tools; python3 infra/rustfs/bootstrap-lineage.py --rotate "${@:2}" ;;
   status) require_tools; show_status ;;
   start-airflow) start_airflow ;;
   airflow-status)

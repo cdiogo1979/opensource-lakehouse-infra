@@ -50,6 +50,7 @@ The reset deletes all local platform state, so the next start begins from nothin
 
   `infra/keycloak/bootstrap-realm.py` refuses to continue while the file and Keycloak disagree.
 - **Checkpoint keys**: `./scripts/lakehouse.sh rotate-checkpoint-keys [--product FILE]` (see [Streaming checkpoints](streaming-checkpoints.md)).
+- **Lineage keys**: `./scripts/lakehouse.sh rotate-lineage-keys [--product FILE]` (see [Spark lineage](spark-lineage.md)).
 - **StarRocks catalog secret**: `python3 infra/starrocks/bootstrap-starrocks.py --recreate-catalogs` (see [StarRocks](starrocks.md#users)).
 - **JupyterHub broker trust**: see [JupyterHub](jupyterhub.md). **Auth-state key**: do not regenerate it while Hub sessions must stay readable.
 - **LDAP**:

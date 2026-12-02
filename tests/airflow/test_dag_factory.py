@@ -188,7 +188,7 @@ class FakeContainer:
         self.exit_code, self.output = exit_code, output
         self.commands, self.removed, self.started = [], False, False
 
-    def exec_run(self, command, workdir, demux):
+    def exec_run(self, command, workdir, demux, environment=None):
         self.commands.append((command, workdir))
         return type("Result", (), {"exit_code": self.exit_code, "output": self.output})()
 
@@ -584,3 +584,61 @@ def test_a_failing_sweep_never_fails_the_run(monkeypatch, caplog):
     assert state["run_handle"] == "h" and container.started
     assert "Leftover Spark run container lakehouse-x was not removed: RuntimeError" in caplog.text
     assert later.removed  # one failed removal (another run removing it) doesn't skip the others
+
+
+# --- Spark lineage (intent 20261202-spark-openlineage-capture, OL-1, OL-5, OL-6, OL-13) ------
+
+
+def test_the_lineage_parent_is_stable_per_task_attempt():
+    first = factory.lineage_parent("default-uat-tpch_medallion", "manual__1", "submit_tpch_region_load", 1, "default", "uat")
+    assert first == factory.lineage_parent("default-uat-tpch_medallion", "manual__1", "submit_tpch_region_load", 1, "default", "uat")
+    assert first["LAKEHOUSE_LINEAGE_PARENT_NAMESPACE"] == "lakehouse.default.uat"
+    assert first["LAKEHOUSE_LINEAGE_PARENT_NAME"] == "default-uat-tpch_medallion.submit_tpch_region_load"
+    assert first["LAKEHOUSE_LINEAGE_RUN_ID"] == first["LAKEHOUSE_LINEAGE_PARENT_RUN_ID"]
+    retry = factory.lineage_parent("default-uat-tpch_medallion", "manual__1", "submit_tpch_region_load", 2, "default", "uat")
+    assert retry["LAKEHOUSE_LINEAGE_RUN_ID"] != first["LAKEHOUSE_LINEAGE_RUN_ID"]
+
+
+def test_submit_puts_the_lineage_key_on_the_driver_jvm_only():
+    plain = factory.submit_command("tpch/bronze/x.py", "uat", "local[2]")
+    assert not any("extraJavaOptions" in part for part in plain)
+    command = factory.submit_command("tpch/bronze/x.py", "uat", "local[2]", ("--a=1",), "/run/secrets/lakehouse-lineage/default-uat")
+    conf = command.index("--conf")
+    assert command[conf + 1] == "spark.driver.extraJavaOptions=-Daws.sharedCredentialsFile=/run/secrets/lakehouse-lineage/default-uat"
+    assert conf < command.index("/opt/lakehouse-bundle/notebooks/workload/tpch/bronze/x.py") and command[-2:] == ["--", "--a=1"]
+
+
+def test_lineage_keys_are_mounted_when_staged_and_never_fail_the_run(tmp_path, monkeypatch):
+    writers, readers = tmp_path / "lineage-keys", tmp_path / "lineage-reader-keys"
+    writers.mkdir()
+    readers.mkdir()
+    monkeypatch.setenv("LAKEHOUSE_LINEAGE_KEYS_HOST_DIR", "/host/runtime/lineage-keys")
+    monkeypatch.setenv("LAKEHOUSE_LINEAGE_READER_KEYS_HOST_DIR", "/host/runtime/lineage-reader-keys")
+    assert factory._lineage_key_volumes("audit", "uat", writers, readers) == {}
+    (writers / "audit-uat").write_text("[default]\n")
+    (readers / "audit").write_text("{}")
+    assert factory._lineage_key_volumes("audit", "uat", writers, readers) == {
+        "/host/runtime/lineage-keys/audit-uat": {"bind": "/run/secrets/lakehouse-lineage/audit-uat", "mode": "ro"},
+        "/host/runtime/lineage-reader-keys/audit": {"bind": "/run/secrets/lakehouse-lineage-readers/audit", "mode": "ro"},
+    }
+    monkeypatch.setenv("LAKEHOUSE_LINEAGE_KEYS_HOST_DIR", "relative")
+    assert "/host/runtime/lineage-keys/audit-uat" not in factory._lineage_key_volumes("audit", "uat", writers, readers)
+    assert factory._lineage_key_volumes("../x", "uat", writers, readers) == {}
+
+
+def test_a_task_with_a_staged_key_passes_the_parent_in_its_exec_environment(tmp_path, monkeypatch):
+    writers = tmp_path / "lineage-keys"
+    writers.mkdir()
+    (writers / "default-uat").write_text("[default]\n")
+    monkeypatch.setattr(factory, "LINEAGE_KEYS_DIR", writers)
+    calls = []
+    monkeypatch.setattr(factory, "_run_in_container", lambda command, label, docker_url, exec_environment=None, **context: calls.append((command, exec_environment)))
+    ti = type("Ti", (), {"task_id": "submit_tpch_region_load", "try_number": 1, "xcom_pull": lambda self, task_ids: None})()
+    ctx = {"dag": type("Dag", (), {"dag_id": "default-uat-tpch_medallion", "task_ids": []})(), "run_id": "manual__1", "ti": ti, "params": {}}
+    factory._submit_spark_job("tpch/bronze/x.py", "uat", "local[2]", [], "unix://x", "tpch_region_load", "default", **ctx)
+    command, environment = calls[0]
+    assert "spark.driver.extraJavaOptions=-Daws.sharedCredentialsFile=/run/secrets/lakehouse-lineage/default-uat" in command
+    assert environment == factory.lineage_parent("default-uat-tpch_medallion", "manual__1", "submit_tpch_region_load", 1, "default", "uat")
+    calls.clear()
+    factory._submit_spark_job("tpch/bronze/x.py", "uat", "local[2]", [], "unix://x", "tpch_region_load", "other", **ctx)
+    assert calls[0][1] is None and not any("extraJavaOptions" in part for part in calls[0][0])

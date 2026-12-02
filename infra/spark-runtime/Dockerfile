@@ -17,6 +17,19 @@ RUN mvn --batch-mode --no-transfer-progress --strict-checksums org.apache.maven.
  && mvn --batch-mode --no-transfer-progress --strict-checksums org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy \
     -Dartifact=com.amazonaws:aws-java-sdk-bundle:1.12.262 \
     -DoutputDirectory=/build/s3a
+# Spark lineage (intent 20261202-spark-openlineage-capture): the OpenLineage Spark listener and its S3
+# transport, exactly the two artifacts (no transitive jars: the transport shades its AWS SDK), checked
+# against the repository's lock (SHA-256) so a changed artifact fails the build.
+COPY infra/spark-runtime/openlineage.lock /build/openlineage.lock
+RUN mvn --batch-mode --no-transfer-progress --strict-checksums org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy \
+    -Dartifact=io.openlineage:openlineage-spark_2.12:1.55.0 \
+    -DoutputDirectory=/build/openlineage \
+ && mvn --batch-mode --no-transfer-progress --strict-checksums org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy \
+    -Dartifact=io.openlineage:transports-s3:1.55.0 \
+    -DoutputDirectory=/build/openlineage \
+ && cd /build/openlineage \
+ && grep -v '^#' /build/openlineage.lock | sha256sum --check --strict \
+ && test "$(ls | wc -l)" -eq "$(grep -vc '^#' /build/openlineage.lock)"
 
 # The official Apache Spark image (Spark 3.5.9, Scala 2.12, Java 17 in /opt/java/openjdk, Python 3.10
 # on Ubuntu 22.04), multi-architecture. It runs as root here, as the platform's run containers expect.
@@ -32,6 +45,7 @@ COPY --from=token-provider-build /build/iceberg-runtime/iceberg-spark-runtime-3.
 COPY --from=token-provider-build /build/iceberg-runtime/iceberg-aws-bundle-1.10.2.jar /opt/spark/jars/
 COPY --from=token-provider-build /build/target/lakehouse-spark-token-provider.jar /opt/spark/jars/lakehouse-spark-token-provider.jar
 COPY --from=token-provider-build /build/s3a/hadoop-aws-3.3.4.jar /build/s3a/aws-java-sdk-bundle-1.12.262.jar /opt/spark/jars/
+COPY --from=token-provider-build /build/openlineage/openlineage-spark_2.12-1.55.0.jar /build/openlineage/transports-s3-1.55.0.jar /opt/spark/jars/
 COPY infra/jupyter/singleuser/spark-defaults.conf /opt/spark/conf/spark-defaults.conf
 
 # The shared workload Python environment (infra/workload-python): a venv holding exactly

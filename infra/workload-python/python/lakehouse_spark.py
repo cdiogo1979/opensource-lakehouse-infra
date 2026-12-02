@@ -24,8 +24,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from lakehouse_broker_client import request_user_token
@@ -56,7 +58,19 @@ QUIET_LOGGERS = (
     "org.apache.spark.sql.execution.streaming.CheckpointFileManager",
     "org.apache.spark.sql.execution.streaming.ResolveWriteToStream",
     "org.apache.hadoop.metrics2.impl.MetricsConfig",
+    # OpenLineage (intent 20261202-spark-openlineage-capture, trial L-3): a Java 17 reflection warning
+    # about connector extensions, and "Query execution is null" for statements without lineage (DDL).
+    "io.openlineage.spark.agent.lifecycle.SparkOpenLineageExtensionVisitorWrapper",
+    "io.openlineage.spark.agent.lifecycle.ContextFactory",
 )
+# Spark lineage (intent 20261202-spark-openlineage-capture): the OpenLineage listener writes one JSON
+# event per object to the platform bucket, with the key of the session's product environment (OL-1).
+LINEAGE_KEY_DIR = Path("/run/secrets/lakehouse-lineage")
+LINEAGE_READER_KEY_DIR = Path("/run/secrets/lakehouse-lineage-readers")
+LINEAGE_BUCKET = "lakehouse-lineage"
+LINEAGE_LISTENER = "io.openlineage.spark.agent.OpenLineageSparkListener"
+LINEAGE_DISABLED_FACETS = "[spark_unknown;spark.logicalPlan;debug]"
+LINEAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$")
 
 
 @dataclass(frozen=True)
@@ -147,6 +161,92 @@ def checkpoint_settings(keys: Mapping[str, CheckpointKey], region: str = DEFAULT
     return settings
 
 
+def _lineage_name(value: object, what: str) -> str:
+    if not isinstance(value, str) or not LINEAGE_NAME.fullmatch(value):
+        raise ValueError(f"Invalid lineage {what} {value!r}.")
+    return value
+
+
+def lineage_prefix(product: str, environment: str, day: datetime, run_id: str) -> str:
+    """``<product>/<environment>/<yyyy-mm-dd UTC>/<run uuid>/`` (OL-4)."""
+    run = str(uuid.UUID(str(run_id)))
+    return f"{_lineage_name(product, 'product')}/{_lineage_name(environment, 'environment')}/{day.astimezone(timezone.utc):%Y-%m-%d}/{run}/"
+
+
+def lineage_settings(product: str, environment: str, run_id: str, day: datetime) -> dict[str, str]:
+    """The listener and S3 transport settings of a session with a lineage key (OL-1 to OL-5)."""
+    return {
+        "spark.extraListeners": LINEAGE_LISTENER,
+        "spark.openlineage.transport.type": "s3",
+        "spark.openlineage.transport.endpoint": RUSTFS_ENDPOINT,
+        "spark.openlineage.transport.bucketName": LINEAGE_BUCKET,
+        "spark.openlineage.transport.fileNamePrefix": lineage_prefix(product, environment, day, run_id),
+        "spark.openlineage.namespace": f"lakehouse.{product}.{environment}",
+        "spark.openlineage.facets.disabled": LINEAGE_DISABLED_FACETS,
+    }
+
+
+def lineage_key_file(product: object, environment: object, directory: Path | None = None) -> Path | None:
+    """The mounted write key of the product environment, or ``None`` (then no lineage, OL-1)."""
+    directory = directory or LINEAGE_KEY_DIR
+    try:
+        name = f"{_lineage_name(product, 'product')}-{_lineage_name(environment, 'environment')}"
+    except ValueError:
+        return None
+    path = directory / name
+    return path if path.is_file() and not path.is_symlink() else None
+
+
+def lineage_reader_settings(product: object, directory: Path | None = None) -> dict[str, str]:
+    """S3A key for reading the lineage bucket, when the product's reader key is mounted (OL-8)."""
+    directory = directory or LINEAGE_READER_KEY_DIR
+    try:
+        path = directory / _lineage_name(product, "product")
+    except ValueError:
+        return {}
+    if not path.is_file() or path.is_symlink():
+        return {}
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        value = None
+    if not isinstance(value, dict) or set(value) != {"access_key", "secret_key"} or value["access_key"] != f"lineage-reader-{product}" \
+            or not isinstance(value["secret_key"], str) or not value["secret_key"]:
+        raise ValueError(f"The lineage reader key file for {product} is invalid.")
+    key = CheckpointKey(value["access_key"], value["secret_key"])
+    return {
+        f"spark.hadoop.fs.s3a.bucket.{LINEAGE_BUCKET}.access.key": key.access_key,
+        f"spark.hadoop.fs.s3a.bucket.{LINEAGE_BUCKET}.secret.key": key.secret_key,
+    }
+
+
+def _session_lineage(environ: Mapping[str, str], now: datetime) -> dict[str, str]:
+    """Lineage settings for this session (OL-1 to OL-6).
+
+    Airflow: the DAG factory sets, per task attempt, ``LAKEHOUSE_LINEAGE_RUN_ID`` and the parent
+    (``LAKEHOUSE_LINEAGE_PARENT_{NAMESPACE,NAME,RUN_ID}``) in the exec environment, and the driver JVM's
+    ``-Daws.sharedCredentialsFile`` on ``spark-submit`` (the JVM is already running here). Jupyter: a
+    new run id, and the JVM option is set here, since PySpark starts the JVM with these settings.
+    """
+    product, environment = environ.get("LAKEHOUSE_PRODUCT"), environ.get("LAKEHOUSE_ENVIRONMENT") or "dev"
+    key = lineage_key_file(product, environment)
+    if key is None:
+        return {}
+    run_id = environ.get("LAKEHOUSE_LINEAGE_RUN_ID") or str(uuid.uuid4())
+    settings = lineage_settings(product, environment, run_id, now)
+    parent = {
+        "spark.openlineage.parentJobNamespace": environ.get("LAKEHOUSE_LINEAGE_PARENT_NAMESPACE"),
+        "spark.openlineage.parentJobName": environ.get("LAKEHOUSE_LINEAGE_PARENT_NAME"),
+        "spark.openlineage.parentRunId": environ.get("LAKEHOUSE_LINEAGE_PARENT_RUN_ID"),
+    }
+    if all(parent.values()):
+        settings.update(parent)
+    if select_token_source(environ) == "jupyter":
+        # Only the driver JVM sees the key, never the whole container (OL-6).
+        settings["spark.driver.extraJavaOptions"] = f"-Daws.sharedCredentialsFile={key}"
+    return settings
+
+
 def select_token_source(environ: Mapping[str, str]) -> str:
     """``airflow`` or ``jupyter`` for this process; incomplete or missing settings are an error, never a fallback."""
     provider = environ.get("LAKEHOUSE_TOKEN_PROVIDER")
@@ -185,6 +285,9 @@ def create_spark_session(app_name: str = "lakehouse-user", catalog: str | None =
     catalog = catalog or os.environ.get("LAKEHOUSE_POLARIS_CATALOG") or "lakehouse"
     settings = catalog_settings(catalog)
     settings.update(checkpoint_settings(checkpoint_key_files(), os.environ.get("AWS_REGION") or DEFAULT_REGION))
+    settings.update(lineage_reader_settings(os.environ.get("LAKEHOUSE_PRODUCT")))
+
+    settings.update(_session_lineage(os.environ, datetime.now(timezone.utc)))
 
     from pyspark.sql import SparkSession
 

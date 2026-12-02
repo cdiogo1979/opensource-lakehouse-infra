@@ -46,7 +46,7 @@
 ### CONSTRUCTION PHASE
 - [x] Functional Design — approved 2026-12-02 (`construction/spark-openlineage-capture/functional-design/`)
 - [x] NFR Requirements, NFR Design, Infrastructure Design — SKIP
-- [ ] Code Generation — in progress (worktree `../infra-lineage-dev`, applied at Build and Test)
+- [ ] Code Generation — generated, awaiting approval (worktree `../infra-lineage-dev`, applied at Build and Test; `construction/spark-openlineage-capture/code/code-summary.md`)
 - [ ] Build and Test
 ### DEPLOY PHASE
 - [ ] Deploy handoff
