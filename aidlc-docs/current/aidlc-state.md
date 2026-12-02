@@ -3,7 +3,7 @@
 ## Project Information
 - Project Type: Brownfield
 - Start Date: 2026-12-02T09:30:00Z
-- Current Stage: CONSTRUCTION - Build and Test
+- Current Stage: DEPLOY - handoff (PR)
 - Intent: Capture Spark lineage, with table and column lineage, for every Spark session as OpenLineage events in a platform-owned lineage bucket (no database, no new service, independent of StarRocks), with write keys per product environment, run identity in the events, and read access for the audit product through `platform_sources`.
 - Intent ID: 20261202-spark-openlineage-capture
 - Previous Intent: aidlc-docs/archive/20261130-airflow-run-hygiene (closed). The intent `20261130-metabase-semantic-model` is paused on its own branch.
@@ -47,7 +47,7 @@
 - [x] Functional Design — approved 2026-12-02 (`construction/spark-openlineage-capture/functional-design/`)
 - [x] NFR Requirements, NFR Design, Infrastructure Design — SKIP
 - [x] Code Generation — approved 2026-12-02 (`construction/spark-openlineage-capture/code/code-summary.md`)
-- [ ] Build and Test — in progress
+- [x] Build and Test — passed 2026-12-02 (`construction/build-and-test/build-and-test-summary.md`); findings B-1, B-2 documented
 ### DEPLOY PHASE
 - [ ] Deploy handoff
 

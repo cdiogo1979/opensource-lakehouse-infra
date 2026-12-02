@@ -85,3 +85,13 @@ The complete audit history through intent `20261130-airflow-run-hygiene` is pres
 **Email**: cdiogo@gmail.com
 
 ---
+
+## Build and Test results
+**Timestamp**: 2026-12-02T14:40:00Z
+**User Input**: "i only executed the airflow ones , jupyter is not releveant"
+**AI Response**: "Stack restarted with lineage (bucket, six write keys, audit reader key); reconciler recreated for the data_products.py single-file mount. Key isolation 12/12. Airflow run default-uat-tpch_medallion: 112 events in 16 runs, parent task on every run, applicationId present, column lineage on silver outputs, no secrets. Scheduled audit DAGs: 246 events. Findings: B-1 datasets named by storage path (Polaris symlink lacks the catalog); B-2 collected-row bronze sources and foreachBatch MERGE stream sources are not captured, so bronze to silver lineage is missing for TPC-H and audit silver jobs (documented; Polaris scan reports as mitigation). Jupyter not exercised per the user. Suite 844 passed with the known macOS case-collision failure in test_workflow_spec p5."
+**Context**: CONSTRUCTION - Build and Test complete; PR next.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
