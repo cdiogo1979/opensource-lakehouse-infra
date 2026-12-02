@@ -44,3 +44,30 @@ def test_status_rotation_and_product_scripts():
     assert "python3 infra/rustfs/bootstrap-lineage.py\n" in (ROOT / "scripts/bootstrap-default-product.sh").read_text()
     assert 'python3 infra/rustfs/bootstrap-lineage.py "${product[@]}"' in (ROOT / "scripts/operations/create-data-product.sh").read_text()
     assert 'python3 infra/rustfs/bootstrap-lineage.py --remove "${product[@]}"' in (ROOT / "scripts/operations/remove-data-product.sh").read_text()
+
+
+# --- Column lineage extension (infra/spark-openlineage-streaming) ------------------------
+
+EXTENSION = ROOT / "infra/spark-openlineage-streaming"
+
+
+def test_the_image_builds_and_installs_the_column_lineage_extension():
+    assert "AS openlineage-extension-build" in DOCKERFILE and "COPY infra/spark-openlineage-streaming/src ./src" in DOCKERFILE
+    assert "COPY --from=openlineage-extension-build /build/target/lakehouse-openlineage-streaming.jar /opt/spark/jars/lakehouse-openlineage-streaming.jar" in DOCKERFILE
+    service = (EXTENSION / "src/main/resources/META-INF/services/io.openlineage.spark.api.OpenLineageEventHandlerFactory").read_text().strip()
+    assert service == "local.lakehouse.spark.lineage.StreamingLineageEventHandlerFactory"
+
+
+def test_the_extension_compiles_against_the_image_versions_and_provides_nothing_else():
+    pom = (EXTENSION / "pom.xml").read_text()
+    spark = re.search(r"FROM apache/spark:(\d+\.\d+\.\d+)-", DOCKERFILE).group(1)
+    assert f"<spark.version>{spark}</spark.version>" in pom and "<openlineage.version>1.55.0</openlineage.version>" in pom
+    assert "openlineage-spark_2.12-1.55.0.jar" in LOCK and "<iceberg.version>1.10.2</iceberg.version>" in pom
+    assert pom.count("<scope>provided</scope>") == pom.count("<dependency>") == 3
+
+
+def test_the_visitor_covers_streaming_reads_and_python_udfs_and_never_throws():
+    source = (EXTENSION / "src/main/java/local/lakehouse/spark/lineage/StreamingRelationColumnLineageVisitor.java").read_text()
+    for node in ("StreamingDataSourceV2Relation", "LogicalRDD", "BaseEvalPython", "SparkInputPartition", "PlanUtils3.getDatasetIdentifier"):
+        assert node in source
+    assert source.count("catch (Exception | LinkageError error)") == 2

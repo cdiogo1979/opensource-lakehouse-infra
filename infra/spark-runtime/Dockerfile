@@ -33,6 +33,14 @@ RUN mvn --batch-mode --no-transfer-progress --strict-checksums org.apache.maven.
 
 # The official Apache Spark image (Spark 3.5.9, Scala 2.12, Java 17 in /opt/java/openjdk, Python 3.10
 # on Ubuntu 22.04), multi-architecture. It runs as root here, as the platform's run containers expect.
+# Column-level lineage for streaming micro-batches (infra/spark-openlineage-streaming): an
+# OpenLineage extension, compiled against the image's Spark, Iceberg and the locked OpenLineage jar.
+FROM maven:3.9.9-eclipse-temurin-17@sha256:f58d59b6273e785ac0a4477f6e9b5ba1d7731c75b906c0f7b34076f1851318cc AS openlineage-extension-build
+WORKDIR /build
+COPY infra/spark-openlineage-streaming/pom.xml ./pom.xml
+COPY infra/spark-openlineage-streaming/src ./src
+RUN mvn --batch-mode --no-transfer-progress --strict-checksums -DskipTests package
+
 FROM apache/spark:3.5.9-scala2.12-java17-python3-ubuntu@sha256:f3d6eaa8bab8ec2e38f3c3918a5b2f8b253c95bcb19f9e87ad0e0cdacf9df2d5
 USER root
 # Ubuntu's security updates published since the image was built, and venv support for the
@@ -46,6 +54,7 @@ COPY --from=token-provider-build /build/iceberg-runtime/iceberg-aws-bundle-1.10.
 COPY --from=token-provider-build /build/target/lakehouse-spark-token-provider.jar /opt/spark/jars/lakehouse-spark-token-provider.jar
 COPY --from=token-provider-build /build/s3a/hadoop-aws-3.3.4.jar /build/s3a/aws-java-sdk-bundle-1.12.262.jar /opt/spark/jars/
 COPY --from=token-provider-build /build/openlineage/openlineage-spark_2.12-1.55.0.jar /build/openlineage/transports-s3-1.55.0.jar /opt/spark/jars/
+COPY --from=openlineage-extension-build /build/target/lakehouse-openlineage-streaming.jar /opt/spark/jars/lakehouse-openlineage-streaming.jar
 COPY infra/jupyter/singleuser/spark-defaults.conf /opt/spark/conf/spark-defaults.conf
 
 # The shared workload Python environment (infra/workload-python): a venv holding exactly

@@ -26,3 +26,9 @@
 
 ## Pending at Build and Test
 Live checks: events from an Airflow run and a Jupyter session; column lineage; no secret in events; key isolation between product environments; Polaris dataset naming; `foreachBatch` lineage; Netty in non-local runs; lifecycle rule execution (visible later via `status`).
+
+## Change after Build and Test: column lineage extension (2026-12-02)
+User: "openlineage should be able to pick column lineage , check why that is not the case" / "go with option 1 and finish the rewrite".
+- **Cause**: OpenLineage 1.55's `InputFieldsCollector` resolves input columns only for batch relations; a `foreachBatch` micro-batch is a `LogicalRDD` (Spark 3.5) over a streaming Iceberg scan, so a silver `MERGE` mapped columns only from its target. Python UDF nodes (`BatchEvalPython`, `ArrowEvalPython`) aren't traversed either.
+- **Fix**: `infra/spark-openlineage-streaming` (Java, `ColumnLevelLineageVisitor` through the `OpenLineageEventHandlerFactory` service), built in the runtime image's Maven stage, jar in `/opt/spark/jars`. Streaming relations and `LogicalRDD`s over Iceberg partitions become inputs named via `PlanUtils3.getDatasetIdentifier`; Python UDF results depend on the columns the UDF reads.
+- **Verification**: `scripts/verify/openlineage-streaming-lineage.sh` on the built image: batch-read, stream and stream-with-UDF `MERGE` all map every column from bronze (`k` IDENTITY, `name` TRANSFORMATION, `ts` IDENTITY). Found while testing: a cached micro-batch keeps column lineage but drops its table from the input list (documented). Contract tests in `tests/airflow/test_spark_lineage_contracts.py`.

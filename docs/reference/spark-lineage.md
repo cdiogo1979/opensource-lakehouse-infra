@@ -36,10 +36,20 @@ Then read `s3a://lakehouse-lineage/<product>/<env>/<day>/` with Spark in a sessi
 
 ## What is and isn't captured
 
-- **Captured**: inputs and outputs of `CREATE TABLE … AS SELECT`, `INSERT … SELECT` and DataFrame writes, with column lineage and its transformation types (for example `IDENTITY`, `AGGREGATION`), and the parent Airflow task.
+- **Captured**: inputs and outputs of `CREATE TABLE … AS SELECT`, `INSERT … SELECT`, `MERGE` and DataFrame writes, with column lineage and its transformation types (for example `IDENTITY`, `TRANSFORMATION`, `AGGREGATION`), and the parent Airflow task. Including, through the platform's extension (below), a `foreachBatch` job's write from its stream's micro-batch and columns computed by Python UDFs.
 - **Dataset names**: a table's namespace is `s3://<bucket>` and its name is its storage path `<warehouse>/<namespace>/<table>` (for example `s3://bucket-default-uat`, `lakehouse_uat/default_lhuat/tpch_region`). The `symlinks` facet adds the Polaris name (`default_lhuat.tpch_region`, namespace `http://polaris:8181/api/catalog`), which doesn't name the catalog, so use the storage path to tell `lakehouse`, `lakehouse_uat` and `lakehouse_dev` apart.
 - **Jobs and parents**: each action is a job `<app name>.<action>.<table>`, whose parent is the application job `<app name>`, whose parent in Airflow is the task `<dag_id>.<task_id>`.
 - **Not captured**:
   - a source that isn't a table: a DataFrame made from collected rows (`createDataFrame`, for example rows from a REST API, a JDBC read collected first, or pandas) has no input dataset;
-  - the stream source of a `foreachBatch` `MERGE`: the micro-batch's origin isn't resolved, so the event shows only the target table as input (with identity column lineage from the target itself). The TPC-H silver jobs and the audit product's silver jobs follow this pattern, so their bronze → silver lineage is missing. Polaris's scan reports, joined on `applicationId`, still show which tables the run read.
+  - a micro-batch the job caches (`persist()`): its columns keep their lineage, but OpenLineage leaves the stream's table out of the event's input list;
+  - a column a Python UDF computes depends on every column the UDF reads (the UDF's code isn't analysed), as `TRANSFORMATION`.
+
+## Column lineage extension
+
+OpenLineage 1.55 resolves input columns only for batch reads (`DataSourceV2Relation`, `LogicalRelation`, …) and doesn't traverse Python UDF nodes. So a `foreachBatch` silver job's `MERGE` mapped every column only from its own target, and UDF-computed columns had no source. The platform adds `lakehouse-openlineage-streaming.jar` (`infra/spark-openlineage-streaming`, built in the runtime image's Maven stage against the image's Spark, Iceberg and the locked OpenLineage jar), an OpenLineage `ColumnLevelLineageVisitor` registered through its `OpenLineageEventHandlerFactory` service:
+
+- a `StreamingDataSourceV2Relation`, or the `LogicalRDD` Spark 3.5 wraps every `foreachBatch` micro-batch in (its Iceberg `SparkInputPartition`s name the table), becomes an input with the table's columns, named exactly as OpenLineage names a batch read of the table;
+- a `BatchEvalPython`/`ArrowEvalPython` result depends on the columns its UDF reads.
+
+It never throws (anything unexpected is left to OpenLineage). `scripts/verify/openlineage-streaming-lineage.sh` checks a batch-read `MERGE`, a stream `MERGE` and a stream `MERGE` with a Python UDF in the runtime image: all three must map every column from the bronze table.
 - See [Known limitations](limitations.md).

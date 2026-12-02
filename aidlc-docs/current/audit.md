@@ -105,3 +105,13 @@ The complete audit history through intent `20261130-airflow-run-hygiene` is pres
 **Email**: cdiogo@gmail.com
 
 ---
+
+## Column lineage extension
+**Timestamp**: 2026-12-02T19:30:00Z
+**User Input**: "openlineage should be able to pick column lineage , check why that is not the case" / "go with option 1 and finish the rewrite"
+**AI Response**: "Root cause: OpenLineage 1.55 resolves input columns only for batch relations (the foreachBatch micro-batch is a LogicalRDD over a streaming Iceberg scan) and doesn't traverse Python UDF nodes. Added infra/spark-openlineage-streaming, an OpenLineage ColumnLevelLineageVisitor built into the runtime image; verified on the built image that batch, stream and stream-with-UDF MERGEs map every column from bronze. Contract tests and docs (spark-lineage, limitations, security) updated. Image tagged live for the uat verification."
+**Context**: CONSTRUCTION - change after Build and Test (paired with the audit intent's DataFrame-only rewrite).
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
