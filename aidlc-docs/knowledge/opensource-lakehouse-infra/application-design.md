@@ -348,6 +348,16 @@ Since 2026-11-30 ([Airflow Audit Exposure intent archive](../../archive/20261130
 
   Incident during Build and Test: branch switches while the platform ran broke single-file mounts (audit runs failed 09:50–13:20Z, Polaris purge failed); the containers were recreated (recorded in the archive).
 
+## Spark lineage capture
+Every Spark session built by `lakehouse_spark.create_spark_session` (Airflow runs and Jupyter) records OpenLineage events, with column lineage, in the platform bucket `lakehouse-lineage` (RustFS): no database, no service, no dependency on StarRocks. Current since 2026-12-02 (intent [Spark OpenLineage Capture](../../archive/20261202-spark-openlineage-capture/intent-summary.md)); reference `docs/reference/spark-lineage.md`; functional design [`functional-design/spark-lineage-capture.md`](functional-design/spark-lineage-capture.md).
+
+- **Image**: `openlineage-spark_2.12` and `transports-s3` 1.55.0 (SHA-256 lock `infra/spark-runtime/openlineage.lock`) and the platform extension `lakehouse-openlineage-streaming.jar` (`infra/spark-openlineage-streaming`, built in the image's Maven stage).
+- **Session settings**: listener; OpenLineage's `transform` transport (`LineageBucketInputs`) around the S3 transport (`http://rustfs:9000`, prefix `<product>/<env>/<yyyy-mm-dd>/<run-uuid>/`); namespace `lakehouse.<product>.<env>`; facets `spark_unknown`, `spark.logicalPlan`, `debug` disabled. No key mounted: no lineage at all.
+- **Storage and keys** (`infra/rustfs/bootstrap-lineage.py`, run by `start` and the product scripts): bucket versioned with a 30-day lifecycle; one write key per product environment (`lineage-<product>-<env>`: put and get below its prefix only), given to the driver JVM only (`-Daws.sharedCredentialsFile`); one reader key per product reading `platform_sources.spark_lineage` (S3A key for that bucket only). `rotate-lineage-keys`; `status` line.
+- **Airflow**: the DAG factory mounts the run's keys and passes the parent job per task attempt and `LAKEHOUSE_JOB_NAME=<dag_id>.<task_id>` in each submit command's environment.
+- **Extension**: column-lineage inputs for streaming reads of catalog tables (`StreamingDataSourceV2Relation`, the `LogicalRDD` of a `foreachBatch` micro-batch over Iceberg partitions) and Python UDF results; merges a lineage-bucket reader's per-file inputs. Follows OpenLineage 1.55's internal API: `scripts/verify/openlineage-streaming-lineage.sh` must pass after an upgrade.
+- **Limits**: a DataFrame built from collected rows has no input; a cached micro-batch keeps column lineage but drops its table from the inputs; a UDF result depends on every column the UDF reads.
+
 ## Verification status and known limits
 
 **Platform bootstrap.** U1 runtime readiness, U2 writer and negative-token checks, U3 RustFS bucket/STS checks, and the U4 end-to-end bootstrap and four-role positive/negative Spark access matrix passed on the local `linux/arm64` Docker engine. During a Keycloak outage, new token issuance and group reconciliation fail, while already-issued unexpired access tokens may continue until expiry.

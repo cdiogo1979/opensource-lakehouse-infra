@@ -1,0 +1,6 @@
+# Spark lineage jars (intent 20261202-spark-openlineage-capture): fetched from Maven Central by the
+# runtime image's build stage and checked against these SHA-256 values; a mismatch fails the build.
+# Update both versions together; transports-s3 shades its AWS SDK (no other jar needed, trial L-1).
+# <sha256>  <file>
+bb6f7d91014ba7be968732034f55adc98f56da1eba60ea48df9cfcfa1cb0831e  openlineage-spark_2.12-1.55.0.jar
+4a1bb9e0d725344ef0f956e0877e2076d8952f46b844fa80f540a727ed267c25  transports-s3-1.55.0.jar

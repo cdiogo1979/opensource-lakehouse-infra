@@ -3,7 +3,7 @@
 ## Project Information
 - Project Type: Brownfield
 - Start Date: 2026-12-02T09:30:00Z
-- Current Stage: DEPLOY - handoff (PR)
+- Current Stage: DEPLOY - closure
 - Intent: Capture Spark lineage, with table and column lineage, for every Spark session as OpenLineage events in a platform-owned lineage bucket (no database, no new service, independent of StarRocks), with write keys per product environment, run identity in the events, and read access for the audit product through `platform_sources`.
 - Intent ID: 20261202-spark-openlineage-capture
 - Previous Intent: aidlc-docs/archive/20261130-airflow-run-hygiene (closed). The intent `20261130-metabase-semantic-model` is paused on its own branch.
@@ -49,7 +49,7 @@
 - [x] Code Generation — approved 2026-12-02 (`construction/spark-openlineage-capture/code/code-summary.md`)
 - [x] Build and Test — passed 2026-12-02 (`construction/build-and-test/build-and-test-summary.md`); findings B-1, B-2 documented
 ### DEPLOY PHASE
-- [ ] Deploy handoff
+- [x] Deploy handoff — PR #10 (live on the platform since Build and Test; merged with the paired intents' closure)
 
 ## Extension Configuration
 | Extension | Enabled | Decided At |
@@ -62,11 +62,13 @@
 <!-- intent-lifecycle:start -->
 ```json
 {
-  "current_stage": "CONSTRUCTION - Code Generation",
+  "archive": "aidlc-docs/archive/20261202-spark-openlineage-capture",
+  "current_stage": "DEPLOY - closure",
   "intent_id": "20261202-spark-openlineage-capture",
   "name": "Spark OpenLineage Capture",
   "previous_intent": "aidlc-docs/archive/20261130-airflow-run-hygiene",
-  "status": "ACTIVE"
+  "status": "CLOSED",
+  "summary": "aidlc-docs/archive/20261202-spark-openlineage-capture/intent-summary.md"
 }
 ```
 <!-- intent-lifecycle:end -->
