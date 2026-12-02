@@ -188,7 +188,7 @@ class FakeContainer:
         self.exit_code, self.output = exit_code, output
         self.commands, self.removed, self.started = [], False, False
 
-    def exec_run(self, command, workdir, demux, environment=None):
+    def exec_run(self, command, workdir=None, demux=False, environment=None):
         self.commands.append((command, workdir))
         return type("Result", (), {"exit_code": self.exit_code, "output": self.output})()
 
@@ -643,3 +643,75 @@ def test_a_task_with_a_staged_key_passes_the_parent_in_its_exec_environment(tmp_
     calls.clear()
     factory._submit_spark_job("tpch/bronze/x.py", "uat", "local[2]", [], "unix://x", "tpch_region_load", "other", **ctx)
     assert calls[0][1] == job and not any("extraJavaOptions" in part for part in calls[0][0])
+
+
+# --- Killed tasks and CPU per run (change after Build and Test, 2026-12-02) ---------------
+
+
+def test_a_task_runs_in_its_own_session_recorded_in_a_pid_file():
+    pid_file = factory.task_pid_file("default-uat-tpch_medallion.submit_tpch_region_load")
+    assert pid_file == "/tmp/lakehouse-tasks/default-uat-tpch_medallion.submit_tpch_region_load.pgid"
+    for bad in ("", "../x", "a b", "a;b", "x" * 300):
+        with pytest.raises(AirflowException):
+            factory.task_pid_file(bad)
+    command = factory.task_group_command(["/opt/spark/bin/spark-submit", "job.py"], pid_file)
+    assert command[:4] == ["setsid", "--wait", "/bin/bash", "-c"] and command[5:] == ["lakehouse-task", pid_file, "/opt/spark/bin/spark-submit", "job.py"]
+    assert 'echo $$ > "$f"' in command[4] and 'rm -f "$f"; exit $status' in command[4]
+
+
+def test_the_kill_stops_the_whole_session_and_never_fails():
+    command = factory.kill_task_command("/tmp/lakehouse-tasks/x.pgid")
+    assert command[:2] == ["/bin/bash", "-c"] and command[-1] == "/tmp/lakehouse-tasks/x.pgid"
+    script = command[2]
+    assert 'pkill -TERM -s "$s"' in script and 'pkill -KILL -s "$s"' in script and '*[!0-9]*) exit 0' in script
+    assert script.rstrip().endswith("exit 0")
+
+
+@pytest.mark.parametrize("value, nano", [(None, 2_000_000_000), ("3", 3_000_000_000), ("0.5", 500_000_000), ("0.1", 2_000_000_000), ("100", 2_000_000_000), ("two", 2_000_000_000)])
+def test_run_containers_get_a_cpu_quota(value, nano):
+    assert factory.run_cpu_quota({} if value is None else {"LAKEHOUSE_SPARK_RUN_CPUS": value}) == nano
+
+
+def test_create_cluster_limits_cpu_and_reaps_orphans(monkeypatch):
+    container = FakeContainer()
+    fake = FakeDocker(container)
+    monkeypatch.setattr(factory.docker, "DockerClient", lambda base_url: fake)
+    monkeypatch.setattr(factory, "_read_broker_control_token", lambda: "t" * 40)
+    monkeypatch.setattr(factory, "_broker_request", lambda *a: {"run_handle": "h", "renewal_capability": "cap", "access_token": "tok"})
+    monkeypatch.setenv("LAKEHOUSE_SPARK_RUN_CPUS", "1.5")
+    factory._create_spark_container(
+        image="img", network="net", data_network="data", docker_url="unix://x", bundle_source="/opt/airflow/dag_bundles/default-uat/versions/abc",
+        environment="uat", product="default", aws_region="us-east-1", broker_ca_host_path="/ca", broker_ca_container_path="/run/ca", **context())
+    assert fake.created["nano_cpus"] == 1_500_000_000 and fake.created["init"] is True
+
+
+def test_a_submit_first_stops_a_leftover_copy_of_the_same_task(monkeypatch):
+    killed, ran = [], []
+    monkeypatch.setattr(factory, "_kill_task_group", lambda docker_url, container, pid_file: killed.append((container, pid_file)))
+    monkeypatch.setattr(factory, "_run_in_container", lambda command, label, docker_url, exec_environment=None, **c: ran.append(command))
+    ti = type("Ti", (), {"task_id": "submit_tpch_region_load", "try_number": 2, "xcom_pull": lambda self, task_ids: {"container_name": "run-c"}})()
+    ctx = {"dag": type("Dag", (), {"dag_id": "default-uat-tpch_medallion", "task_ids": []})(), "run_id": "manual__1", "ti": ti, "params": {}}
+    factory._submit_spark_job("tpch/bronze/x.py", "uat", "local[2]", [], "unix://x", "tpch_region_load", "other", **ctx)
+    pid_file = "/tmp/lakehouse-tasks/default-uat-tpch_medallion.submit_tpch_region_load.pgid"
+    assert killed == [("run-c", pid_file)]
+    assert ran[0][:2] == ["setsid", "--wait"] and pid_file in ran[0] and "/opt/spark/bin/spark-submit" in ran[0]
+
+
+def test_killing_a_submit_task_kills_its_spark_processes(monkeypatch):
+    killed = []
+    monkeypatch.setattr(factory, "_kill_task_group", lambda *target: killed.append(target))
+    operator = factory.LakehouseSparkOperator(task_id="submit_x", python_callable=lambda **k: None, op_kwargs={"docker_url": "unix://x"})
+    operator.on_kill()  # not started yet: nothing to kill
+    assert killed == []
+    operator._lakehouse_kill_target = ("unix://x", "run-c", "/tmp/lakehouse-tasks/d.submit_x.pgid")
+    operator.on_kill()
+    assert killed == [("unix://x", "run-c", "/tmp/lakehouse-tasks/d.submit_x.pgid")]
+
+
+def test_the_kill_is_best_effort(monkeypatch):
+    def broken(base_url):
+        raise RuntimeError("docker down")
+
+    monkeypatch.setattr(factory.docker, "DockerClient", broken)
+    factory._kill_task_group("unix://x", "run-c", "/tmp/lakehouse-tasks/x.pgid")  # logs, never raises
+    factory._kill_task_group("unix://x", None, "/tmp/lakehouse-tasks/x.pgid")

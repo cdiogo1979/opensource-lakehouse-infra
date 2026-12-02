@@ -115,3 +115,13 @@ The complete audit history through intent `20261130-airflow-run-hygiene` is pres
 **Email**: cdiogo@gmail.com
 
 ---
+
+## Killed tasks and CPU per run
+**Timestamp**: 2026-12-02T18:20:00Z
+**User Input**: "merged , started the tcph run but airflow gone irresponsive" / "it executed , but why did it take much longer?" / "are we able to easly enable and disabe the lineage listener so it can check if that is the root cause?" / "i re-executed again and it seemed fairly normal, so maybe it was only the concurrencyt" / "looks good , i can now see table and column lineage . go ahead and the topic 2"
+**AI Response**: "Diagnosed the slow run as an overload cascade (API stall, orphaned spark-submits of killed attempts, RustFS disk-permit waits), not lineage. Fixed in the DAG factory: spark-submit in its own session with a pid file, killed by on_kill and before each attempt; run containers limited to LAKEHOUSE_SPARK_RUN_CPUS (2) with an init process. Verified on a real Spark job; 139 factory tests pass; docs (airflow, limitations) updated."
+**Context**: CONSTRUCTION - change after Build and Test (applied live: lakehouse_dags is a directory mount).
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---

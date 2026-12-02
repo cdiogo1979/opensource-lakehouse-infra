@@ -34,6 +34,8 @@ x-airflow-common: &airflow-common
     LAKEHOUSE_LINEAGE_READER_KEYS_HOST_DIR: ${LAKEHOUSE_LINEAGE_READER_KEYS_HOST_DIR:?Set by scripts/lakehouse.sh}
     LAKEHOUSE_SPARK_IMAGE: ${LAKEHOUSE_SPARK_IMAGE:-local/lakehouse-spark-runtime:3.5.9_1.10.2}
     LAKEHOUSE_SPARK_DOCKER_NETWORK: lakehouse-local_airflow-spark
+    # CPUs per DAG run's Spark container (0.5 to 64); Spark's local[*] follows the limit.
+    LAKEHOUSE_SPARK_RUN_CPUS: ${LAKEHOUSE_SPARK_RUN_CPUS:-2}
     LAKEHOUSE_SPARK_DATA_NETWORK: lakehouse-local_data-access
     AIRFLOW_BROKER_CONTROL_TOKEN_FILE: /run/secrets/airflow_broker_control_token
     # Intent 20261130-airflow-run-hygiene: a task frozen while the host sleeps resumes instead of
