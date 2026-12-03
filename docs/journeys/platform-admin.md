@@ -113,6 +113,7 @@ The file format and access levels: [Data products](../reference/data-products.md
 | Task | Where |
 |---|---|
 | Status and stop (`status` also shows the scheduled `reconciler`) | [Operations — status and stop](../reference/operations.md#status-and-stop) |
+| What the platform records about itself (audit, lineage, logs), the `status` lines, and how to investigate a problem | [Observability](../reference/observability.md) |
 | Reset everything | [Operations — reset](../reference/operations.md#reset-the-platform) |
 | Backup | [Operations — backup](../reference/operations.md#backup) |
 | Secrets and rotation (client secrets, LDAP, checkpoint keys) | [Operations — secrets](../reference/operations.md#secrets-and-rotation) |
@@ -133,3 +134,6 @@ The file format and access levels: [Data products](../reference/data-products.md
 | Polaris reports `Read timed out` from storage | Check `docker ps` for RustFS `unhealthy`; restart it with `docker compose -f compose.core.yml restart rustfs` (data is kept) |
 | RustFS console bucket list keeps reloading | Upstream bug; open a bucket directly ([Known limitations](../reference/limitations.md)) |
 | Keycloak is down and you need Jenkins | Use `jenkins-break-glass` ([Jenkins](../reference/jenkins.md#configuration)) |
+| Runs much slower than usual, tasks retried with "shouldn't be running anymore", the Airflow UI unresponsive | Too many runs at once; see [Observability — slow, retried or killed runs](../reference/observability.md#slow-retried-or-killed-runs) |
+| Runs fail with `The provided token has expired` after the machine slept; `rustfs-auth` above 0 | Restart Polaris ([Observability — failures after the machine slept](../reference/observability.md#failures-after-the-machine-slept)) |
+| A Spark job's lineage is missing or lacks its source table | [Observability — lineage](../reference/observability.md#lineage-missing-partial-or-too-large) |

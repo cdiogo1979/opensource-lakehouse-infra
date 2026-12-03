@@ -20,7 +20,7 @@ Questions to settle first: which OpenMetadata release supports Polaris (Iceberg 
 
 ### Observability
 
-Today each service has its own logs and health checks, and `./scripts/lakehouse.sh status` shows container health. A shared observability stack would add:
+What exists today ([Observability](reference/observability.md)): the platform records every StarRocks statement, Polaris catalog call and Iceberg scan or commit, Airflow run, try and user action, and the table and column lineage of every Spark session, and the audit data product loads them into queryable tables; each service has its own logs and health checks, Airflow keeps task logs 30 days, and `./scripts/lakehouse.sh status` and `airflow-status` show health and capture status. What is missing is time-series metrics, dashboards, alerts, searchable logs across containers, and traces. A shared observability stack would add:
 
 | What it would add | Candidate |
 |---|---|

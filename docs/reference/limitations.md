@@ -1,6 +1,6 @@
 # Known limitations
 
-For everyone. Back to the [README](../../README.md).
+For everyone. Back to the [README](../../README.md). How to investigate the operational ones: [Observability](observability.md#investigating-common-problems).
 
 - **Local only**: browser logins use plain HTTP, and the default password is published. Do not expose this stack beyond your machine.
 - **Pinned to arm64 (Apple silicon)**: the platform is built and tested on arm64 Macs, and some components only work there as pinned:

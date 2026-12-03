@@ -12,6 +12,8 @@ Reference: the Iceberg catalog and its permissions. Back to the [README](../../R
 
 ## Audit capture
 
+All the platform's audit and lineage signals, how they connect and how to use them: [Observability](observability.md).
+
 Polaris records catalog activity in its own database, and the audit data product reads it through the StarRocks catalog `polaris_audit` (intent `20261126-polaris-audit-capture`).
 
 - **What is recorded** (settings written by `scripts/setup/prepare-runtime.py`, from `infra/polaris/polaris_audit_events.py`):

@@ -69,6 +69,8 @@ Every Keycloak user in a product group has a StarRocks user with exactly their g
 
 ## Audit capture
 
+All the platform's audit and lineage signals, how they connect and how to use them: [Observability](observability.md).
+
 StarRocks writes every audit event (queries, slow queries, logins and logouts) to the staging table `starrocks_audit_db__.starrocks_audit_tbl__`, through its AuditLoader plugin. The audit data product pulls it hourly into its Iceberg tables.
 
 - **What `start` sets up** (`infra/starrocks/audit_capture.py`, run by `bootstrap-starrocks.py --runtime-only`; safe to repeat):

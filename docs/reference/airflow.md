@@ -9,6 +9,8 @@ Reference: scheduled Spark workloads built from each product repository. Back to
 
 ## Audit exposure
 
+All the platform's audit and lineage signals, how they connect and how to use them: [Observability](observability.md).
+
 The audit data product reads Airflow's DAG runs, task instances and their earlier tries, and audit log through the StarRocks catalog `airflow_audit` (intent `20261130-airflow-audit-exposure`).
 
 - **What is exposed**:
