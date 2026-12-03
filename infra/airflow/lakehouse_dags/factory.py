@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import ssl
+import uuid
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -40,6 +41,13 @@ CONTAINER_BUNDLE_ROOT = Path("/opt/lakehouse-bundle")
 # mounted here, and the path where a run container receives its one key.
 CHECKPOINT_KEYS_DIR = Path("/run/secrets/checkpoint-keys")
 CHECKPOINT_KEY_TARGET = "/run/secrets/lakehouse-checkpoints"
+# Spark lineage (intent 20261202-spark-openlineage-capture): staged keys in the scheduler, and where
+# a run container gets its one write key (and its product's reader key, if any). Paths, not secrets.
+LINEAGE_KEYS_DIR = Path("/run/secrets/lineage-keys")
+LINEAGE_KEY_TARGET = "/run/secrets/lakehouse-lineage"
+LINEAGE_READER_KEYS_DIR = Path("/run/secrets/lineage-reader-keys")
+LINEAGE_READER_KEY_TARGET = "/run/secrets/lakehouse-lineage-readers"
+LINEAGE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,61}[a-z0-9]")
 # StarRocks for workload code (lakehouse_starrocks.connect, AC-22): the CA path inside a run container.
 STARROCKS_CA_TARGET = "/run/certs/starrocks-ca.crt"
 # The shared workload Python environment in the Spark runtime image (infra/workload-python).
@@ -70,6 +78,25 @@ class LakehouseOperator(PythonOperator):
 
     template_fields = ()
     template_ext = ()
+
+
+class LakehouseSparkOperator(LakehouseOperator):
+    """A submit task: when Airflow kills it, its ``spark-submit`` in the run container is killed too.
+
+    Airflow only stops its own task process; the job it started with ``docker exec`` would keep
+    running beside the retry (intent 20261202-spark-openlineage-capture, change after Build and Test).
+    """
+
+    def execute(self, context):
+        container_name = _registered_container(context)
+        self._lakehouse_kill_target = (self.op_kwargs.get("docker_url", ""), container_name, task_pid_file(f"{self.dag_id}.{self.task_id}"))
+        return super().execute(context)
+
+    def on_kill(self) -> None:
+        target = getattr(self, "_lakehouse_kill_target", None)
+        if target:
+            _kill_task_group(*target)
+        super().on_kill()
 
 
 RUN_CONTAINER_ROLE = "airflow-spark-run"
@@ -201,6 +228,39 @@ def _checkpoint_key_volume(product: str, environment: str, keys_dir: Path | None
     return {str(host_dir / bucket): {"bind": f"{CHECKPOINT_KEY_TARGET}/{bucket}", "mode": "ro"}}
 
 
+def _lineage_key_volumes(product: str, environment: str, keys_dir: Path | None = None, readers_dir: Path | None = None) -> dict[str, dict[str, str]]:
+    """The run's lineage write key and its product's reader key, when staged (OL-1, OL-8).
+
+    A missing key or host folder only means no lineage for this run: it never fails the run (OL-13).
+    """
+    volumes: dict[str, dict[str, str]] = {}
+    if not (LINEAGE_NAME.fullmatch(product or "") and LINEAGE_NAME.fullmatch(environment or "")):
+        return volumes
+    for staged_dir, host_env, folder, name, target in (
+        (keys_dir or LINEAGE_KEYS_DIR, "LAKEHOUSE_LINEAGE_KEYS_HOST_DIR", "lineage-keys", f"{product}-{environment}", LINEAGE_KEY_TARGET),
+        (readers_dir or LINEAGE_READER_KEYS_DIR, "LAKEHOUSE_LINEAGE_READER_KEYS_HOST_DIR", "lineage-reader-keys", product, LINEAGE_READER_KEY_TARGET),
+    ):
+        host_dir = Path(os.environ.get(host_env, ""))
+        staged = staged_dir / name
+        if not host_dir.is_absolute() or host_dir.name != folder or staged.is_symlink() or not staged.is_file():
+            if folder == "lineage-keys":
+                LOGGER.warning("No staged lineage key for %s %s: this run records no lineage.", product, environment)
+            continue
+        volumes[str(host_dir / name)] = {"bind": f"{target}/{name}", "mode": "ro"}
+    return volumes
+
+
+def lineage_parent(dag_id: str, run_id: str, task_id: str, try_number: int, product: str, environment: str) -> dict[str, str]:
+    """The OpenLineage parent of a task attempt's Spark run: namespace, job and a stable run UUID (OL-5)."""
+    run_uuid = uuid.uuid5(uuid.NAMESPACE_URL, f"lakehouse:airflow:{dag_id}:{run_id}:{task_id}:{try_number}")
+    return {
+        "LAKEHOUSE_LINEAGE_RUN_ID": str(run_uuid),
+        "LAKEHOUSE_LINEAGE_PARENT_NAMESPACE": f"lakehouse.{product}.{environment}",
+        "LAKEHOUSE_LINEAGE_PARENT_NAME": f"{dag_id}.{task_id}",
+        "LAKEHOUSE_LINEAGE_PARENT_RUN_ID": str(run_uuid),
+    }
+
+
 def _create_spark_container(
     image: str,
     network: str,
@@ -221,6 +281,7 @@ def _create_spark_container(
     container_name = _container_name(dag_id, str(context["run_id"]))
     docker_bundle_source = _docker_host_bundle_path(bundle_source)
     checkpoint_key = _checkpoint_key_volume(product, environment)
+    lineage_keys = _lineage_key_volumes(product, environment)
     control_token = _read_broker_control_token()
     registration = _broker_request("POST", "/v1/runs", {"dag_id": dag_id, "run_id": str(context["run_id"])}, control_token)
     if not isinstance(registration, dict):
@@ -235,6 +296,7 @@ def _create_spark_container(
         docker_bundle_source: {"bind": str(CONTAINER_BUNDLE_ROOT), "mode": "ro"},
         broker_ca_host_path: {"bind": broker_ca_container_path, "mode": "ro"},
         **checkpoint_key,
+        **lineage_keys,
     }
     starrocks_environment = _starrocks_environment(product, starrocks_ca_host_path)
     if starrocks_environment:
@@ -250,6 +312,8 @@ def _create_spark_container(
         container = client.containers.create(
             image=image,
             command=["sleep infinity"],
+            nano_cpus=run_cpu_quota(),
+            init=True,  # reaps the processes a killed task leaves behind
             name=container_name,
             network=network,
             entrypoint=["/bin/bash", "-lc"],
@@ -298,15 +362,25 @@ def _create_spark_container(
         client.close()
 
 
-def _run_in_container(command: list[str], label: str, docker_url: str, **context: object) -> None:
-    """Run one command in this DAG run's Spark container; fail the task on a non-zero exit."""
+def _registered_container(context: Mapping[str, Any]) -> str | None:
+    """This DAG run's Spark container, as ``create_cluster`` registered it."""
     run_state = context["ti"].xcom_pull(task_ids="create_cluster")
-    container_name = run_state.get("container_name") if isinstance(run_state, dict) else None
+    return run_state.get("container_name") if isinstance(run_state, dict) else None
+
+
+def _run_in_container(command: list[str], label: str, docker_url: str, exec_environment: Mapping[str, str] | None = None, **context: object) -> None:
+    """Run one command in this DAG run's Spark container; fail the task on a non-zero exit.
+
+    ``exec_environment`` holds values for this command only (the lineage parent): never secrets.
+    """
+    container_name = _registered_container(context)
     if not container_name:
         raise AirflowException("The Spark container was not registered for this DAG run.")
     client = docker.DockerClient(base_url=docker_url)
     try:
-        result = client.containers.get(container_name).exec_run(command, workdir=str(CONTAINER_BUNDLE_ROOT), demux=False)
+        result = client.containers.get(container_name).exec_run(
+            command, workdir=str(CONTAINER_BUNDLE_ROOT), demux=False, environment=dict(exec_environment) if exec_environment else None
+        )
         output = redact_spark_output(result.output or b"")
         if result.exit_code != 0:
             LOGGER.error("%s failed; sanitized output follows:\n%s", label, output)
@@ -314,6 +388,68 @@ def _run_in_container(command: list[str], label: str, docker_url: str, **context
         LOGGER.info("%s succeeded; sanitized output follows:\n%s", label, output)
     finally:
         client.close()
+
+
+TASK_PID_DIR = "/tmp/lakehouse-tasks"  # nosec B108 - inside the DAG run's own Spark container
+TASK_MARKER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,249}")
+DEFAULT_RUN_CPUS = 2.0
+
+
+def task_pid_file(marker: str) -> str:
+    """Where a task's session id is kept in the run container (``<dag_id>.<task_id>``)."""
+    if not TASK_MARKER.fullmatch(marker):
+        raise AirflowException(f"Invalid task marker {marker!r}.")
+    return f"{TASK_PID_DIR}/{marker}.pgid"
+
+
+def task_group_command(command: list[str], pid_file: str) -> list[str]:
+    """``command`` in its own session (``setsid``), the session id in ``pid_file`` while it runs (removed after)."""
+    script = 'f="$1"; shift; mkdir -p "${f%/*}" && echo $$ > "$f" || exit 97; "$@"; status=$?; rm -f "$f"; exit $status'
+    return ["setsid", "--wait", "/bin/bash", "-c", script, "lakehouse-task", pid_file, *command]
+
+
+def kill_task_command(pid_file: str) -> list[str]:
+    """Stop every process of the task's session in ``pid_file`` (TERM, then KILL after 5 s); nothing to do is not an error.
+
+    The session, not the process group: PySpark's worker daemon moves to its own process group.
+    """
+    script = (
+        'f="$1"; [ -f "$f" ] || exit 0; s="$(cat "$f")"; rm -f "$f"; case "$s" in ""|*[!0-9]*) exit 0;; esac; '
+        'pkill -TERM -s "$s" 2>/dev/null || exit 0; for _ in 1 2 3 4 5; do sleep 1; pgrep -s "$s" >/dev/null || exit 0; done; '
+        'pkill -KILL -s "$s" 2>/dev/null; exit 0'
+    )
+    return ["/bin/bash", "-c", script, "lakehouse-kill", pid_file]
+
+
+def _kill_task_group(docker_url: str, container_name: str | None, pid_file: str) -> None:
+    """Kill a task's ``spark-submit`` (and its Python processes) in the run container; never raises."""
+    if not docker_url or not container_name:
+        return
+    try:
+        client = docker.DockerClient(base_url=docker_url)
+        try:
+            result = client.containers.get(container_name).exec_run(kill_task_command(pid_file), demux=False)
+            LOGGER.info("Stopped any running copy of this task in %s (status %s).", container_name, getattr(result, "exit_code", None))
+        finally:
+            client.close()
+    except Exception as error:  # noqa: BLE001 - the kill is best effort; the container is removed at the end of the run
+        LOGGER.warning("Could not stop this task's processes in %s: %s", container_name, type(error).__name__)
+
+
+def run_cpu_quota(environ: Mapping[str, str] | None = None) -> int:
+    """The run container's CPU limit in nano-CPUs: ``LAKEHOUSE_SPARK_RUN_CPUS`` (0.5 to 64, default 2).
+
+    Spark's ``local[*]`` follows the container's CPU quota, so concurrent runs can't starve
+    Airflow, Postgres and RustFS on the same machine.
+    """
+    text = (os.environ if environ is None else environ).get("LAKEHOUSE_SPARK_RUN_CPUS", "")
+    try:
+        cpus = float(text) if text else DEFAULT_RUN_CPUS
+    except ValueError:
+        cpus = DEFAULT_RUN_CPUS
+    if not 0.5 <= cpus <= 64:
+        cpus = DEFAULT_RUN_CPUS
+    return int(cpus * 1_000_000_000)
 
 
 def install_command() -> list[str]:
@@ -332,12 +468,18 @@ def validate_command(environment: str, product: str) -> list[str]:
     return [WORKLOAD_PYTHON, "-c", VALIDATE_SNIPPET, environment, str(CONTAINER_BUNDLE_ROOT / "configs"), product]
 
 
-def submit_command(entrypoint: str, environment: str, spark_master: str, args: tuple[str, ...] = ()) -> list[str]:
-    """``spark-submit`` for one task; ``args`` follow ``--`` and are never shell-interpreted (BR-7)."""
+def submit_command(entrypoint: str, environment: str, spark_master: str, args: tuple[str, ...] = (), lineage_key: str | None = None) -> list[str]:
+    """``spark-submit`` for one task; ``args`` follow ``--`` and are never shell-interpreted (BR-7).
+
+    With ``lineage_key`` (the mounted write key's path), the driver JVM gets it as
+    ``aws.sharedCredentialsFile``, so only the OpenLineage transport in the driver uses it (OL-6).
+    """
+    lineage = ["--conf", f"spark.driver.extraJavaOptions=-Daws.sharedCredentialsFile={lineage_key}"] if lineage_key else []
     command = [
         "/opt/spark/bin/spark-submit",
         "--master",
         spark_master,
+        *lineage,
         str(CONTAINER_BUNDLE_ROOT / "notebooks" / "workload" / entrypoint),
         "--environment",
         environment,
@@ -368,13 +510,30 @@ def _check_run_task_args(**context: object) -> None:
         raise AirflowException("Invalid task_args for this run:\n" + "\n".join(problems))
 
 
-def _submit_spark_job(entrypoint: str, environment: str, spark_master: str, args: list[str], docker_url: str, task_name: str = "", **context: object) -> None:
+def _submit_spark_job(entrypoint: str, environment: str, spark_master: str, args: list[str], docker_url: str, task_name: str = "", product: str = "", **context: object) -> None:
     values = task_values(_run_task_args(context), task_name)
     run_args = effective_args(args, values)
     LOGGER.info("Workflow arguments: %s", redact_spark_output(json.dumps(list(args))))
     if values:
         LOGGER.info("Effective arguments with this run's task_args: %s", redact_spark_output(json.dumps(run_args)))
-    _run_in_container(submit_command(entrypoint, environment, spark_master, tuple(run_args)), f"Spark workload {entrypoint}", docker_url, **context)
+    ti = context["ti"]
+    task_id = getattr(ti, "task_id", None)
+    # The task's full name for the job's own records (for example a bronze table's copy_task); not a secret.
+    exec_environment = {"LAKEHOUSE_JOB_NAME": f"{context['dag'].dag_id}.{task_id}"} if task_id else {}
+    lineage_key = None
+    name = f"{product}-{environment}"
+    staged = LINEAGE_KEYS_DIR / name
+    if LINEAGE_NAME.fullmatch(product or "") and staged.is_file() and not staged.is_symlink():
+        lineage_key = f"{LINEAGE_KEY_TARGET}/{name}"
+        exec_environment.update(lineage_parent(context["dag"].dag_id, str(context["run_id"]), ti.task_id, int(getattr(ti, "try_number", 1) or 1), product, environment))
+    command = submit_command(entrypoint, environment, spark_master, tuple(run_args), lineage_key)
+    marker = exec_environment.get("LAKEHOUSE_JOB_NAME")
+    if marker and TASK_MARKER.fullmatch(marker):
+        pid_file = task_pid_file(marker)
+        # A copy of this task left by a killed attempt would run beside this one (same checkpoint).
+        _kill_task_group(docker_url, _registered_container(context), pid_file)
+        command = task_group_command(command, pid_file)
+    _run_in_container(command, f"Spark workload {entrypoint}", docker_url, exec_environment or None, **context)
 
 
 def _stop_spark_container(docker_url: str, **context: object) -> None:
@@ -584,7 +743,7 @@ def build_dag(workflow: Workflow, bundle_root: Path, identity: Identity, views: 
         dag=dag,
     )
     submits = {
-        task.name: LakehouseOperator(
+        task.name: LakehouseSparkOperator(
             task_id=f"submit_{task.name}",
             python_callable=_submit_spark_job,
             op_kwargs={
@@ -594,6 +753,7 @@ def build_dag(workflow: Workflow, bundle_root: Path, identity: Identity, views: 
                 "args": list(task.args),
                 "docker_url": docker_url,
                 "task_name": task.name,
+                "product": identity.product,
             },
             dag=dag,
             **_task_options(task),

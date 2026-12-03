@@ -30,7 +30,7 @@ def test_absent_block_means_none_for_every_role():
 
 def test_the_audit_product_reads_the_staging_table_except_analysts():
     product = dp.load_product(ROOT / "data-products/audit.yaml")
-    assert product.platform_sources == {"starrocks_audit": AUDIT_READ, "polaris_audit": AUDIT_READ, "airflow_audit": AUDIT_READ}
+    assert product.platform_sources == {"starrocks_audit": AUDIT_READ, "polaris_audit": AUDIT_READ, "airflow_audit": AUDIT_READ, "spark_lineage": AUDIT_READ}
     assert product.access["analyst"] == {"prod": "none", "uat": "none", "dev": "none"}
 
 

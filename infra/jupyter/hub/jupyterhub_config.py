@@ -87,6 +87,9 @@ c.DockerSpawner.network_name = os.environ["JUPYTER_USER_NETWORK_NAME"]
 c.DockerSpawner.data_access_network_name = os.environ["DATA_ACCESS_NETWORK_NAME"]
 c.LakehouseDockerSpawner.broker_ca_host_path = os.environ["JUPYTERHUB_BROKER_CA_HOST_PATH"]
 c.LakehouseDockerSpawner.checkpoint_keys_host_dir = os.environ["JUPYTERHUB_CHECKPOINT_KEYS_HOST_DIR"]
+# Spark lineage keys (optional: absent folders mean no lineage, never a failed spawn).
+c.LakehouseDockerSpawner.lineage_keys_host_dir = os.environ.get("JUPYTERHUB_LINEAGE_KEYS_HOST_DIR", "")
+c.LakehouseDockerSpawner.lineage_reader_keys_host_dir = os.environ.get("JUPYTERHUB_LINEAGE_READER_KEYS_HOST_DIR", "")
 c.LakehouseDockerSpawner.starrocks_ca_host_path = os.environ.get("JUPYTERHUB_STARROCKS_CA_HOST_PATH", "")
 c.DockerSpawner.environment = {
     "LAKEHOUSE_TOKEN_BROKER_URL": "https://jupyterhub:8443/api/v1/token",

@@ -4,7 +4,7 @@ Reference: where the commands live. Back to the [README](../../README.md).
 
 | Path | Purpose |
 |---|---|
-| `scripts/lakehouse.sh` | `start`, `status`, `stop`, `reset`, `reconcile-starrocks`, `rotate-checkpoint-keys`, and the Airflow commands |
+| `scripts/lakehouse.sh` | `start`, `status`, `stop`, `reset`, `reconcile-starrocks`, `rotate-checkpoint-keys`, `rotate-lineage-keys`, and the Airflow commands |
 | `scripts/bootstrap-default-product.sh` | the product bootstrap (Quick start step 2) |
 | `scripts/setup/` | credentials, certificates, and preflight checks used by `start`; `lock-workload-python.sh` regenerates the workload lock |
 | `infra/workload-python/` | the shared workload Python packages (`requirements.in`, `requirements.lock`) and `workload_python.py`, their checks and installer |

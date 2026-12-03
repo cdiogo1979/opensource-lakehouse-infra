@@ -65,10 +65,14 @@ repo:
 # airflow_audit is the StarRocks catalog over Airflow's DAG runs, task instances and tries,
 # and audit log, which the Airflow bronze task pulls (audit product intent
 # 20261130-airflow-job-audit). Analysts get none: run arguments are exposed as triggered.
+# spark_lineage is the platform's bucket of OpenLineage events of every Spark run (inputs, outputs,
+# column lineage), which the lineage subproject pulls (audit product intent 20261202-spark-lineage-audit).
+# Analysts get none: events carry the SQL text of every statement.
 platform_sources:
   starrocks_audit: {owner: read, developer: read, analyst: none, writer: read}
   polaris_audit: {owner: read, developer: read, analyst: none, writer: read}
   airflow_audit: {owner: read, developer: read, analyst: none, writer: read}
+  spark_lineage: {owner: read, developer: read, analyst: none, writer: read}
 # Service user for the product's workloads; its password file is written when
 # the user is created (default password ChangeM3!) and never reset afterwards.
 writer_user:

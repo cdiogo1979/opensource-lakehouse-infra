@@ -59,6 +59,7 @@ step "RustFS: buckets, policies, and checkpoint keys"
 python3 infra/rustfs/bootstrap-buckets.py "${product[@]}" ${dry[@]+"${dry[@]}"}
 python3 infra/rustfs/bootstrap-policies.py "${product[@]}" ${dry[@]+"${dry[@]}"}
 python3 infra/rustfs/bootstrap-checkpoint-keys.py "${product[@]}" ${dry[@]+"${dry[@]}"}
+python3 infra/rustfs/bootstrap-lineage.py "${product[@]}" ${dry[@]+"${dry[@]}"}
 step "Polaris: allowed locations, namespaces, roles, namespace-scoped grants"
 python3 infra/polaris/bootstrap-catalogs.py "${product[@]}" ${dry[@]+"${dry[@]}"}
 python3 infra/polaris/bootstrap-product-authorization.py "${product[@]}" ${dry[@]+"${dry[@]}"}

@@ -18,4 +18,5 @@ Reference: object storage and its console. Back to the [README](../../README.md)
   - Sessions last one hour, and logging out also ends the Keycloak session.
 - **Root keys**: the keys in `.runtime/credentials/rustfs-access-key` and `rustfs-secret-key` are for recovery only. Polaris uses them server-side to issue temporary credentials.
 - **Checkpoint users**: each bucket also has a user `ckpt-<bucket>` limited to its `checkpoints/` prefix (see [Streaming checkpoints](streaming-checkpoints.md)).
+- **Lineage bucket**: the platform bucket `lakehouse-lineage` (versioned, 30-day lifecycle) holds Spark lineage events, written by `lineage-<product>-<env>` users and read by `lineage-reader-<product>` users (see [Spark lineage](spark-lineage.md)).
 - **Bucket list**: see [Known limitations](limitations.md) for the console bucket-list issue.

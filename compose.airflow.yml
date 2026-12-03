@@ -30,8 +30,12 @@ x-airflow-common: &airflow-common
     # The StarRocks CA's host path, mounted into each run container for lakehouse_starrocks.connect().
     LAKEHOUSE_STARROCKS_CA_HOST_PATH: ${LAKEHOUSE_STARROCKS_CA_HOST_PATH:?Set by scripts/lakehouse.sh}
     LAKEHOUSE_CHECKPOINT_KEYS_HOST_DIR: ${LAKEHOUSE_CHECKPOINT_KEYS_HOST_DIR:?Set by scripts/lakehouse.sh}
+    LAKEHOUSE_LINEAGE_KEYS_HOST_DIR: ${LAKEHOUSE_LINEAGE_KEYS_HOST_DIR:?Set by scripts/lakehouse.sh}
+    LAKEHOUSE_LINEAGE_READER_KEYS_HOST_DIR: ${LAKEHOUSE_LINEAGE_READER_KEYS_HOST_DIR:?Set by scripts/lakehouse.sh}
     LAKEHOUSE_SPARK_IMAGE: ${LAKEHOUSE_SPARK_IMAGE:-local/lakehouse-spark-runtime:3.5.9_1.10.2}
     LAKEHOUSE_SPARK_DOCKER_NETWORK: lakehouse-local_airflow-spark
+    # CPUs per DAG run's Spark container (0.5 to 64); Spark's local[*] follows the limit.
+    LAKEHOUSE_SPARK_RUN_CPUS: ${LAKEHOUSE_SPARK_RUN_CPUS:-2}
     LAKEHOUSE_SPARK_DATA_NETWORK: lakehouse-local_data-access
     AIRFLOW_BROKER_CONTROL_TOKEN_FILE: /run/secrets/airflow_broker_control_token
     # Intent 20261130-airflow-run-hygiene: a task frozen while the host sleeps resumes instead of
@@ -178,6 +182,9 @@ services:
       - ${LAKEHOUSE_BROKER_CA_HOST_PATH:?Set by scripts/lakehouse.sh}:/run/certs/airflow-token-broker-ca.crt:ro
       # Staged checkpoint keys: the factory checks the run's key here and mounts only that file.
       - ${LAKEHOUSE_CHECKPOINT_KEYS_HOST_DIR:?Set by scripts/lakehouse.sh}:/run/secrets/checkpoint-keys:ro
+      # Staged Spark lineage keys: the factory mounts a run's one write key (and reader key) from here.
+      - ${LAKEHOUSE_LINEAGE_KEYS_HOST_DIR:?Set by scripts/lakehouse.sh}:/run/secrets/lineage-keys:ro
+      - ${LAKEHOUSE_LINEAGE_READER_KEYS_HOST_DIR:?Set by scripts/lakehouse.sh}:/run/secrets/lineage-reader-keys:ro
       # The platform DAG factory: builds product DAGs from workflows/*.json and runs their tasks.
       - ./infra/airflow/lakehouse_dags:/opt/lakehouse/python/lakehouse_dags:ro
       # Task logs survive recreation (intent 20261130-airflow-run-hygiene); the UI reads them here.

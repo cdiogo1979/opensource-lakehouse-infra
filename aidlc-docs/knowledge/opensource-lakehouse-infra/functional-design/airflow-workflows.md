@@ -80,6 +80,11 @@ Current functional design of the platform component that turns data product repo
 - **StarRocks for run code** (since 2026-11-26, [StarRocks Audit Capture intent archive](../../../archive/20261125-starrocks-audit-capture/intent-summary.md)): when StarRocks is enabled and `LAKEHOUSE_STARROCKS_CA_HOST_PATH` (set by `scripts/lakehouse.sh`) is absolute, `create_cluster` mounts the StarRocks CA read-only at `/run/certs/starrocks-ca.crt` and sets `LAKEHOUSE_STARROCKS_HOST`, `_PORT`, `_CA` and `_USER` (the product's `writer_user.username`), for `lakehouse_starrocks.connect()`; otherwise none of them is set and runs are unchanged.
 - **Paused DAGs keep run containers**: a run with a task waiting to retry keeps its Spark container (and broker registration until expiry) while its DAG is paused; it ends when the run finishes (seen 2026-11-26).
 
+## Run processes and CPU (since 2026-12-02)
+- Each `spark-submit` runs in its own session (`setsid --wait`), its session ID in `/tmp/lakehouse-tasks/<dag_id>.<task_id>.pgid` while it runs. `LakehouseSparkOperator.on_kill` and every new attempt stop that session (`pkill -s`, TERM then KILL after 5 s), so a killed attempt's job never runs beside its retry. A process group is not enough: PySpark's daemon moves to its own group.
+- Run containers: `nano_cpus` from `LAKEHOUSE_SPARK_RUN_CPUS` (0.5 to 64, default 2; Spark's `local[*]` follows it) and `init=True` (reaps killed processes).
+- Each submit command's environment carries `LAKEHOUSE_JOB_NAME=<dag_id>.<task_id>` (see `spark-lineage-capture.md`).
+
 ## Failure behavior
 - **Invalid workflow**: an import error naming every problem; the bundle has no DAGs until it's fixed.
 - **Non-product bundle**: an import error.
@@ -108,7 +113,7 @@ Current functional design of the platform component that turns data product repo
 - **Not run**: a production run; a CI refusal on a pushed invalid branch.
 - **Limits**:
   - parse-time execution of extra repository `.py` files until an enforcing bundle class exists (later phase);
-  - single-container `local[*]` Spark;
+  - single-container `local[*]` Spark, limited to `LAKEHOUSE_SPARK_RUN_CPUS` CPUs;
   - no templating in `args` or `task_args`;
   - anyone who may trigger a DAG may set `task_args` (Airflow roles are platform-wide);
   - workload code runs on the shared Python 3.10 environment plus the repository's `requirements.txt` (see `workload-python-environment.md`).

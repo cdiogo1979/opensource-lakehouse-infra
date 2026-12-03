@@ -102,6 +102,49 @@ def checkpoint_key_volumes(buckets, host_dir: str, staged_dir: Path) -> dict[str
     return volumes
 
 
+LINEAGE_SOURCE = "spark_lineage"
+
+
+def _member_products(groups: object, products) -> list:
+    """Products where one of the user's groups is owner or developer; malformed claims give none."""
+    if not isinstance(groups, (list, tuple, set)) or any(not isinstance(v, str) for v in groups):
+        return []
+    products = data_products.load_all() if products is None else products
+    member = frozenset(groups)
+    return [product for product in products if any(product.group(role) in member for role in CHECKPOINT_ROLES)]
+
+
+def lineage_key_names(groups: object, products=None) -> tuple[str, ...]:
+    """Dev lineage write keys a user's server receives (``<product>-dev``), as the dev checkpoint keys (OL-1).
+
+    Intent 20261202-spark-openlineage-capture. Never a uat or prod key.
+    """
+    return tuple(sorted(f"{product.name}-{CHECKPOINT_ENVIRONMENT}" for product in _member_products(groups, products)))
+
+
+def lineage_reader_names(groups: object, products=None) -> tuple[str, ...]:
+    """Lineage reader keys (one per product): owner or developer of a product granted ``spark_lineage: read`` (OL-8)."""
+    return tuple(sorted(
+        product.name for product in _member_products(groups, products)
+        if any(product.platform_source_level(LINEAGE_SOURCE, role) == "read" for role in data_products.ROLES)
+    ))
+
+
+def lineage_key_volumes(names, host_dir: str, staged_dir: Path, folder: str, target: str) -> dict[str, dict[str, str]]:
+    """Read-only mounts of staged lineage keys. Unlike checkpoint keys, a missing key only means no
+    lineage for that product: it never fails the spawn (OL-13)."""
+    host = Path(host_dir) if host_dir else None
+    if host is None or not host.is_absolute() or host.name != folder:
+        return {}
+    volumes = {}
+    for name in names:
+        staged = staged_dir / name
+        if staged.is_symlink() or not staged.is_file():
+            continue
+        volumes[str(host / name)] = {"bind": f"{target}/{name}", "mode": "ro"}
+    return volumes
+
+
 def persistent_home_volume(subject: str) -> str:
     """Use a stable, collision-resistant Docker volume name without exposing sub."""
     if not isinstance(subject, str) or not subject.strip():

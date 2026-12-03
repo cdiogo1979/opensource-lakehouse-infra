@@ -52,6 +52,7 @@ Details: [Identity](reference/identity.md).
 
 - **Vended credentials**: Spark and StarRocks never hold RustFS root keys. For each table, Polaris issues short-lived credentials scoped to that table (one hour, cached for at most 10 minutes).
 - **Checkpoint keys**: streaming checkpoints use one key per product environment bucket, whose only policy allows its `checkpoints/` prefix; an Airflow run gets only its own environment's key, a Jupyter server only the `dev` keys of the user's products, and there is no fallback key ([Streaming checkpoints](reference/streaming-checkpoints.md)).
+- **Lineage keys**: Spark lineage events go to the platform bucket `lakehouse-lineage` with one write key per product environment, allowed only to read and write below its own `<product>/<env>/` prefix (no listing, no delete); the bucket is versioned, so an overwrite keeps the original. The key reaches only the Spark driver JVM (`-Daws.sharedCredentialsFile`), not the container environment; facets that can carry query literals (`spark.logicalPlan`, `spark_unknown`, `debug`) are disabled. Only products that declare `spark_lineage` get a reader key ([Spark lineage](reference/spark-lineage.md)).
 - **Root keys** are used only server-side by Polaris to issue credentials, and for recovery.
 
 ## 4. Workload isolation and token handling
@@ -82,7 +83,7 @@ Details: [Identity](reference/identity.md).
 
 ## 7. Supply chain
 
-- **Pinned images and packages**: container base images are pinned by digest; StarRocks, Keycloak, Polaris, RustFS and Jenkins plugins by version; the workload Python environment by a full lock, installed from wheels only, with each image build failing if it differs from the lock; Maven downloads for the Spark image are checksum-verified; the StarRocks AuditLoader plugin is vendored and checked against its locked SHA-256 before every install.
+- **Pinned images and packages**: container base images are pinned by digest; StarRocks, Keycloak, Polaris, RustFS and Jenkins plugins by version; the workload Python environment by a full lock, installed from wheels only, with each image build failing if it differs from the lock; Maven downloads for the Spark image are checksum-verified, and the OpenLineage jars are also checked against a SHA-256 lock (`infra/spark-runtime/openlineage.lock`); the platform's own extensions (token provider, OpenLineage column lineage) are built from source in the image; the StarRocks AuditLoader plugin is vendored and checked against its locked SHA-256 before every install.
 - **Product extras** are constrained by the platform lock and may never replace a locked version.
 - **Monitoring**: Dependabot alerts cover the repository's manifests, and a weekly and on-push workflow scans every external image and the workload lock with Trivy, submitting language packages to the dependency graph (Dependabot) and all findings, operating-system packages included, to Code scanning ([Vulnerability alerts](reference/vulnerability-alerts.md)).
 
@@ -103,7 +104,7 @@ This is a single-machine development platform. What that means for security:
 - **Local only**: browser sign-ins use plain HTTP and the default password `ChangeM3!` is published; never expose the stack beyond your machine.
 - **Reconciler identity**: the reconcilers use the Keycloak `admin` account; use a narrower identity before any shared deployment.
 - **Airflow roles are platform-wide**: a product's Airflow roles apply to all of Airflow.
-- **Shared keys**: checkpoint keys belong to a product environment, not a person; code in a Jupyter server can read its dev keys.
+- **Shared keys**: checkpoint keys belong to a product environment, not a person; code in a Jupyter server can read its dev keys. The same holds for lineage write keys, so a developer can write events under their product's `dev` prefix by hand.
 - **Visible names**: every product's namespace names (not tables or data) are visible to anyone with access to a shared catalog.
 - **Public repositories**: product repositories must be readable without credentials.
 

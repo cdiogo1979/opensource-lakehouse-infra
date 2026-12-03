@@ -9,6 +9,9 @@ from lakehouse_policy import (
     checkpoint_key_volumes,
     cleanup_partial_server,
     eligible_group_names,
+    lineage_key_names,
+    lineage_key_volumes,
+    lineage_reader_names,
     persistent_home_volume,
     starrocks_ca_volume,
     starrocks_username,
@@ -16,6 +19,9 @@ from lakehouse_policy import (
 
 # The staged checkpoint keys, mounted read-only into the Hub for these checks.
 CHECKPOINT_KEYS_DIR = Path("/run/secrets/checkpoint-keys")
+# Staged lineage keys (intent 20261202-spark-openlineage-capture), mounted read-only into the Hub.
+LINEAGE_KEYS_DIR = Path("/run/secrets/lineage-keys")
+LINEAGE_READER_KEYS_DIR = Path("/run/secrets/lineage-reader-keys")
 # The StarRocks CA for lakehouse_starrocks.connect() (AC-22), mounted read-only into the Hub to check it.
 STARROCKS_CA = Path("/run/certs/starrocks-ca.crt")
 
@@ -26,6 +32,8 @@ class LakehouseDockerSpawner(DockerSpawner):
     data_access_network_name = Unicode(config=True)
     broker_ca_host_path = Unicode(config=True)
     checkpoint_keys_host_dir = Unicode(config=True)
+    lineage_keys_host_dir = Unicode("", config=True)
+    lineage_reader_keys_host_dir = Unicode("", config=True)
     starrocks_ca_host_path = Unicode("", config=True)
 
     @staticmethod
@@ -66,6 +74,13 @@ class LakehouseDockerSpawner(DockerSpawner):
         # The dev checkpoint keys of the user's owner and developer products (never uat or prod).
         volumes.update(checkpoint_key_volumes(
             checkpoint_buckets(oauth_user.get("groups")), spawner.checkpoint_keys_host_dir, CHECKPOINT_KEYS_DIR))
+        # Spark lineage: dev write keys and the reader keys of products that read lineage (optional).
+        groups = oauth_user.get("groups")
+        volumes.update(lineage_key_volumes(
+            lineage_key_names(groups), spawner.lineage_keys_host_dir, LINEAGE_KEYS_DIR, "lineage-keys", "/run/secrets/lakehouse-lineage"))
+        volumes.update(lineage_key_volumes(
+            lineage_reader_names(groups), spawner.lineage_reader_keys_host_dir, LINEAGE_READER_KEYS_DIR,
+            "lineage-reader-keys", "/run/secrets/lakehouse-lineage-readers"))
         spawner.volumes = volumes
 
     async def start(self):
