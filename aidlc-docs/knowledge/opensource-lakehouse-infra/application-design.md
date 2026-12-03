@@ -285,7 +285,7 @@ It lists what it will delete first. The product files in `data-products/` are ke
 - **Ports**: SQL on 9030 and HTTP on 8030, bound to loopback.
 - **Networks**: `core` (Keycloak, Polaris, the scheduled reconciler), `data-access` (RustFS), and an internal `lakehouse-local_starrocks`.
 - **Volumes**: `starrocks-fe-meta` and `starrocks-be-storage`.
-- **Memory**: `STARROCKS_FE_MEMORY_LIMIT` (default 2g; FE heap 1280 MB) and `STARROCKS_BE_MEMORY_LIMIT` (default 4g).
+- **Memory**: `STARROCKS_FE_MEMORY_LIMIT` (default 3g since 2026-12-03; FE heap 1280 MB) and `STARROCKS_BE_MEMORY_LIMIT` (default 4g). The FE needs about 1 GiB outside its heap (class metadata, ~330 thread stacks, compiled code, GC and network buffers), so its limit is at least the heap plus 1 GiB (a test enforces it); with 2g it was OOM-killed whenever its heap filled from background work. It runs with `-XX:NativeMemoryTracking=summary` (`jcmd <pid> VM.native_memory summary`).
 - **Config**: the tracked `infra/starrocks/conf/{fe,be}.conf` is mounted read-only. `infra/starrocks/fe-entrypoint.sh` adds the TLS keystore settings from protected files.
   - **Forced TLS**: `fe.conf` sets `ssl_force_secure_transport = true`, so every MySQL-protocol connection must use TLS.
   - **LDAP**: LDAPS to `ldap:636`, verified with the LDAP CA mounted at `/run/certs/ldap-ca.crt`.
