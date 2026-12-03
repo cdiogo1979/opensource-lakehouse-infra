@@ -3,7 +3,7 @@
 ## Project Information
 - Project Type: Brownfield
 - Start Date: 2026-12-03T09:00:00Z
-- Current Stage: CONSTRUCTION - Code Generation
+- Current Stage: DEPLOY - closure
 - Intent: Platform documentation focused on observability: one reference for every signal the platform records about itself (audit capture, lineage, run hygiene, health and status), how they connect, how to investigate common problems, and a clear line between what exists and the proposed metrics and logging stack.
 - Intent ID: 20261203-observability-docs
 - Previous Intent: aidlc-docs/archive/20261202-spark-openlineage-capture (closed)
@@ -20,10 +20,10 @@
 - [x] Requirements Analysis — approved 2026-12-03
 - [x] Workflow Planning — minimal: documentation, then checks (standing instruction)
 ### CONSTRUCTION PHASE
-- [ ] Code Generation (documentation) — generated, awaiting approval
-- [ ] Build and Test (links, facts checked against the running platform)
+- [x] Code Generation (documentation) — approved 2026-12-03
+- [x] Build and Test — passed (`construction/build-and-test/build-and-test-summary.md`)
 ### DEPLOY PHASE
-- [ ] Deploy handoff
+- [x] Deploy handoff — PR into main (documentation)
 
 ## Extension Configuration
 | Extension | Enabled | Decided At |
@@ -36,11 +36,13 @@
 <!-- intent-lifecycle:start -->
 ```json
 {
-  "current_stage": "CONSTRUCTION - Code Generation",
+  "archive": "aidlc-docs/archive/20261203-observability-docs",
+  "current_stage": "DEPLOY - closure",
   "intent_id": "20261203-observability-docs",
   "name": "Observability Docs",
   "previous_intent": "aidlc-docs/archive/20261202-spark-openlineage-capture",
-  "status": "ACTIVE"
+  "status": "CLOSED",
+  "summary": "aidlc-docs/archive/20261203-observability-docs/intent-summary.md"
 }
 ```
 <!-- intent-lifecycle:end -->

@@ -358,6 +358,9 @@ Every Spark session built by `lakehouse_spark.create_spark_session` (Airflow run
 - **Extension**: column-lineage inputs for streaming reads of catalog tables (`StreamingDataSourceV2Relation`, the `LogicalRDD` of a `foreachBatch` micro-batch over Iceberg partitions) and Python UDF results; merges a lineage-bucket reader's per-file inputs. Follows OpenLineage 1.55's internal API: `scripts/verify/openlineage-streaming-lineage.sh` must pass after an upgrade.
 - **Limits**: a DataFrame built from collected rows has no input; a cached micro-batch keeps column lineage but drops its table from the inputs; a UDF result depends on every column the UDF reads.
 
+## Observability
+The platform has no metrics, logging or tracing stack (future work). It records its own activity (StarRocks audit, Polaris catalog events and Iceberg reports, Airflow runs and audit log, Spark lineage), keeps task logs 30 days, and reports health and capture status through `status` and `airflow-status`; the audit data product loads the records into tables. One reference for all signals, their retention and grants, the keys that join them, the status lines and investigation runbooks: `docs/reference/observability.md` (intent [Observability Docs](../../archive/20261203-observability-docs/intent-summary.md)).
+
 ## Verification status and known limits
 
 **Platform bootstrap.** U1 runtime readiness, U2 writer and negative-token checks, U3 RustFS bucket/STS checks, and the U4 end-to-end bootstrap and four-role positive/negative Spark access matrix passed on the local `linux/arm64` Docker engine. During a Keycloak outage, new token issuance and group reconciliation fail, while already-issued unexpired access tokens may continue until expiry.
