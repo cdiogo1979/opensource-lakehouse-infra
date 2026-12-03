@@ -40,7 +40,7 @@ services:
     # polaris-audit and airflow-audit (defined in compose.core.yml): reach polaris-db and
     # airflow-postgres for the catalogs polaris_audit and airflow_audit.
     networks: [core, data-access, starrocks, polaris-audit, airflow-audit]
-    mem_limit: ${STARROCKS_FE_MEMORY_LIMIT:-2g}
+    mem_limit: ${STARROCKS_FE_MEMORY_LIMIT:-3g}
     healthcheck:
       <<: *starrocks-health
       test: [CMD-SHELL, "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8030 && printf \"GET /api/health HTTP/1.0\\r\\n\\r\\n\" >&3 && grep -q OK <&3'"]

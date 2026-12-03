@@ -5,3 +5,13 @@ The complete audit history through intent `20261203-dag-one-active-run` is prese
 ## Intent Closure: 20261203-dag-one-active-run
 **Archive**: `aidlc-docs/archive/20261203-dag-one-active-run`
 **Summary**: `aidlc-docs/archive/20261203-dag-one-active-run/intent-summary.md`
+
+## Intent Start: 20261203-starrocks-fe-memory
+**Timestamp**: 2026-12-03T12:30:00Z
+**User Input**: "why is the memoy consumprion growing in starrocks if nothing is being queried?" / "yes go ahead with option 1"
+**AI Response**: "Measured the FE: ~1660 MiB anonymous memory, heap 720 of max 1280 MiB, ~900 MiB outside the heap, 328 threads; background work fills the heap; 1280 MiB heap plus ~1 GiB doesn't fit 2 GiB. Worktree ../infra-fe-memory: FE limit default 3g (compose, .env.example), -XX:NativeMemoryTracking=summary, test enforcing limit >= heap + 1 GiB, docs and fe.conf comment. 129 tests pass. PR into main; apply by recreating starrocks-fe after merge."
+**Context**: Minimal intent through Build and Test; Deploy handoff.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
