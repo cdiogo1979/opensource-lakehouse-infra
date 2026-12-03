@@ -86,6 +86,7 @@ def test_the_golden_workflow_builds_todays_dag_with_validation_in_the_container(
     assert dag.dag_id == "default-uat-test_environment" and set(dag.tags) == {"default-uat", "spark"}  # Airflow 3 keeps tags as a set
     assert dag.schedule is None
     assert dag.catchup is False
+    assert dag.max_active_runs == 1  # streams share checkpoints: never two runs at once
     assert sorted(task.task_id for task in dag.tasks) == sorted([
         "create_cluster", "install_requirements", "validate_environment", "submit_test_environment_first", "submit_test_environment_second",
         "submit_count_sample_rows", "stop_cluster", "verify_workloads_succeeded"])
@@ -463,6 +464,7 @@ def test_a_bundle_with_views_deploys_them_before_its_tasks_and_gets_an_on_demand
     assert "stop_cluster" in deploy.downstream_task_ids
     standalone = dags["dag_default_uat_deploy_materialized_views"]
     assert [t.task_id for t in standalone.tasks] == ["deploy_materialized_views"] and standalone.get_task("deploy_materialized_views").op_kwargs["revoke"] is True
+    assert standalone.max_active_runs == 1
 
 
 def test_a_bundle_without_views_has_no_deploy_task(tmp_path):

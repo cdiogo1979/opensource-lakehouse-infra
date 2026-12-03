@@ -641,6 +641,12 @@ def _deploy_materialized_views(views: Mapping[str, str], product: str, environme
         raise AirflowException(f"Materialized views failed to deploy: {', '.join(report.failed)}.")
 
 
+# One active run per DAG: a workflow's silver streams share checkpoints, so two runs at once (for
+# example catch-up runs after an outage) would write the same rows twice through one checkpoint;
+# later runs wait in the queue. Airflow's default is 16.
+MAX_ACTIVE_RUNS = 1
+
+
 def build_mv_dag(views: Mapping[str, str], identity: Identity) -> DAG:
     """``<bundle>-deploy_materialized_views``: deploy the bundle's MVs on demand."""
     dag = DAG(
@@ -649,6 +655,7 @@ def build_mv_dag(views: Mapping[str, str], identity: Identity) -> DAG:
         start_date=datetime(2024, 1, 1, tzinfo=timezone.utc),
         schedule=None,
         catchup=False,
+        max_active_runs=MAX_ACTIVE_RUNS,
         tags=[identity.bundle, "materialized-views"],
         rerun_with_latest_version=False,
     )
@@ -673,6 +680,7 @@ def dag_kwargs(workflow: Workflow, identity: Identity) -> dict[str, Any]:
         "start_date": datetime(2024, 1, 1, tzinfo=timezone.utc),
         "schedule": workflow.schedule,
         "catchup": False,
+        "max_active_runs": MAX_ACTIVE_RUNS,
         "tags": [identity.bundle, "spark", *workflow.tags],
         "rerun_with_latest_version": False,
         "params": {
