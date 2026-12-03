@@ -2,47 +2,46 @@
 
 ## Project Information
 - Project Type: Brownfield
-- Start Date: 2026-12-03T09:00:00Z
-- Current Stage: DEPLOY - closure
-- Intent: Platform documentation focused on observability: one reference for every signal the platform records about itself (audit capture, lineage, run hygiene, health and status), how they connect, how to investigate common problems, and a clear line between what exists and the proposed metrics and logging stack.
-- Intent ID: 20261203-observability-docs
-- Previous Intent: aidlc-docs/archive/20261202-spark-openlineage-capture (closed)
-- Paired intent: opensource-lakehouse-audit-dp `20261203-observability-product-docs`
-- Depth: Minimal (documentation only)
+- Start Date: 2026-12-03T14:30:00Z
+- Current Stage: DEPLOY - handoff (PR)
+- Intent: Every DAG the platform factory builds allows one active run (`max_active_runs=1`), so two runs of one workflow never write through the same streaming checkpoint at once.
+- Intent ID: 20261203-dag-one-active-run
+- Previous Intent: aidlc-docs/archive/20261203-observability-docs (closed)
+- Related: opensource-lakehouse-audit-dp `20261203-audit-semantic-models` (found the duplicates; repaired them with `starrocks_remove_duplicates`)
+- Depth: Minimal
 
 ## Workspace State
-- **Existing Code**: Yes. Worktree `../infra-observability-docs`, branch `observability-docs` from main (the main checkout is mounted by running services).
-- **Reverse Engineering Needed**: No.
+- Worktree `../infra-max-active-runs`, branch `dag-max-active-runs` from main (the main checkout is mounted by running services).
 
 ## Stage Progress
 ### INCEPTION PHASE
 - [x] Workspace Detection
-- [x] Requirements Analysis — approved 2026-12-03
-- [x] Workflow Planning — minimal: documentation, then checks (standing instruction)
+- [x] Requirements Analysis (minimal, `inception/requirements/requirements.md`; the user's request names the fix)
+- [x] Workflow Planning (minimal: Code Generation, Build and Test)
+- [x] User Stories, Application Design, Units — SKIP
 ### CONSTRUCTION PHASE
-- [x] Code Generation (documentation) — approved 2026-12-03
-- [x] Build and Test — passed (`construction/build-and-test/build-and-test-summary.md`)
+- [x] Functional Design, NFR, Infrastructure — SKIP
+- [x] Code Generation — `infra/airflow/lakehouse_dags/factory.py` (`MAX_ACTIVE_RUNS`), `tests/airflow/test_dag_factory.py`, `docs/reference/airflow.md`, `docs/reference/streaming-checkpoints.md`
+- [x] Build and Test — `construction/build-and-test/build-and-test-summary.md` (139 passed)
 ### DEPLOY PHASE
-- [x] Deploy handoff — PR into main (documentation)
+- [ ] Deploy handoff — PR into main; the main checkout then needs this commit for the running platform
 
 ## Extension Configuration
 | Extension | Enabled | Decided At |
 |---|---|---|
-| Security Baseline | Yes (no secret, endpoint or credential in docs) | Requirements Analysis |
-| Resiliency Baseline | No | Requirements Analysis |
-| Property-Based Testing | No (documentation only) | Requirements Analysis |
+| Security Baseline | Yes (N/A here) | Requirements Analysis |
+| Resiliency Baseline | No (PoC) | Requirements Analysis |
+| Property-Based Testing | No (one constant) | Requirements Analysis |
 
 ## Intent Lifecycle
 <!-- intent-lifecycle:start -->
 ```json
 {
-  "archive": "aidlc-docs/archive/20261203-observability-docs",
-  "current_stage": "DEPLOY - closure",
-  "intent_id": "20261203-observability-docs",
-  "name": "Observability Docs",
-  "previous_intent": "aidlc-docs/archive/20261202-spark-openlineage-capture",
-  "status": "CLOSED",
-  "summary": "aidlc-docs/archive/20261203-observability-docs/intent-summary.md"
+  "current_stage": "DEPLOY - handoff (PR)",
+  "intent_id": "20261203-dag-one-active-run",
+  "name": "DAG One Active Run",
+  "previous_intent": "aidlc-docs/archive/20261203-observability-docs",
+  "status": "ACTIVE"
 }
 ```
 <!-- intent-lifecycle:end -->
