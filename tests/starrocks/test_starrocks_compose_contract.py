@@ -24,7 +24,7 @@ def test_networks_volumes_and_limits():
     assert "networks: [data-access, starrocks, polaris-audit, airflow-audit]" in COMPOSE
     assert "name: lakehouse-local_starrocks" in COMPOSE and "internal: true" in COMPOSE
     assert "starrocks-fe-meta:/opt/starrocks/fe/meta" in COMPOSE and "starrocks-be-storage:/opt/starrocks/be/storage" in COMPOSE
-    assert "mem_limit: ${STARROCKS_FE_MEMORY_LIMIT:-2g}" in COMPOSE and "mem_limit: ${STARROCKS_BE_MEMORY_LIMIT:-4g}" in COMPOSE
+    assert "mem_limit: ${STARROCKS_FE_MEMORY_LIMIT:-3g}" in COMPOSE and "mem_limit: ${STARROCKS_BE_MEMORY_LIMIT:-4g}" in COMPOSE
 
 
 def test_no_secrets_in_compose_or_config():
@@ -49,15 +49,19 @@ def test_no_secrets_in_compose_or_config():
         assert not re.search(r"(?i)(password|secret|credential)\s*=", text), name
 
 
-def test_fe_heap_stays_below_its_container_limit():
+def test_fe_heap_leaves_a_gib_outside_the_heap_in_its_container():
+    # The FE needs about 1 GiB besides its heap; 1280m in 2 GiB was OOM-killed (2026-12-03).
     fe = (ROOT / "infra/starrocks/conf/fe.conf").read_text()
-    assert "-Xmx1280m" in fe and "8192m" not in fe
+    assert "8192m" not in fe and "-XX:NativeMemoryTracking=summary" in fe
+    heap_mib = int(re.search(r"-Xmx(\d+)m", fe).group(1))
+    limit_gib = int(re.search(r"STARROCKS_FE_MEMORY_LIMIT:-(\d+)g", COMPOSE).group(1))
+    assert heap_mib == 1280 and limit_gib * 1024 >= heap_mib + 1024
 
 
 def test_env_example_and_deferred_inventory():
     env = (ROOT / ".env.example").read_text()
     for key in ("STARROCKS_ENABLED=true", "STARROCKS_QUERY_PORT=9030", "STARROCKS_HTTP_PORT=8030",
-                "STARROCKS_FE_MEMORY_LIMIT=2g", "STARROCKS_BE_MEMORY_LIMIT=4g"):
+                "STARROCKS_FE_MEMORY_LIMIT=3g", "STARROCKS_BE_MEMORY_LIMIT=4g"):
         assert key in env
 
 

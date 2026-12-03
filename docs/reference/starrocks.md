@@ -3,7 +3,7 @@
 Reference: interactive SQL over the Iceberg tables. Back to the [README](../../README.md). Step-by-step for analysts: the [data analyst journey](../journeys/data-analyst.md).
 
 StarRocks (one FE and one BE) reads and writes the three Polaris catalogs.
-- **Memory**: `STARROCKS_FE_MEMORY_LIMIT` (default `2g`) and `STARROCKS_BE_MEMORY_LIMIT` (default `4g`).
+- **Memory**: `STARROCKS_FE_MEMORY_LIMIT` (default `3g`) and `STARROCKS_BE_MEMORY_LIMIT` (default `4g`). The FE's Java heap is 1280 MiB (`-Xmx1280m` in `infra/starrocks/conf/fe.conf`) and it needs about 1 GiB more outside the heap, so keep the FE limit at least the heap plus 1 GiB; with 2 GiB it was killed for lack of memory once its heap filled, with no user queries running (2026-12-03). To see the split: `docker exec lakehouse-local-starrocks-fe-1 jcmd $(docker exec lakehouse-local-starrocks-fe-1 pgrep -f StarRocksFE) VM.native_memory summary`.
 - **Ports**: SQL `9030` and HTTP `8030`, both on loopback.
 
 ## Log in
