@@ -1,6 +1,6 @@
 # Spark lineage
 
-Reference for platform admins and for the audit data product's developers. Back to the [README](../../README.md).
+Reference for platform admins and for the audit data product's developers. Back to the [README](../../README.md). All the platform's audit and lineage signals: [Observability](observability.md).
 
 Every Spark session made by `lakehouse_spark.create_spark_session`, in Airflow runs and in Jupyter, records OpenLineage events, with column-level lineage, as JSON files in the platform bucket `lakehouse-lineage` in RustFS. Nothing else is involved: no database, no extra service, and no dependency on StarRocks being up. The audit data product loads the files into its own bronze and silver tables.
 
