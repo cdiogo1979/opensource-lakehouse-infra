@@ -57,7 +57,7 @@ Details: [Identity](reference/identity.md).
 
 ## 4. Workload isolation and token handling
 
-- **Airflow runs**: each DAG run gets its own Spark container with the product's repository mounted read-only. The token broker issues the writer token only if the DAG really comes from the product's own bundle (checked with Airflow), and gives the run a run-scoped renewal capability that is revoked when the run ends; refused runs fail with `unknown_product`, `unknown_dag` or `bundle_mismatch`.
+- **Airflow runs**: each DAG run gets its own Spark container with the product's repository mounted read-only. The token broker issues the writer token only if the DAG really comes from the product's own bundle (checked with Airflow), and gives the run a run-scoped renewal capability that is revoked when the run ends (by `stop_cluster`, or by the broker once Airflow reports the run finished; the broker's list of held runs, `GET /v1/runs`, needs the control credential and shows no handle, capability or token); refused runs fail with `unknown_product`, `unknown_dag` or `bundle_mismatch`.
 - **No product code in the scheduler**: the scheduler, which holds the Docker socket and the broker control token, parses only the fixed stub; product code runs only inside the run's container. Task arguments are never templated, so a workflow can't read Airflow connections or variables.
 - **Jupyter**: each user's server gets that user's own token from the Hub's broker over TLS; the server can't act as anyone else.
 - **Tokens stay out of Spark settings and logs**: tokens live in the process environment and never become Spark configuration; Spark redacts secrets, passwords, tokens, keys and credentials in its UI and logs, and the Airflow task output is redacted too.

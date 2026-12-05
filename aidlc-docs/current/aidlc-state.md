@@ -2,34 +2,36 @@
 
 ## Project Information
 - Project Type: Brownfield
-- Start Date: 2026-12-03T12:30:00Z
-- Current Stage: DEPLOY - closure
-- Intent: Give the StarRocks FE a container limit that fits its real footprint (3 GiB for a 1280 MiB heap plus about 1 GiB outside it) and native memory tracking, so it is no longer OOM-killed when its heap fills.
-- Intent ID: 20261203-starrocks-fe-memory
-- Previous Intent: aidlc-docs/archive/20261203-dag-one-active-run (closed)
-- Depth: Minimal
+- Start Date: 2026-12-05T18:54:36Z
+- Lifecycle Phase: DEPLOY
+- Current Stage: DEPLOY - Deploy handoff (approved; PR open, awaiting merge and deploy)
+- Intent: The token broker frees a run's slot once Airflow reports the run finished, checks before refusing for capacity and on a timer, and makes its active registrations visible, so runs that never revoke (Mac sleep, heartbeat timeouts) can no longer block all loading for up to 24 hours.
+- Intent ID: 20261205-broker-run-reconcile
+- Previous Intent: aidlc-docs/archive/20261203-starrocks-fe-memory (closed)
+- Depth: Standard
 
 ## Workspace State
-- Worktree `../infra-fe-memory`, branch `starrocks-fe-memory` from main (the main checkout is mounted by running services).
+- Worktree `../infra-broker-reconcile`, branch `broker-run-reconcile` from main (the main checkout is mounted by running services).
+- Reverse engineering: not needed; the canonical knowledge (`knowledge/opensource-lakehouse-infra/`) covers the broker and the DAG factory.
 
 ## Stage Progress
 ### INCEPTION PHASE
 - [x] Workspace Detection
-- [x] Requirements Analysis (minimal, `inception/requirements/requirements.md`; user chose option 1)
-- [x] Workflow Planning (minimal: Code Generation, Build and Test)
-- [x] User Stories, Application Design, Units — SKIP
+- [x] Requirements Analysis (`inception/requirements/requirements.md`), approved 2026-12-05
+- [x] Workflow Planning (`inception/plans/execution-plan.md`), approved 2026-12-05
+- [x] Reverse Engineering, User Stories, Application Design, Units: SKIP (single component, existing boundaries)
 ### CONSTRUCTION PHASE
-- [x] Functional Design, NFR, Infrastructure — SKIP
-- [x] Code Generation — `compose.starrocks.yml`, `.env.example`, `infra/starrocks/conf/fe.conf`, `docs/reference/starrocks.md`, `tests/starrocks/test_starrocks_compose_contract.py`
-- [x] Build and Test — 129 passed; live check passed (`construction/build-and-test/build-and-test-summary.md`)
+- [x] Functional Design, NFR Requirements, NFR Design, Infrastructure Design: SKIP (per execution plan)
+- [x] Code Generation (plan `construction/plans/broker-run-reconcile-code-generation-plan.md`, 13/13 steps): `infra/airflow-token-broker/app.py`, `openapi.yaml`, `compose.airflow.yml`, `infra/airflow/lakehouse_dags/factory.py`, `scripts/verify/broker-unit-tests.sh`, tests (`test_token_broker_reconcile.py` new, `test_token_broker_writers.py`, `test_dag_factory.py`), docs (`reference/airflow.md`, `reference/operations.md`, `security.md`), knowledge (`application-design.md`, `functional-design/airflow-workflows.md`); approved 2026-12-05
+- [x] Build and Test: host 850 passed; broker image (new build) 30 passed; Airflow image 142 passed; docs links clean (`construction/build-and-test/build-and-test-summary.md`); live check deferred to deploy verification
 ### DEPLOY PHASE
-- [x] Deploy handoff — PR #14 merged; main checkout fast-forwarded, `starrocks-fe` recreated, `start` run (2026-12-03)
-- [x] Verification
+- [x] Deploy handoff (`deploy/pr_request.md`, `deploy/deploy_instructions.md`), approved 2026-12-05; PR into main opened from `broker-run-reconcile`
+- [ ] Verification
 
 ## Extension Configuration
 | Extension | Enabled | Decided At |
 |---|---|---|
-| Security Baseline | Yes (N/A here) | Requirements Analysis |
+| Security Baseline | Yes | Requirements Analysis |
 | Resiliency Baseline | No (PoC) | Requirements Analysis |
 | Property-Based Testing | No | Requirements Analysis |
 
@@ -37,13 +39,11 @@
 <!-- intent-lifecycle:start -->
 ```json
 {
-  "archive": "aidlc-docs/archive/20261203-starrocks-fe-memory",
-  "current_stage": "DEPLOY - closure",
-  "intent_id": "20261203-starrocks-fe-memory",
-  "name": "StarRocks FE Memory",
-  "previous_intent": "aidlc-docs/archive/20261203-dag-one-active-run",
-  "status": "CLOSED",
-  "summary": "aidlc-docs/archive/20261203-starrocks-fe-memory/intent-summary.md"
+  "current_stage": "DEPLOY - Deploy handoff",
+  "intent_id": "20261205-broker-run-reconcile",
+  "name": "Broker Run Reconcile",
+  "previous_intent": "aidlc-docs/archive/20261203-starrocks-fe-memory",
+  "status": "IN_PROGRESS"
 }
 ```
 <!-- intent-lifecycle:end -->

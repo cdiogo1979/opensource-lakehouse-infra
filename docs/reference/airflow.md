@@ -52,6 +52,7 @@ Every product with a `repo` block gets two Git bundles, `<name>-main` (its `prod
 - **One run at a time**: every product DAG (and `<bundle>-deploy_materialized_views`) allows one active run (`max_active_runs=1`). A workflow's streams share checkpoints, so two runs at once, such as catch-up runs after an outage, would write the same rows twice through one checkpoint (it happened once, on 2026-12-02, in `audit-main-starrocks_audit`). A run triggered or scheduled while another is active waits as queued; a run that hangs holds the DAG until its tasks time out (`execution_timeout_seconds`) or it is marked failed.
 - **Which writer**: the broker takes the product from the DAG ID, which must start with the bundle name (`default-main-test_environment` writes as `srv-default-writer`). It then asks Airflow, as the read-only user `lakehouse-broker`, which bundle the DAG really comes from, and refuses the run unless that is the product's own bundle. A refused run fails at `create_cluster` with `unknown_product`, `unknown_dag`, or `bundle_mismatch`.
 - **Run length**: a run's broker registration lasts 24 hours; tokens are renewed through it until then.
+- **Run slots**: the broker holds at most `AIRFLOW_BROKER_MAX_ACTIVE_RUNS` registrations (10). A slot is freed when `stop_cluster` revokes the run, or when Airflow reports the run `success`, `failed` or gone: the broker asks Airflow (read-only, as `lakehouse-broker`) about each registration older than 60 seconds, before refusing a run for capacity and every `AIRFLOW_BROKER_RECONCILE_SECONDS` (default 300; 0 keeps only the check before a refusal). If Airflow can't answer, the slot is kept; the 24-hour expiry is the last resort. A run refused for capacity fails at `create_cluster` with "all its active-run slots are held". The broker's `GET /v1/runs` lists the held slots ([Operations](operations.md#broker-run-slots)). Before intent `20261205-broker-run-reconcile`, runs that never revoked (a Mac asleep through the night of 2026-12-04) held all 10 slots and every run failed for about 23 hours.
 
 ## Run hygiene
 
@@ -60,7 +61,7 @@ Intent `20261130-airflow-run-hygiene`:
 - **Leftover Spark containers**:
   - Each run container is labeled `lakehouse-local.dag-id` and `lakehouse-local.run-id`, besides its role and run handle.
   - `create_cluster` first removes any run container created more than 24 hours ago (the broker's maximum run lifetime, `AIRFLOW_BROKER_MAX_RUN_SECONDS`), the leftover of a run whose `stop_cluster` was killed.
-  - `airflow-status` shows `spark-run-containers  <n> (<m> older than 24h)`. A leftover's broker registration counts against the broker's 10 active runs until it expires.
+  - `airflow-status` shows `spark-run-containers  <n> (<m> older than 24h)`. A leftover's broker registration counts against the broker's 10 active runs until Airflow reports its run finished (see Run slots above).
 - **Task logs**: `/opt/airflow/logs` is the named volume `airflow-logs` (scheduler, API server, DAG processor, triggerer), so logs survive `start-airflow` recreating the containers. `airflow-log-cleanup` deletes logs older than 30 days once a day; `reset` removes the volume.
 
 ## Workflow files

@@ -263,6 +263,8 @@ services:
       KEYCLOAK_WRITER_CLIENT_ID: lakehouse-writer
       AIRFLOW_BROKER_MAX_ACTIVE_RUNS: ${AIRFLOW_BROKER_MAX_ACTIVE_RUNS:-10}
       AIRFLOW_BROKER_MAX_RUN_SECONDS: ${AIRFLOW_BROKER_MAX_RUN_SECONDS:-86400}
+      # Release the slots of runs Airflow reports finished, every N seconds (0 = only before a 429).
+      AIRFLOW_BROKER_RECONCILE_SECONDS: ${AIRFLOW_BROKER_RECONCILE_SECONDS:-300}
     secrets:
       - airflow_broker_control_token
       - keycloak_writer_client_secret

@@ -10,4 +10,4 @@ docker run --rm --network bridge -v "$PWD:/src:ro" -w /src \
   -e PYTHONDONTWRITEBYTECODE=1 -e HOME=/tmp "$image" sh -c '
     pip install --quiet --disable-pip-version-check --target /tmp/deps pytest hypothesis pyyaml >/dev/null &&
     PYTHONPATH=/tmp/deps python -m pytest -q -p no:cacheprovider \
-      tests/airflow/test_token_broker_writers.py "$@"' sh "$@"
+      tests/airflow/test_token_broker_writers.py tests/airflow/test_token_broker_reconcile.py "$@"' sh "$@"

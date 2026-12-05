@@ -204,7 +204,14 @@ def _broker_request(method: str, route: str, payload: Mapping[str, Any] | None, 
         with urlopen(request, context=context, timeout=5) as response:  # nosec B310 - scheme, host, and CA are pinned above.
             raw = response.read()
         return json.loads(raw) if raw else None
-    except (HTTPError, URLError, TimeoutError, OSError, ValueError):
+    except HTTPError as error:
+        if error.code == 429:
+            raise AirflowException(
+                "The token broker refused the run: all its active-run slots are held (capacity_exhausted). "
+                "Finished runs are released within AIRFLOW_BROKER_RECONCILE_SECONDS; list held slots with GET /v1/runs."
+            ) from None
+        raise AirflowException("The token broker request failed; sensitive response details were suppressed.") from None
+    except (URLError, TimeoutError, OSError, ValueError):
         raise AirflowException("The token broker request failed; sensitive response details were suppressed.") from None
 
 

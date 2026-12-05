@@ -15,6 +15,26 @@ tags:
 security: []
 paths:
   /v1/runs:
+    get:
+      tags: [Run authorization]
+      operationId: listRuns
+      summary: List the registrations holding a run slot
+      description: >-
+        Requires Airflow control authentication. Returns the capacity and the
+        active registrations, oldest first, with no run handle, capability or
+        token. A slot is held until the run is revoked, Airflow reports the run
+        success, failed or gone (checked before a capacity refusal and every
+        AIRFLOW_BROKER_RECONCILE_SECONDS), or the registration expires.
+      security:
+        - AirflowControl: []
+      responses:
+        '200':
+          description: Held slots.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunListing'
+        '401': {$ref: '#/components/responses/Unauthorized'}
     post:
       tags: [Run authorization]
       operationId: registerRun
@@ -176,6 +196,23 @@ components:
           type: string
           format: date-time
           description: Absolute UTC expiry of access_token.
+    RunListing:
+      type: object
+      additionalProperties: false
+      required: [capacity, active]
+      properties:
+        capacity: {type: integer, minimum: 10}
+        active:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [dag_id, run_id, created_at, expires_at]
+            properties:
+              dag_id: {type: string}
+              run_id: {type: string}
+              created_at: {type: string, format: date-time}
+              expires_at: {type: string, format: date-time}
     AccessTokenResponse:
       type: object
       additionalProperties: false
@@ -234,7 +271,9 @@ components:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
     Capacity:
-      description: Bounded in-memory registration capacity is exhausted.
+      description: >-
+        Bounded in-memory registration capacity is exhausted even after releasing
+        the slots of runs Airflow reports finished.
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
