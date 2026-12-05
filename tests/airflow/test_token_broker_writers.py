@@ -59,6 +59,17 @@ WRITERS = {
 }
 
 
+def load_broker_app():
+    """The broker module, loaded once per session: its Prometheus metrics register at import."""
+    name = "airflow_token_broker_app"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, APP)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
 def jwt(claims):
     body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
     return f"e30.{body}.signature"
@@ -121,10 +132,7 @@ def broker(tmp_path_factory):
         patch.setenv(name, str(base / name))
     patch.setenv("AIRFLOW_BROKER_WRITERS_DIR", str(writers))
     patch.setenv("AIRFLOW_BROKER_MAX_ACTIVE_RUNS", "100000")
-    spec = importlib.util.spec_from_file_location("airflow_token_broker_app", APP)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
+    module = load_broker_app()
     fake = FakeUpstreams()
     with TestClient(module.app) as client:
         module.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(fake))

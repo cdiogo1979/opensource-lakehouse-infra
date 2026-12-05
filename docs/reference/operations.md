@@ -11,6 +11,16 @@ Reference for platform admins: status, reset, backup, secrets, and the bootstrap
 
 `stop` stops the scheduled reconciler first, then the modules and core; `start` starts the reconciler again last, once the product bootstrap has set it up. `stop` also removes running Jupyter user servers. Their home volumes are kept. Airflow has its own `start-airflow` and `stop-airflow`. Avoid `docker compose ... down -v`: it deletes volumes. What each `status` line means, and how to investigate a problem: [Observability](observability.md).
 
+### Broker run slots
+
+When Airflow runs fail at `create_cluster` with "all its active-run slots are held", list the runs holding the token broker's slots (the scheduler holds the control credential; nothing secret is printed):
+
+```sh
+docker exec lakehouse-local-airflow-scheduler-1 python -c "import json; from lakehouse_dags.factory import _broker_request, _read_broker_control_token as t; print(json.dumps(_broker_request('GET', '/v1/runs', None, t()), indent=2))"
+```
+
+A slot whose run Airflow shows as finished is freed within `AIRFLOW_BROKER_RECONCILE_SECONDS` (default 300). The broker's `/metrics` shows `airflow_broker_active_runs` and `airflow_broker_reconciled_total`. Recreating `airflow-token-broker` drops every registration; do it only when no run is in flight.
+
 ## Reset the platform
 
 The reset deletes all local platform state, so the next start begins from nothing:

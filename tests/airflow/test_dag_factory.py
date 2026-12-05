@@ -261,6 +261,26 @@ def test_the_broker_endpoint_is_pinned(monkeypatch):
         factory._broker_request("POST", "/v1/runs", {}, "x" * 40)
 
 
+@pytest.mark.parametrize("status, message", [
+    (429, "all its active-run slots are held"),
+    (503, "sensitive response details were suppressed"),
+    (403, "sensitive response details were suppressed"),
+])
+def test_a_full_broker_is_named_and_other_refusals_stay_suppressed(monkeypatch, status, message):
+    from urllib.error import HTTPError
+
+    monkeypatch.delenv("LAKEHOUSE_BROKER_URL", raising=False)
+    monkeypatch.setattr(factory.ssl, "create_default_context", lambda **kwargs: None)
+
+    def refuse(request, context, timeout):
+        raise HTTPError(request.full_url, status, "secret upstream text", {}, None)
+
+    monkeypatch.setattr(factory, "urlopen", refuse)
+    with pytest.raises(AirflowException, match=message) as raised:
+        factory._broker_request("POST", "/v1/runs", {"dag_id": "d", "run_id": "r"}, "x" * 40)
+    assert "secret upstream text" not in str(raised.value)
+
+
 def test_create_cluster_mounts_the_bundle_read_only_and_passes_only_run_scoped_values(monkeypatch):
     container = FakeContainer()
     fake = FakeDocker(container)

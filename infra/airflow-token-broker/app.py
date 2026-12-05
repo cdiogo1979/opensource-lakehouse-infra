@@ -5,6 +5,11 @@ bundle name (``<product>-main-...`` or ``<product>-uat-...``), so it names the
 product; the broker confirms through the Airflow API (as a read-only Viewer)
 that the DAG really comes from that product's bundle, and only then issues and
 renews tokens for that product's writer. DAG code never sees a credential.
+
+A run holds one of ``AIRFLOW_BROKER_MAX_ACTIVE_RUNS`` slots until Airflow revokes
+it, Airflow reports the run finished (reconcile: before refusing for capacity and
+every ``AIRFLOW_BROKER_RECONCILE_SECONDS``), or it expires. ``GET /v1/runs`` lists
+the held slots without any handle, capability or token.
 """
 
 from __future__ import annotations
@@ -24,13 +29,14 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from pydantic import BaseModel, ConfigDict, Field
 
 LOGGER = logging.getLogger("airflow_token_broker")
@@ -39,6 +45,10 @@ RUNS = Counter("airflow_broker_runs_total", "Run registrations", ["outcome"])
 RENEWALS = Counter("airflow_broker_renewals_total", "Token renewals", ["outcome"])
 REJECTIONS = Counter("airflow_broker_rejections_total", "Rejected requests", ["reason"])
 REQUESTS = Histogram("airflow_broker_request_seconds", "Broker request latency", ["operation"])
+ACTIVE_RUNS = Gauge("airflow_broker_active_runs", "Registrations holding a run slot")
+RECONCILED = Counter("airflow_broker_reconciled_total", "Slots released because Airflow reports the run over", ["reason"])
+# Airflow run states that end a run; "missing" is a run Airflow no longer has (404).
+FINISHED_RUN_STATES = {"success", "failed", "missing"}
 # Same rule as infra/products/data_products.DAG_ID_PATTERN (checked by a contract test).
 DAG_ID_PATTERN = re.compile(r"^(?P<product>[a-z][a-z0-9]{1,19})-(?P<env>main|uat)-(?P<workload>.+)$")
 REFUSALS = ("unknown_product", "unknown_dag", "bundle_mismatch")
@@ -69,9 +79,15 @@ class Registration:
     verifier: bytes
     encrypted_capability: bytes
     expires_at: datetime
-    status: str = "ACTIVE"
+    status: str = "ACTIVE"  # ACTIVE, REVOKED (DELETE), RELEASED (reconcile), EXPIRED
     terminal_at: datetime | None = None
     product: str = ""
+    created_at: datetime = None  # type: ignore[assignment]
+    release_reason: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.created_at is None:
+            self.created_at = datetime.now(UTC)
 
 
 def _read_secret(path_text: str, minimum_length: int = 1) -> str:
@@ -137,8 +153,11 @@ async def lifespan(app: FastAPI):
     app.state.state_lock = asyncio.Lock()
     app.state.max_active = int(os.getenv("AIRFLOW_BROKER_MAX_ACTIVE_RUNS", "10"))
     app.state.max_run_seconds = int(os.getenv("AIRFLOW_BROKER_MAX_RUN_SECONDS", "86400"))
-    if app.state.max_active < 10 or app.state.max_run_seconds < 1:
-        raise RuntimeError("Broker active-run capacity and maximum run duration are invalid.")
+    app.state.reconcile_seconds = int(os.getenv("AIRFLOW_BROKER_RECONCILE_SECONDS", "300"))
+    app.state.reconcile_grace = timedelta(seconds=60)
+    if app.state.max_active < 10 or app.state.max_run_seconds < 1 or app.state.reconcile_seconds < 0:
+        raise RuntimeError("Broker active-run capacity, maximum run duration or reconcile interval is invalid.")
+    ACTIVE_RUNS.set_function(lambda: len(app.state.registrations_by_handle))
     app.state.keycloak_url = os.getenv("KEYCLOAK_URL", "http://keycloak:8080").rstrip("/")
     app.state.realm = os.getenv("KEYCLOAK_REALM", "lakehouse")
     app.state.keycloak_issuer = os.getenv(
@@ -146,9 +165,16 @@ async def lifespan(app: FastAPI):
     ).rstrip("/")
     app.state.client_id = os.getenv("KEYCLOAK_WRITER_CLIENT_ID", "lakehouse-writer")
     app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(3.0, connect=1.5))
+    sweep = asyncio.create_task(_reconcile_forever()) if app.state.reconcile_seconds else None
     try:
         yield
     finally:
+        if sweep is not None:
+            sweep.cancel()
+            try:
+                await sweep
+            except asyncio.CancelledError:
+                pass
         await app.state.http.aclose()
         app.state.encryption_key = b""
 
@@ -158,7 +184,11 @@ app = FastAPI(title="Airflow Writer Token Broker", version="1.0.0", lifespan=lif
 
 @app.middleware("http")
 async def request_metrics(request: Request, call_next):
-    operation = "register" if request.url.path == "/v1/runs" else "renew" if request.url.path == "/v1/runs/token" else "revoke" if request.method == "DELETE" else "other"
+    path, method = request.url.path, request.method
+    if path == "/v1/runs":
+        operation = "list" if method == "GET" else "register"
+    else:
+        operation = "renew" if path == "/v1/runs/token" else "revoke" if method == "DELETE" else "other"
     started = time.monotonic()
     try:
         response = await call_next(request)
@@ -307,21 +337,37 @@ async def _airflow_token() -> str:
     return token
 
 
+async def _airflow_get(path: str) -> httpx.Response:
+    """GET an Airflow API path as the Viewer; a refused cached token is replaced once."""
+    for attempt in (1, 2):
+        token = await _airflow_token()
+        response = await app.state.http.get(f"{app.state.airflow_url}{path}", headers={"Authorization": f"Bearer {token}"})
+        if response.status_code not in (401, 403):
+            break
+        # start-airflow recreates the Viewer, so a cached token can outlive its user
+        # (Airflow then answers 403): drop it and retry once with a new one.
+        app.state.viewer_token = None
+        if attempt == 1:
+            LOGGER.info("Airflow refused the cached Viewer token (%s); signing in again.", response.status_code)
+    return response
+
+
+async def _run_state(dag_id: str, run_id: str) -> str:
+    """The DAG run's Airflow state, or "missing" when Airflow no longer has it; raises otherwise."""
+    response = await _airflow_get(f"/api/v2/dags/{quote(dag_id, safe='')}/dagRuns/{quote(run_id, safe='')}")
+    if response.status_code == 404:
+        return "missing"
+    response.raise_for_status()
+    state = response.json().get("state")
+    if not isinstance(state, str):
+        raise ValueError("run state unavailable")
+    return state
+
+
 async def _verify_bundle(dag_id: str, product: str, env: str) -> None:
     """The DAG must come from <product>-<env>; Airflow answers which bundle holds it."""
     try:
-        for attempt in (1, 2):
-            token = await _airflow_token()
-            response = await app.state.http.get(
-                f"{app.state.airflow_url}/api/v2/dags/{dag_id}", headers={"Authorization": f"Bearer {token}"}
-            )
-            if response.status_code not in (401, 403):
-                break
-            # start-airflow recreates the Viewer, so a cached token can outlive its user
-            # (Airflow then answers 403): drop it and retry once with a new one.
-            app.state.viewer_token = None
-            if attempt == 1:
-                LOGGER.info("Airflow refused the cached Viewer token (%s); signing in again.", response.status_code)
+        response = await _airflow_get(f"/api/v2/dags/{dag_id}")
         if response.status_code == 404:
             LOGGER.warning("Refused run registration: Airflow does not know DAG %s.", dag_id)
             raise HTTPException(403, detail="unknown_dag")
@@ -341,6 +387,58 @@ def _run_expiry() -> datetime:
     return datetime.now(UTC) + timedelta(seconds=app.state.max_run_seconds)
 
 
+async def _reconcile() -> int:
+    """Release the slots of runs Airflow reports finished or no longer has (FR-1, FR-3).
+
+    Airflow is asked outside the state lock, so renewals never wait on it. A registration
+    younger than the grace period, or one Airflow can't answer about, keeps its slot.
+    """
+    async with app.state.state_lock:
+        _purge_expired()
+        cutoff = datetime.now(UTC) - app.state.reconcile_grace
+        candidates = [item for item in app.state.registrations_by_handle.values() if item.created_at <= cutoff]
+    finished: list[tuple[Registration, str]] = []
+    for item in candidates:
+        dag_id, run_id = item.run_key
+        try:
+            state = await _run_state(dag_id, run_id)
+        except (httpx.HTTPError, ValueError, TypeError, KeyError, json.JSONDecodeError) as error:
+            LOGGER.warning("Run state check for %s/%s failed (%s); its slot is kept.", dag_id, run_id, type(error).__name__)
+            continue
+        if state in FINISHED_RUN_STATES:
+            finished.append((item, state))
+    released = 0
+    async with app.state.state_lock:
+        for item, state in finished:
+            if item.status != "ACTIVE" or app.state.registrations_by_handle.get(item.run_handle) is not item:
+                continue
+            app.state.registrations_by_handle.pop(item.run_handle)
+            item.status, item.release_reason = "RELEASED", state
+            item.terminal_at = datetime.now(UTC)
+            item.encrypted_capability = b""
+            RECONCILED.labels(state).inc()
+            released += 1
+            LOGGER.info("Released the slot of %s/%s: Airflow reports the run %s.", item.run_key[0], item.run_key[1], state)
+    return released
+
+
+async def _reconcile_forever() -> None:
+    while True:
+        await asyncio.sleep(app.state.reconcile_seconds)
+        try:
+            await _reconcile()
+        except Exception as error:  # the sweep must outlive any single failure
+            LOGGER.warning("Reconcile sweep failed (%s).", type(error).__name__)
+
+
+def _active_listing() -> list[dict[str, str]]:
+    items = sorted(app.state.registrations_by_handle.values(), key=lambda item: item.created_at)
+    return [
+        {"dag_id": item.run_key[0], "run_id": item.run_key[1], "created_at": item.created_at.isoformat(), "expires_at": item.expires_at.isoformat()}
+        for item in items
+    ]
+
+
 @app.get("/health/live", include_in_schema=False)
 async def live():
     return {"status": "live"}
@@ -358,17 +456,32 @@ async def metrics():
     return PlainTextResponse(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
+@app.get("/v1/runs", dependencies=[Depends(require_control)])
+async def list_runs():
+    """The held slots, oldest first: no handle, capability or token (FR-4a)."""
+    async with app.state.state_lock:
+        _purge_expired()
+        return {"capacity": app.state.max_active, "active": _active_listing()}
+
+
 @app.post("/v1/runs", dependencies=[Depends(require_control)])
 async def register_run(body: RegisterRequest, response: Response):
     product, env, writer = _resolve_writer(body.dag_id)
     await _verify_bundle(body.dag_id, product, env)
+    key = (body.dag_id, body.run_id)
+    if key not in app.state.registrations_by_key and len(app.state.registrations_by_handle) >= app.state.max_active:
+        await _reconcile()  # free the slots of finished runs before refusing (FR-2)
     async with app.state.state_lock:
         _purge_expired()
-        key = (body.dag_id, body.run_id)
         existing = app.state.registrations_by_key.get(key)
         if existing and existing.status != "ACTIVE":
             raise HTTPException(409, detail="run_terminal")
         if not existing and len(app.state.registrations_by_handle) >= app.state.max_active:
+            oldest = _active_listing()[0]
+            LOGGER.warning(
+                "Refused run registration for %s: all %d run slots are held; the oldest is %s/%s since %s.",
+                body.dag_id, app.state.max_active, oldest["dag_id"], oldest["run_id"], oldest["created_at"],
+            )
             raise HTTPException(429, detail="capacity_exhausted")
         if existing:
             try:
