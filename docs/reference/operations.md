@@ -21,6 +21,24 @@ docker exec lakehouse-local-airflow-scheduler-1 python -c "import json; from lak
 
 A slot whose run Airflow shows as finished is freed within `AIRFLOW_BROKER_RECONCILE_SECONDS` (default 300). The broker's `/metrics` shows `airflow_broker_active_runs` and `airflow_broker_reconciled_total`. Recreating `airflow-token-broker` drops every registration; do it only when no run is in flight.
 
+### DAG processor re-parse loop
+
+Symptom: `airflow-dag-processor` uses more than one CPU core and its log shows "setting next dagrun info" thousands of times a minute, usually after the Mac slept while runs were in flight. Airflow 3.3.2 then keeps re-parsing a bundle's `lakehouse.py` about every second instead of every 30 seconds.
+
+Cause: a task that fails by heartbeat timeout sends a callback to the DAG processor tagged with the run's bundle commit. Airflow 3.3.2 records the callback as a second, never-finished parse of the same file, which hides the real one.
+
+The image's `/opt/airflow/config/airflow_local_settings.py` drops that record after each batch of results (intent `20261206-dag-processor-callback-stats`). Check it is active:
+
+```sh
+docker logs lakehouse-local-airflow-dag-processor-1 2>&1 | grep 'callback-stats patch'
+```
+
+"installed for Airflow 3.3.2" means it is active; "Dropped callback-only parse stats" lines show it at work. If the loop still happens (for example the patch logged "skipped" after an Airflow upgrade), restart the processor, which clears its in-memory state:
+
+```sh
+docker restart lakehouse-local-airflow-dag-processor-1
+```
+
 ## Reset the platform
 
 The reset deletes all local platform state, so the next start begins from nothing:
