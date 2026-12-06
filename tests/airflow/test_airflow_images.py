@@ -33,3 +33,13 @@ def test_both_images_upgrade_pip_and_setuptools_and_the_broker_is_checked():
     assert "pip check" in BROKER
     pins = dict(line.split("==") for line in (ROOT / "infra/airflow-token-broker/requirements.txt").read_text().split())
     assert {"fastapi", "starlette", "cryptography"} <= set(pins)
+
+
+def test_airflow_ships_the_dag_processor_patch_where_airflow_imports_local_settings():
+    copy = "COPY --chown=airflow:root --chmod=644 airflow_local_settings.py /opt/airflow/config/airflow_local_settings.py"
+    assert copy in AIRFLOW
+    # The base image has no /opt/airflow/config; a COPY --chmod would create it without the execute bit.
+    assert re.search(r"mkdir -p [^\n]*/opt/airflow/config", AIRFLOW)
+    assert AIRFLOW.index("/opt/airflow/config \\\n") < AIRFLOW.index(copy)
+    assert AIRFLOW.index(copy) < AIRFLOW.rindex("USER airflow")
+    assert (ROOT / "infra/airflow/airflow_local_settings.py").is_file()

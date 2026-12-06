@@ -19,8 +19,8 @@ RUN pip install --no-cache-dir \
  && pip check
 
 USER root
-RUN mkdir -p /opt/airflow/scripts \
-    && chown -R airflow:root /opt/airflow/scripts
+RUN mkdir -p /opt/airflow/scripts /opt/airflow/config \
+    && chown -R airflow:root /opt/airflow/scripts /opt/airflow/config
 
 COPY --chown=airflow:root --chmod=755 airflow-entrypoint.sh /opt/airflow/scripts/airflow-entrypoint.sh
 COPY --chown=airflow:root --chmod=755 validate-bundle-config.py /opt/airflow/scripts/validate-bundle-config.py
@@ -28,5 +28,8 @@ COPY --chown=airflow:root --chmod=755 airflow-secret-command.py /opt/airflow/scr
 COPY --chown=airflow:root --chmod=755 bootstrap-airflow-admin.py /opt/airflow/scripts/bootstrap-airflow-admin.py
 COPY --chown=airflow:root --chmod=755 ensure-git-connection.py /opt/airflow/scripts/ensure-git-connection.py
 COPY --chown=airflow:root --chmod=644 airflow_sso_roles.py airflow_oauth_security_manager.py airflow_auth_views.py webserver_config.py /opt/airflow/
+# Airflow imports /opt/airflow/config/airflow_local_settings.py at start-up; it patches the DAG
+# processor's callback stats on Airflow 3.3.2 (intent 20261206-dag-processor-callback-stats).
+COPY --chown=airflow:root --chmod=644 airflow_local_settings.py /opt/airflow/config/airflow_local_settings.py
 USER airflow
 ENTRYPOINT ["/usr/bin/dumb-init", "--", "/opt/airflow/scripts/airflow-entrypoint.sh"]

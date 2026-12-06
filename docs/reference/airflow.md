@@ -62,6 +62,7 @@ Intent `20261130-airflow-run-hygiene`:
   - Each run container is labeled `lakehouse-local.dag-id` and `lakehouse-local.run-id`, besides its role and run handle.
   - `create_cluster` first removes any run container created more than 24 hours ago (the broker's maximum run lifetime, `AIRFLOW_BROKER_MAX_RUN_SECONDS`), the leftover of a run whose `stop_cluster` was killed.
   - `airflow-status` shows `spark-run-containers  <n> (<m> older than 24h)`. A leftover's broker registration counts against the broker's 10 active runs until Airflow reports its run finished (see Run slots above).
+- **DAG processor after sleep**: a task failed by heartbeat timeout sends a callback that, in Airflow 3.3.2, makes the DAG processor re-parse that bundle file about every second. The image's `airflow_local_settings.py` patches this in the DAG processor only, and only on Airflow 3.3.2 ([Operations](operations.md#dag-processor-re-parse-loop)).
 - **Task logs**: `/opt/airflow/logs` is the named volume `airflow-logs` (scheduler, API server, DAG processor, triggerer), so logs survive `start-airflow` recreating the containers. `airflow-log-cleanup` deletes logs older than 30 days once a day; `reset` removes the volume.
 
 ## Workflow files
