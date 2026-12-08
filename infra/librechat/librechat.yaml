@@ -28,8 +28,10 @@ interface:
     create: false
     share: false
     public: false
+  # use: the agent spec's MCP tools load only for roles that may use MCP servers;
+  # people still cannot add, share or publish servers, and only the two allow-listed exist.
   mcpServers:
-    use: false
+    use: true
     create: false
     share: false
     public: false
@@ -38,6 +40,13 @@ endpoints:
   anthropic:
     titleConvo: true
     titleModel: claude-haiku-5-5
+
+# LibreChat blocks MCP servers on private addresses unless they are listed here;
+# the list also means no other MCP server can be reached.
+mcpSettings:
+  allowedDomains:
+    - "http://semantic-models-mcp:8000"
+    - "http://starrocks-mcp:8000"
 
 mcpServers:
   semantic-models:

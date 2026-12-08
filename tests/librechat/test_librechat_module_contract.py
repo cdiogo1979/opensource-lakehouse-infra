@@ -94,7 +94,17 @@ def test_the_openid_patch_is_guarded_and_opt_in():
     patch = (ROOT / "infra/librechat/patch-openid-http.cjs").read_text()
     assert "isEnabled(process.env.OPENID_ALLOW_HTTP_ISSUER)" in patch and "process.exit(1)" in patch
     dockerfile = (ROOT / "infra/librechat/Dockerfile").read_text()
-    assert "node --check /app/api/strategies/openidStrategy.js" in dockerfile and dockerfile.rstrip().endswith("USER node")
+    assert "node --check /app/api/strategies/openidStrategy.js" in dockerfile
+    # Runs as node, the server directly (npm and cross-env cost about 180 MiB), stop signals through init.
+    tail = dockerfile[dockerfile.rindex("USER "):]
+    assert tail.startswith("USER node") and "ENV NODE_ENV=production" in tail
+    assert tail.rstrip().endswith('CMD ["node", "api/server/index.js"]')
+    assert SERVICES["librechat"]["init"] is True
+
+
+def test_schedules_are_off_and_the_service_is_one_replica():
+    environment = SERVICES["librechat"]["environment"]
+    assert environment["SCHEDULES_DISABLED"] == "true" and environment["SCHEDULES_SINGLE_PROCESS"] == "true"
 
 
 # librechat.yaml
@@ -119,6 +129,9 @@ def test_instructions_follow_the_agent_rules():
 
 def test_mcp_servers():
     servers = CONFIG["mcpServers"]
+    # LibreChat refuses MCP servers on private addresses unless allow-listed; exactly these two.
+    origins = sorted(server["url"].removesuffix("/mcp") for server in servers.values())
+    assert sorted(CONFIG["mcpSettings"]["allowedDomains"]) == origins
     assert servers["semantic-models"]["url"] == "http://semantic-models-mcp:8000/mcp"
     assert servers["starrocks"]["url"] == "http://starrocks-mcp:8000/mcp"
     assert all(server["type"] == "streamable-http" for server in servers.values())
@@ -130,7 +143,8 @@ def test_interface_is_trimmed_to_the_agent():
     interface = CONFIG["interface"]
     for key in ("modelSelect", "parameters", "presets", "prompts", "agents", "runCode", "webSearch", "fileSearch"):
         assert interface[key] is False, key
-    assert interface["mcpServers"] == {"use": False, "create": False, "share": False, "public": False}
+    # USE is required: without it LibreChat drops the spec's MCP tools ("none are available").
+    assert interface["mcpServers"] == {"use": True, "create": False, "share": False, "public": False}
 
 
 def test_no_secrets_in_the_configuration():

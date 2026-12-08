@@ -105,3 +105,34 @@ The complete audit history through intent `20261206-dag-processor-callback-stats
 **Email**: cdiogo@gmail.com
 
 ---
+
+## Build and Test: commit and platform switch
+**Timestamp**: 2026-12-08T20:45:00Z
+**User Input**: "yes commit it, key is in place"
+**AI Response**: "Committed 122b6a2 on librechat-agent. Checked the Anthropic key's format and mode (0600) without printing it. Stopped the platform, detached the worktree, checked out librechat-agent in the main checkout, and ran start and start-librechat. The setup scripts needed a python3 with PyYAML on PATH, provided through a shim."
+**Context**: CONSTRUCTION - Build and Test (live run).
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
+
+## Build and Test: MCP tools unavailable
+**Timestamp**: 2026-12-08T20:58:00Z
+**User Input**: "done i get this error Anthropic could not complete this request.
+The agent is configured to use MCP tools, but none are available. Verify that the MCP server is connected and this agent can access its selected tools, then try again."
+**AI Response**: "Cause: interface.mcpServers.use=false removes MCP USE from the roles, and with it the spec's MCP tools. Set use=true (create, share and public stay off). Fixed earlier in this stage: mcpSettings.allowedDomains (LibreChat refused the private MCP hosts); the server runs directly under init (idle memory from 579 to 346 MiB); schedules disabled, single replica. Tests, reference doc and functional design updated."
+**Context**: CONSTRUCTION - Build and Test (live run).
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
+
+## Build and Test complete
+**Timestamp**: 2026-12-08T21:10:00Z
+**User Input**: "worked very well"
+**AI Response**: "Live run verified: per-user StarRocks connection (6 tools), OAuth2 session for joe-developer, memory within limits, module stop and start leaving core running and conversations kept. Host suite 1012 passed, 6 skipped, 2 pre-existing failures outside this intent (recorded); tests/librechat 22, in-image 49 and 63 passed. Build and Test records written. Classified approve-continue (APG-03, standing approval); Deploy handoff prepared and its gate presented."
+**Context**: CONSTRUCTION - Build and Test gate.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---

@@ -9,3 +9,7 @@ COPY patch-openid-http.cjs /tmp/patch-openid-http.cjs
 RUN node /tmp/patch-openid-http.cjs && node --check /app/api/strategies/openidStrategy.js \
     && rm /tmp/patch-openid-http.cjs
 USER node
+# Run the server directly: upstream's "npm run backend" keeps npm and cross-env
+# alive beside it (about 180 MiB of the 640 MiB limit) only to set NODE_ENV.
+ENV NODE_ENV=production
+CMD ["node", "api/server/index.js"]
