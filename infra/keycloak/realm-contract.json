@@ -94,6 +94,25 @@
       "service_account_group": "every product's writer group (role-default-writer for default)",
       "polaris_principal": "service-account-srv-starrocks",
       "secret_file": ".runtime/credentials/srv-starrocks-client-secret"
+    },
+    "starrocks-oauth2": {
+      "type": "confidential OIDC Authorization Code client, created while StarRocks is enabled",
+      "purpose": "FE-wide settings of the LibreChat agent's per-person StarRocks logins ('<name>'@'<agent subnet>' IDENTIFIED WITH authentication_oauth2); the FE checks the ID token's audience against this client id and maps preferred_username to the StarRocks user",
+      "redirect_uris": [
+        "http://localhost:8030/api/oauth2",
+        "http://127.0.0.1:8030/api/oauth2"
+      ],
+      "secret_file": ".runtime/credentials/starrocks-oauth2-client-secret"
+    },
+    "librechat": {
+      "type": "confidential OIDC Authorization Code client (PKCE S256), created by start-librechat",
+      "purpose": "Sign-in to LibreChat; every realm user may sign in",
+      "redirect_uris": [
+        "http://localhost:3080/oauth/openid/callback",
+        "http://127.0.0.1:3080/oauth/openid/callback"
+      ],
+      "pkce": "S256",
+      "secret_file": ".runtime/credentials/keycloak-librechat-client-secret"
     }
   },
   "token_contract": {

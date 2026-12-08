@@ -1,0 +1,148 @@
+# LibreChat module: the lakehouse data agent. Started and stopped on its own with
+# `scripts/lakehouse.sh start-librechat` / `stop-librechat`, always together with
+# compose.core.yml (Keycloak) and compose.starrocks.yml (the FE and network
+# starrocks-agent). Every service is in profile librechat, so `start` never starts it.
+#   librechat            the chat UI and API, on loopback only; people sign in with Keycloak
+#   librechat-mongodb    LibreChat's conversations and users
+#   semantic-models-mcp  serves the data products' semantic models (read from their repositories)
+#   starrocks-mcp        runs read-only SQL in StarRocks as the signed-in person (OAuth2 login)
+# Reference: docs/reference/librechat-agent.md.
+services:
+  librechat:
+    image: local/lakehouse-librechat:v0.8.9
+    build:
+      context: ./infra/librechat
+      dockerfile: Dockerfile
+    profiles: [librechat]
+    # Secrets (generated keys, OIDC client secret, Anthropic API key), written by
+    # scripts/setup/prepare-librechat.py with mode 0600.
+    # Optional to Compose so stop and status work before the first start-librechat;
+    # start-librechat refuses to start without it.
+    env_file:
+      - path: ./.runtime/container-mounts/librechat.env
+        required: false
+    environment:
+      HOST: 0.0.0.0
+      PORT: "3080"
+      CONFIG_PATH: /app/librechat.yaml
+      MONGO_URI: mongodb://librechat-mongodb:27017/LibreChat
+      DOMAIN_CLIENT: http://127.0.0.1:${LIBRECHAT_HOST_PORT:-3080}
+      DOMAIN_SERVER: http://127.0.0.1:${LIBRECHAT_HOST_PORT:-3080}
+      APP_TITLE: Lakehouse Chat
+      NO_INDEX: "true"
+      SEARCH: "false"
+      ENDPOINTS: anthropic
+      ANTHROPIC_MODELS: claude-sonnet-5-5
+      ALLOW_EMAIL_LOGIN: "false"
+      ALLOW_REGISTRATION: "false"
+      ALLOW_SOCIAL_LOGIN: "true"
+      ALLOW_SOCIAL_REGISTRATION: "true"
+      ALLOW_PASSWORD_RESET: "false"
+      # Keycloak through network librechat-identity, under the canonical issuer host.
+      OPENID_ISSUER: http://keycloak.localhost:8080/realms/lakehouse
+      OPENID_CLIENT_ID: librechat
+      OPENID_SCOPE: openid profile email
+      OPENID_CALLBACK_URL: /oauth/openid/callback
+      OPENID_USE_PKCE: "true"
+      OPENID_USERNAME_CLAIM: preferred_username
+      OPENID_NAME_CLAIM: name
+      OPENID_BUTTON_LABEL: Sign in with Keycloak
+      OPENID_AUTO_REDIRECT: "true"
+      # The issuer is plain HTTP on loopback (infra/librechat/patch-openid-http.cjs).
+      OPENID_ALLOW_HTTP_ISSUER: "true"
+      SESSION_COOKIE_SECURE: "false"
+      NODE_OPTIONS: --max-old-space-size=${LIBRECHAT_NODE_HEAP_MB:-448}
+    ports:
+      - 127.0.0.1:${LIBRECHAT_HOST_PORT:-3080}:3080
+    volumes:
+      - ./infra/librechat/librechat.yaml:/app/librechat.yaml:ro
+    networks: [librechat, librechat-egress, librechat-identity]
+    depends_on:
+      librechat-mongodb:
+        condition: service_healthy
+      semantic-models-mcp:
+        condition: service_healthy
+      starrocks-mcp:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    mem_limit: ${LIBRECHAT_MEMORY_LIMIT:-640m}
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    restart: on-failure:3
+
+  librechat-mongodb:
+    image: mongo:8.0.20@sha256:098862b1339f031900ca66cf8fef799e616d6324fa41b9a263f2ec899552c1ef
+    profiles: [librechat]
+    command: [mongod, --bind_ip_all, --noauth, --wiredTigerCacheSizeGB, "0.25"]
+    volumes:
+      - librechat-mongodb:/data/db
+    # Internal network only: nothing but LibreChat reaches it, so it runs without users.
+    networks: [librechat]
+    mem_limit: ${LIBRECHAT_MONGODB_MEMORY_LIMIT:-384m}
+    healthcheck:
+      test: [CMD, mongosh, --quiet, --eval, "quit(db.adminCommand('ping').ok ? 0 : 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    restart: on-failure:3
+
+  semantic-models-mcp:
+    image: local/lakehouse-semantic-models-mcp:1.0.0
+    build:
+      context: ./infra/semantic-models-mcp
+      dockerfile: Dockerfile
+    profiles: [librechat]
+    environment:
+      SEMANTIC_MODELS_REFRESH_SECONDS: ${SEMANTIC_MODELS_REFRESH_SECONDS:-900}
+      SEMANTIC_MODELS_ALLOWED_HOSTS: semantic-models-mcp:8000
+    volumes:
+      # The product files and the platform's loader, to find each product's repository.
+      - ./data-products:/opt/lakehouse/data-products:ro
+      - ./infra/products:/opt/lakehouse/products:ro
+      - semantic-models-cache:/var/cache/semantic-models
+    # librechat-egress: reads the product repositories (https) on GitHub.
+    networks: [librechat, librechat-egress]
+    mem_limit: ${SEMANTIC_MODELS_MCP_MEMORY_LIMIT:-256m}
+    restart: on-failure:3
+
+  starrocks-mcp:
+    image: local/lakehouse-starrocks-mcp:058051b
+    build:
+      context: ./infra/starrocks-mcp
+      dockerfile: Dockerfile
+    profiles: [librechat]
+    environment:
+      STARROCKS_AUTH_MODE: oauth2
+      STARROCKS_HOST: starrocks-fe
+      STARROCKS_PORT: "9030"
+      STARROCKS_MCP_MAX_ROWS: ${STARROCKS_MCP_MAX_ROWS:-500}
+      STARROCKS_QUERY_TIMEOUT: ${STARROCKS_MCP_QUERY_TIMEOUT:-120}
+      STARROCKS_OAUTH2_IDLE_TIMEOUT: "3600"
+    # starrocks-agent: the only way to the FE; StarRocks matches the agent logins by its subnet.
+    networks: [librechat, starrocks-agent]
+    depends_on:
+      starrocks-fe:
+        condition: service_healthy
+    mem_limit: ${STARROCKS_MCP_MEMORY_LIMIT:-256m}
+    restart: on-failure:3
+
+networks:
+  librechat:
+    name: lakehouse-local_librechat
+    driver: bridge
+    internal: true
+  librechat-egress:
+    name: lakehouse-local_librechat-egress
+    driver: bridge
+
+volumes:
+  librechat-mongodb:
+    name: lakehouse-local_librechat-mongodb
+  semantic-models-cache:
+    name: lakehouse-local_semantic-models-cache

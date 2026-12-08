@@ -186,6 +186,41 @@ def starrocks_enabled(env_file: Path = ROOT / ".env") -> bool:
     return (value or "true").strip().lower() != "false"
 
 
+DEFAULT_AGENT_SUBNET = "10.250.250.0/24"
+
+
+def env_setting(name: str, default: str, env_file: Path = ROOT / ".env") -> str:
+    """A setting from the environment, then .env, else ``default``."""
+    value = os.environ.get(name)
+    if value is None and env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            key, separator, text = line.partition("=")
+            if separator and key.strip() == name:
+                value = text.strip().strip("'\"")
+    return value or default
+
+
+def agent_host_pattern(subnet: str) -> str:
+    """The StarRocks host pattern of the LibreChat agent subnet: 10.250.250.0/24 -> 10.250.250.%.
+
+    Only /8, /16 and /24 map to a ``%`` pattern exactly, so other prefixes are refused.
+    """
+    match = re.fullmatch(r"(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})/(\d{1,2})", subnet.strip())
+    if not match or any(int(part) > 255 for part in match.groups()[:4]):
+        raise StarRocksError(f"STARROCKS_AGENT_SUBNET is not an IPv4 subnet: {subnet!r}")
+    octets, prefix = [int(part) for part in match.groups()[:4]], int(match.group(5))
+    if prefix not in (8, 16, 24):
+        raise StarRocksError("STARROCKS_AGENT_SUBNET must be a /8, /16 or /24 subnet")
+    kept = prefix // 8
+    if any(octets[kept:]):
+        raise StarRocksError(f"STARROCKS_AGENT_SUBNET has host bits set: {subnet!r}")
+    return ".".join(str(octet) for octet in octets[:kept]) + ".%"
+
+
+def agent_host() -> str:
+    return agent_host_pattern(env_setting("STARROCKS_AGENT_SUBNET", DEFAULT_AGENT_SUBNET))
+
+
 def read_secret(path: Path) -> str:
     if path.is_symlink() or not path.is_file():
         raise StarRocksError(f"Protected file is unavailable: {path.name}")
@@ -231,8 +266,8 @@ def parse_catalog_properties(ddl: str) -> dict[str, str]:
     return {_unquote(key): _unquote(value) for key, value in _PAIR.findall(ddl[start:])}
 
 
-def user_identity(name: str) -> str:
-    return f"{quote_literal(name)}@'%'"
+def user_identity(name: str, host: str = "%") -> str:
+    return f"{quote_literal(name)}@{quote_literal(host)}"
 
 
 _BATCH_ESCAPES = {"\\t": "\t", "\\n": "\n", "\\\\": "\\", "\\0": "\x00"}

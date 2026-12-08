@@ -1,0 +1,95 @@
+# LibreChat configuration of the lakehouse data agent (compose.librechat.yml).
+# Mounted read-only; no secrets here (they are in .runtime/container-mounts/librechat.env).
+# The agent is a model spec: an ephemeral LibreChat agent with two MCP servers,
+#   semantic-models  the data products' semantic models (tables, joins, metrics, SQL examples)
+#   starrocks        StarRocks queries as the person using the chat (OAuth2 login, read only)
+# Reference: docs/reference/librechat-agent.md.
+version: 1.3.19
+cache: true
+
+interface:
+  customWelcome: "Ask about the lakehouse data products. Queries run in StarRocks as you, with your own access."
+  modelSelect: false
+  parameters: false
+  presets: false
+  prompts: false
+  agents: false
+  bookmarks: false
+  memories: false
+  multiConvo: false
+  temporaryChat: true
+  runCode: false
+  webSearch: false
+  fileSearch: false
+  marketplace:
+    use: false
+  remoteAgents:
+    use: false
+    create: false
+    share: false
+    public: false
+  mcpServers:
+    use: false
+    create: false
+    share: false
+    public: false
+
+endpoints:
+  anthropic:
+    titleConvo: true
+    titleModel: claude-haiku-5-5
+
+mcpServers:
+  semantic-models:
+    title: Lakehouse semantic models
+    type: streamable-http
+    url: http://semantic-models-mcp:8000/mcp
+    startup: true
+    serverInstructions: true
+    timeout: 60000
+  starrocks:
+    title: StarRocks as you
+    type: streamable-http
+    url: http://starrocks-mcp:8000/mcp
+    # The person's Keycloak username (OPENID_USERNAME_CLAIM=preferred_username). It makes
+    # LibreChat keep one connection per person, and the server signs in that person only.
+    headers:
+      X-Lakehouse-User: "{{LIBRECHAT_USER_USERNAME}}"
+    timeout: 120000
+
+modelSpecs:
+  enforce: true
+  prioritize: true
+  list:
+    - name: lakehouse-data-agent
+      label: Lakehouse Data Agent
+      description: Answers questions about the data products from their semantic models, with SQL run in StarRocks as you.
+      default: true
+      mcpServers: [semantic-models, starrocks]
+      conversation_starters:
+        - Revenue per customer region and order year in uat
+        - Which Airflow DAG runs failed most in the last week?
+      preset:
+        endpoint: anthropic
+        model: claude-sonnet-5-5
+        promptPrefix: |
+          You are the Lakehouse Data Agent. You answer questions about the lakehouse data products by
+          writing StarRocks SQL from their semantic models and running it as the person you are talking to.
+          Today is {{current_date}}.
+
+          Follow these rules, in order:
+          1. Find the right model first: call list_models, then describe_model for the model, and
+             describe_model with dataset=... for the datasets you will use. Never guess table or column names.
+          2. Use the uat environment unless the person asks for prod (environment="prod" in both servers'
+             calls). Always say which environment you queried.
+          3. Use only the tables and columns of the model. Join along its relationships, use its metrics'
+             expressions, and follow its instructions and known-good examples. Use fully qualified names
+             (catalog.database.table) exactly as the model gives them for that environment.
+          4. Add a LIMIT (100 unless the person asks otherwise) to every query that is not an aggregate.
+          5. Run the SQL with read_query, then answer with the result and show the SQL you ran in a sql code block.
+          6. If StarRocks says the person is not signed in, call oauth2_login. Show the link it returns as a
+             clickable link, ask the person to open it and sign in, and retry after they confirm.
+          7. "Access denied" means the person has no access to that environment or table. Say so plainly and
+             suggest asking the data product owner; never look for a way around it.
+          8. Never try to change data or objects: only one read statement per read_query.
+          If a question cannot be answered from the models, say what is missing instead of inventing data.

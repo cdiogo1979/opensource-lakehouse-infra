@@ -64,6 +64,7 @@ Every Keycloak user in a product group has a StarRocks user with exactly their g
 - **After a StarRocks restart**: the FE forgets its LDAP bind pattern and password logins fail ("empty password is not allowed for simple authentication"). Each five-minute cycle first sets it again, independently of Keycloak and the product files, so logins recover within five minutes; to fix it at once, run `python3 infra/starrocks/reconcile-starrocks-users.py --bind-pattern-only`.
 - **Health**: the scheduled sync runs the repository's current code (mounted read-only). Its container is `unhealthy` when no cycle fully succeeded for two intervals plus a minute; `./scripts/lakehouse.sh status` shows it as `reconciler`, and `docker logs lakehouse-local-polaris-group-reconciler-1` says why.
 - **Leaving a group**: removing someone from all groups drops their StarRocks user.
+- **Agent logins**: each person (not the product writers) also gets `'<name>'@'<agent subnet>'` `IDENTIFIED WITH authentication_oauth2`, with the same roles, for the [LibreChat data agent](librechat-agent.md#how-access-works). The sync manages them with the users; users on any other host are left alone. The FE gets the OAuth2 settings (Keycloak client `starrocks-oauth2`) from `fe-entrypoint.sh` at start.
 - **Safety**: if Keycloak cannot be read, nothing changes.
 - **Secret rotation**: to rotate the `srv-starrocks` secret, or to repair the catalogs, run `python3 infra/starrocks/bootstrap-starrocks.py --recreate-catalogs`. Data is untouched.
 

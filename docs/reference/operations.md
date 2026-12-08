@@ -9,7 +9,7 @@ Reference for platform admins: status, reset, backup, secrets, and the bootstrap
 ./scripts/lakehouse.sh stop     # stops them; volumes and data are kept
 ```
 
-`stop` stops the scheduled reconciler first, then the modules and core; `start` starts the reconciler again last, once the product bootstrap has set it up. `stop` also removes running Jupyter user servers. Their home volumes are kept. Airflow has its own `start-airflow` and `stop-airflow`. Avoid `docker compose ... down -v`: it deletes volumes. What each `status` line means, and how to investigate a problem: [Observability](observability.md).
+`stop` stops the scheduled reconciler first, then the modules and core; `start` starts the reconciler again last, once the product bootstrap has set it up. `stop` also removes running Jupyter user servers. Their home volumes are kept. Airflow has its own `start-airflow` and `stop-airflow`; the LibreChat data agent has `start-librechat`, `librechat-status` and `stop-librechat`, and `stop` stops it too ([LibreChat data agent](librechat-agent.md)). Avoid `docker compose ... down -v`: it deletes volumes. What each `status` line means, and how to investigate a problem: [Observability](observability.md).
 
 ### Broker run slots
 

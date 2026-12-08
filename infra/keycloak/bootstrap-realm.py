@@ -325,8 +325,44 @@ def jenkins_port(env_file: Path = Path(".env")) -> int:
     return host_port("JENKINS_HOST_PORT", JENKINS_DEFAULT_PORT, env_file)
 
 
+# StarRocks FE: Keycloak sends the browser back to the FE's HTTP port after an agent login
+# ('<name>'@'<agent subnet>' IDENTIFIED WITH authentication_oauth2); the FE checks the ID
+# token's audience against this client id.
+STARROCKS_OAUTH2_CLIENT_ID = "starrocks-oauth2"
+STARROCKS_OAUTH2_CALLBACK_PATH = "/api/oauth2"
+STARROCKS_DEFAULT_HTTP_PORT = 8030
+# LibreChat (module compose.librechat.yml): every realm user may sign in.
+LIBRECHAT_CLIENT_ID = "librechat"
+LIBRECHAT_CALLBACK_PATH = "/oauth/openid/callback"
+LIBRECHAT_DEFAULT_PORT = 3080
+
+
+def _is_starrocks_oauth2_port_change(current: list[str], desired: list[str]) -> bool:
+    return _is_loopback_port_change(current, desired, (STARROCKS_OAUTH2_CALLBACK_PATH,))
+
+
+def _is_librechat_port_change(current: list[str], desired: list[str]) -> bool:
+    return _is_loopback_port_change(current, desired, (LIBRECHAT_CALLBACK_PATH,))
+
+
+def starrocks_enabled(env_file: Path = Path(".env")) -> bool:
+    """STARROCKS_ENABLED from the environment, then .env; enabled unless 'false'."""
+    value = os.environ.get("STARROCKS_ENABLED")
+    if value is None and env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            key, separator, item = line.partition("=")
+            if separator and key.strip() == "STARROCKS_ENABLED":
+                value = item.strip()
+    return (value or "true").strip().lower() != "false"
+
+
 # Clients whose exact loopback URI pairs may follow a changed published port.
-PORT_MOVABLE_CLIENTS = {"rustfs": _is_rustfs_console_port_change, "jenkins": _is_jenkins_port_change}
+PORT_MOVABLE_CLIENTS = {
+    "rustfs": _is_rustfs_console_port_change,
+    "jenkins": _is_jenkins_port_change,
+    STARROCKS_OAUTH2_CLIENT_ID: _is_starrocks_oauth2_port_change,
+    LIBRECHAT_CLIENT_ID: _is_librechat_port_change,
+}
 
 
 def jenkins_client_configuration(secret: str, port: int) -> dict:
@@ -403,6 +439,41 @@ def airflow_client_configuration(secret: str) -> dict:
         "clientAuthenticatorType": "client-secret",
         "secret": secret,
         "redirectUris": list(AIRFLOW_REDIRECT_URIS),
+        "webOrigins": [],
+    }
+
+
+def starrocks_oauth2_client_configuration(secret: str, port: int) -> dict:
+    return {
+        "clientId": STARROCKS_OAUTH2_CLIENT_ID,
+        "enabled": True,
+        "protocol": "openid-connect",
+        "publicClient": False,
+        "bearerOnly": False,
+        "standardFlowEnabled": True,
+        "directAccessGrantsEnabled": False,
+        "serviceAccountsEnabled": False,
+        "clientAuthenticatorType": "client-secret",
+        "secret": secret,
+        "redirectUris": loopback_uris(port, STARROCKS_OAUTH2_CALLBACK_PATH),
+        "webOrigins": [],
+    }
+
+
+def librechat_client_configuration(secret: str, port: int) -> dict:
+    return {
+        "clientId": LIBRECHAT_CLIENT_ID,
+        "enabled": True,
+        "protocol": "openid-connect",
+        "publicClient": False,
+        "bearerOnly": False,
+        "standardFlowEnabled": True,
+        "directAccessGrantsEnabled": False,
+        "serviceAccountsEnabled": False,
+        "clientAuthenticatorType": "client-secret",
+        "attributes": {"pkce.code.challenge.method": "S256"},
+        "secret": secret,
+        "redirectUris": loopback_uris(port, LIBRECHAT_CALLBACK_PATH),
         "webOrigins": [],
     }
 
@@ -670,6 +741,9 @@ def main() -> int:
     parser.add_argument("--rustfs-secret-file", type=Path, default=Path(".runtime/credentials/rustfs-oidc-client-secret"))
     parser.add_argument("--jenkins-secret-file", type=Path, default=Path(".runtime/credentials/jenkins-oidc-client-secret"))
     parser.add_argument("--starrocks-secret-file", type=Path, default=Path(".runtime/credentials/srv-starrocks-client-secret"))
+    parser.add_argument("--starrocks-oauth2-secret-file", type=Path, default=Path(".runtime/credentials/starrocks-oauth2-client-secret"),
+                        help="Client secret of starrocks-oauth2 (agent logins); used while StarRocks is enabled")
+    parser.add_argument("--librechat-secret-file", type=Path, help="Protected LibreChat OIDC client secret; enables the librechat client")
     parser.add_argument("--ldap-bind-password-file", type=Path, default=Path(".runtime/credentials/ldap-keycloak-password"))
     parser.add_argument("--base-url", default="http://127.0.0.1:8080")
     args = parser.parse_args()
@@ -690,6 +764,11 @@ def main() -> int:
         jenkins_secret = read_secret(args.jenkins_secret_file)
         jenkins_host_port = jenkins_port()
         starrocks_secret = read_secret(args.starrocks_secret_file)
+        starrocks_oauth2 = starrocks_enabled()
+        starrocks_oauth2_secret = read_secret(args.starrocks_oauth2_secret_file) if starrocks_oauth2 else None
+        starrocks_http_port = host_port("STARROCKS_HTTP_PORT", STARROCKS_DEFAULT_HTTP_PORT)
+        librechat_secret = read_secret(args.librechat_secret_file) if args.librechat_secret_file else None
+        librechat_port = host_port("LIBRECHAT_HOST_PORT", LIBRECHAT_DEFAULT_PORT)
         ldap_bind_password = read_secret(args.ldap_bind_password_file)
         identities = load_bootstrap_identities()
         api = KeycloakAdmin(args.base_url, os.environ.get("KEYCLOAK_ADMIN_USERNAME", "admin"), password)
@@ -731,6 +810,10 @@ def main() -> int:
         ensure_jenkins_group_mapper(api, jenkins["id"])
         starrocks_service = ensure_client(api, starrocks_service_client_configuration(starrocks_secret))
         ensure_mapper(api, starrocks_service["id"], polaris["id"])
+        if starrocks_oauth2_secret is not None:
+            ensure_client(api, starrocks_oauth2_client_configuration(starrocks_oauth2_secret, starrocks_http_port))
+        if librechat_secret is not None:
+            ensure_client(api, librechat_client_configuration(librechat_secret, librechat_port))
 
         admin_group = ensure_group(api, REALM_ADMIN_GROUP)
         grant_realm_admin(api, admin_group["id"])
@@ -746,7 +829,9 @@ def main() -> int:
                 created += 1
         callback_state = "callback=configured" if args.redirect_uri else "callback=not-configured"
         airflow_state = "airflow-client=configured" if airflow_secret is not None else "airflow-client=not-requested"
-        print(f"Keycloak realm bootstrap verified (operation_id={operation_id}; {callback_state}; {airflow_state}; writer-client={WRITER_CLIENT_ID}; rustfs-client=configured; jenkins-client=configured; starrocks-client=configured; ldap-federation={ldap_state}; groups={len(groups)}; realm-admin-group={REALM_ADMIN_GROUP}; bootstrap-users-created={created}).")
+        agent_state = ("starrocks-oauth2-client=configured" if starrocks_oauth2_secret is not None else "starrocks-oauth2-client=starrocks-disabled") + "; " + (
+            "librechat-client=configured" if librechat_secret is not None else "librechat-client=not-requested")
+        print(f"Keycloak realm bootstrap verified (operation_id={operation_id}; {callback_state}; {airflow_state}; writer-client={WRITER_CLIENT_ID}; rustfs-client=configured; jenkins-client=configured; starrocks-client=configured; {agent_state}; ldap-federation={ldap_state}; groups={len(groups)}; realm-admin-group={REALM_ADMIN_GROUP}; bootstrap-users-created={created}).")
         return 0
     except (BootstrapError, keycloak_products.KeycloakProductError, data_products.ProductError, ldap_federation.LdapFederationError) as error:
         print(f"Keycloak bootstrap failed (operation_id={operation_id}): {error}", file=sys.stderr)
