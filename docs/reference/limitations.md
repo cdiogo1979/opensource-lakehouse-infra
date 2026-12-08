@@ -40,4 +40,10 @@ For everyone. Back to the [README](../../README.md). How to investigate the oper
 - **Trigger-time arguments are open to every triggerer**: anyone who can trigger a DAG can set its `task_args` (Airflow roles are platform-wide), and scheduled runs use none ([Airflow](airflow.md)).
 - **Unused images may be deleted**: on Rancher Desktop with Kubernetes enabled, images no container uses can be removed when the VM disk fills up. `start` and `start-airflow` rebuild or pull them. If an Airflow DAG run fails at `create_cluster` because `local/lakehouse-spark-runtime` is missing, run `scripts/lakehouse.sh start-airflow` to rebuild it.
 - **Product extras need PyPI**: runs, CI, and the Jupyter command fetch a product's extra packages from public PyPI each time; there is no private index or cache. Packages without a suitable aarch64 wheel can't be used (see the arm64 entry above). DuckDB also downloads its `tpch` extension at first use in each run.
+- **LibreChat data agent** ([LibreChat data agent](librechat-agent.md)):
+  - Questions, semantic models, SQL and the rows the agent reads go to the Anthropic API.
+  - Open it at `http://127.0.0.1:3080`, not `localhost` (the sign-in cookies belong to that host). The image is patched at build so LibreChat accepts the plain-HTTP Keycloak issuer; a LibreChat upgrade that changes that code fails the build until the patch is updated.
+  - The first query of a chat session asks the person to sign in to StarRocks through a link; the sign-in ends after an hour idle.
+  - It needs StarRocks, and about 1.5 GiB while running. Its first start after an upgrade recreates Keycloak and the StarRocks FE once (queries pause for about a minute).
+  - Its MCP servers must be listed in `mcpSettings.allowedDomains`, and the people's role must keep MCP use on, or the agent has no tools.
 - **Public repositories only**: product repositories are read anonymously by Airflow and Jenkins, so they must be public (or reachable without credentials).
