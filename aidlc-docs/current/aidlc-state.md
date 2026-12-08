@@ -4,7 +4,8 @@
 - Project Type: Brownfield
 - Start Date: 2026-12-08T10:39:09Z
 - Lifecycle Phase: DEPLOY
-- Current Stage: DEPLOY - Deploy Handoff (approved 2026-12-08; PR open)
+- Current Stage: DEPLOY - Deploy Handoff
+- Deploy handoff: approved 2026-12-08; PR #20 open (merge PR #19 first). Closure is a separate step.
 - Intent: Bring LibreChat to the platform as a module that can be started and stopped on its own, with a first agent that uses the data products' semantic model files to query data in StarRocks.
 - Intent ID: 20261208-librechat-semantic-agent
 - Previous Intent: aidlc-docs/archive/20261206-dag-processor-callback-stats (closed with a user-accepted verification waiver; closure PR #19 open)
