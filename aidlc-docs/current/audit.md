@@ -136,3 +136,13 @@ The agent is configured to use MCP tools, but none are available. Verify that th
 **Email**: cdiogo@gmail.com
 
 ---
+
+## Deploy handoff approved
+**Timestamp**: 2026-12-08T21:20:00Z
+**User Input**: "approved, push and open the PR"
+**AI Response**: "Deploy handoff approved. Pushing branch librechat-agent and opening the PR against main with the description from deploy/pr_request.md. Intent closure stays a separate step."
+**Context**: DEPLOY - Deploy Handoff gate.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
