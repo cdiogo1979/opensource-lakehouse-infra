@@ -61,6 +61,10 @@ services:
       # issuer host; this alias makes that host reach Keycloak for RustFS only.
       rustfs-identity:
         aliases: [keycloak.localhost]
+      # LibreChat (compose.librechat.yml) signs people in against the same canonical
+      # issuer host; this alias makes that host reach Keycloak for LibreChat only.
+      librechat-identity:
+        aliases: [keycloak.localhost]
     depends_on:
       keycloak-db:
         condition: service_healthy
@@ -263,6 +267,10 @@ networks:
     driver: bridge
   rustfs-identity:
     name: lakehouse-local_rustfs-identity
+    driver: bridge
+    internal: true
+  librechat-identity:
+    name: lakehouse-local_librechat-identity
     driver: bridge
     internal: true
   # polaris-db and the StarRocks FE and BE only (the catalog polaris_audit): defined here so

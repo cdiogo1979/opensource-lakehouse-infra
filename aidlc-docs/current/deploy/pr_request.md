@@ -1,78 +1,53 @@
-# DAG processor: stop the re-parse loop after a task-failure callback
+# Add the LibreChat data agent module
 
 ## Problem
-
-After the Mac sleeps during runs, `airflow-dag-processor` can start re-parsing a bundle's `lakehouse.py` about every second instead of every 30 seconds. It stays that way until someone restarts it.
-
-**What it costs:**
-- about 140% CPU;
-- about 3,000 log lines a minute;
-- every DAG of the bundle bulk-written to Postgres on each pass.
-
-**When it happened:** 2026-12-05 and 2026-12-06, on `audit-main` and `audit-uat`. Both times a processor restart cleared it.
-
-**Cause, in Airflow 3.3.2:**
-1. A task failed by heartbeat timeout sends a callback to the DAG processor, tagged with the run's bundle commit.
-2. The processor's own entry for the tracked checkout has no commit, so the callback creates a second stats entry for the same file.
-3. Callback-only processing leaves that entry's `last_finish_time` empty.
-4. `prepare_file_queue` maps stats by `presence_key`, so the later, empty entry wins and the file always looks unparsed.
-
-This was reproduced with the real 3.3.2 manager. I found no upstream fix.
+People want to ask questions about the data products in plain language. The data products already ship semantic model files (tables, joins, metrics, SQL examples). Nothing used them to query StarRocks. The new part of the platform must start and stop on its own, without affecting the rest.
 
 ## Solution
+A new optional module, `compose.librechat.yml` (profile `librechat`), with four services:
+- **`librechat`**: LibreChat v0.8.9, pinned, with one enforced model spec, the Lakehouse Data Agent. It runs `claude-sonnet-5-5` through the Anthropic endpoint and has two MCP servers.
+- **`semantic-models-mcp`**: a new platform server. It reads `semantic_models/` from each product's uat and prod branches and serves `list_models` and `describe_model`, rewritten to the StarRocks names of each environment.
+- **`starrocks-mcp`**: the upstream StarRocks MCP server at 058051b, with a read-only launcher:
+  - a statement guard and capped rows;
+  - only read tools are kept;
+  - it signs in to StarRocks as the person, through StarRocks' own OAuth2 login with Keycloak. The username comes from LibreChat's per-user header.
+- **`librechat-mongodb`**: conversations.
 
-`infra/airflow/airflow_local_settings.py`, copied to `/opt/airflow/config/` and imported by Airflow at start-up:
-- **What it does:** wraps `DagFileProcessorManager._collect_results`, then drops every stats entry that has no finish time when another entry for the same file has one. A lone callback-only entry is kept.
-- **Where it runs:** only in the `airflow dag-processor` process, and only on Airflow 3.3.2. Any other version logs "skipped" and runs as upstream.
-- **Logs:**
-  - "callback-stats patch installed" on the first loop;
-  - "Dropped callback-only parse stats" for each removed entry;
-  - any cleanup error, after which parsing continues.
-- **Settings:** it adds nothing to `airflow.settings`.
+Key decisions:
+- Queries run with the person's own StarRocks roles. The reconciler adds an agent login, `'<name>'@'10.250.250.%' IDENTIFIED WITH authentication_oauth2`, for each person, with the same roles.
+- There is no shared agent account.
+- Everyone in the realm can sign in (Keycloak client `librechat`, PKCE).
+- `scripts/lakehouse.sh start-librechat | stop-librechat | librechat-status`. The plain `start` never starts the module; `stop` stops it first.
 
-Alternatives considered:
-- **A restart watchdog:** not chosen. It treats the symptom, and restarting a container from inside Docker needs access to the Docker socket.
-- **Disabling bundle versioning:** rejected. Runs are pinned to their commit, and the broker's bundle check relies on it.
-- **Longer parse intervals:** rejected. The loop ignores them.
-
-## Changes
-
-- **Patch:** `infra/airflow/airflow_local_settings.py` (new).
-- **Image:** `infra/airflow/Dockerfile` creates `/opt/airflow/config` and copies the module into it.
-- **Tests:**
-  - `tests/airflow/test_dag_processor_callback_stats.py` (new) has 14 tests that run in the image and are skipped on the host. They cover:
-    - the reproduction and fix on the real manager;
-    - the wrapper;
-    - a single install announcement;
-    - a lone entry being kept;
-    - other files being untouched;
-    - the version guard;
-    - installing twice;
-    - a cleanup error;
-    - the command gate.
-  - `tests/airflow/test_airflow_images.py` adds a Dockerfile check (folder created, module copied).
-  - `scripts/verify/dag-factory-tests.sh` runs the new file.
-- **Docs:**
-  - `docs/reference/operations.md` gains a "DAG processor re-parse loop" section;
-  - `docs/reference/airflow.md` gains one line.
-- **Knowledge:** `application-design.md` and `functional-design/airflow-workflows.md`.
-- **Intent records:** `aidlc-docs/current/` for intent `20261206-dag-processor-callback-stats`.
+## Main changes
+- New `infra/semantic-models-mcp/`, `infra/starrocks-mcp/`, `infra/librechat/` (Dockerfile, OpenID HTTP-issuer patch, `librechat.yaml`), `compose.librechat.yml`, `scripts/setup/prepare-librechat.py`, and two in-image test scripts.
+- StarRocks:
+  - FE `oauth2_*` settings when the client secret exists;
+  - network `starrocks-agent`;
+  - agent logins in `reconcile-starrocks-users.py`.
+- Keycloak: clients `starrocks-oauth2` and `librechat`; network alias `keycloak.localhost`.
+- `scripts/lakehouse.sh` commands; `.env.example`; `reset-lakehouse.py` lists; the vulnerability-scan image list.
+- Docs: `docs/reference/librechat-agent.md`, plus links from the README, components, StarRocks, operations and journeys pages.
+- Canonical knowledge: `functional-design/librechat-data-agent.md`, plus updates to the application design and the access designs.
 
 ## Verification
+- **Live run** on 2026-12-08:
+  - Keycloak sign-in.
+  - The agent answered a tpch question from the semantic model, with SQL run in StarRocks as `joe-developer` through an OAuth2 session.
+  - The connection is per user.
+  - Memory is within the limits (LibreChat 442 of 640 MiB under use).
+  - The module stops and starts on its own; core keeps running and conversations are kept.
+- **Build and Test fixes**: MCP domain allow-list, MCP USE permission, server run directly (idle memory from 579 to 346 MiB), schedules off.
+- **Tests**:
+  - host suite: 1012 passed, 6 skipped, 2 pre-existing failures outside this change (see `construction/build-and-test/build-and-test-summary.md`);
+  - in-image: 49 and 63 passed.
+- **Not run live**: the write-refusal prompt and a second person (both covered by tests).
 
-- **Host tests:** 851 passed, 5 skipped.
-- **Airflow image, built from this branch as a test tag:**
-  - 156 tests passed;
-  - the module is readable in `/opt/airflow/config`;
-  - on a throwaway SQLite database, `airflow dag-processor` logs "patch installed for Airflow 3.3.2" and `airflow scheduler` doesn't load the patch;
-  - a simulated Airflow 3.4.0 logs "skipped" and leaves the method unchanged.
-- **Docs links:** clean.
-- **Not yet verified:** a real callback entry being dropped in the running platform. That needs a task to fail by heartbeat timeout after deploy (deploy instructions, step 4).
+## Deployment
+Ordered steps are required: see `deploy_instructions.md`.
 
-## Risks
-
-- **Low.** The patch removes only entries that upstream would ignore if not for this bug, and a different Airflow version turns it off. A cleanup error is logged and parsing carries on.
-- **Deploying** rebuilds the Airflow image and recreates the Airflow services, so do it with no run in flight.
-- **Rollback:** revert this change and run `start-airflow`.
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
+## Risks and limitations
+- Questions, model text, SQL and result rows go to the Anthropic API.
+- LibreChat is patched at build time to accept the plain-HTTP Keycloak issuer. The build fails if upstream changes that code.
+- The OAuth2 login uses `http://127.0.0.1:8030` (FE) and `keycloak.localhost`, so it works on this machine only.
+- This branch starts from `close-dag-processor-callback-stats`. Merge PR #19 first, or this PR also carries that closure commit.

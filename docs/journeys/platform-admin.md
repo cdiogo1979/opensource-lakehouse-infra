@@ -133,6 +133,7 @@ The file format and access levels: [Data products](../reference/data-products.md
 | Tasks killed with exit 137, or a Jupyter kernel dies | Out of memory: a run's tasks share one Spark container, and a Jupyter server has 2 GiB; order tasks with `runs_after`, shut down idle kernels ([Known limitations](../reference/limitations.md)) |
 | Polaris reports `Read timed out` from storage | Check `docker ps` for RustFS `unhealthy`; restart it with `docker compose -f compose.core.yml restart rustfs` (data is kept) |
 | RustFS console bucket list keeps reloading | Upstream bug; open a bucket directly ([Known limitations](../reference/limitations.md)) |
+| The LibreChat data agent won't start or can't query | See [LibreChat data agent — troubleshooting](../reference/librechat-agent.md#troubleshooting) |
 | Keycloak is down and you need Jenkins | Use `jenkins-break-glass` ([Jenkins](../reference/jenkins.md#configuration)) |
 | Runs much slower than usual, tasks retried with "shouldn't be running anymore", the Airflow UI unresponsive | Too many runs at once; see [Observability — slow, retried or killed runs](../reference/observability.md#slow-retried-or-killed-runs) |
 | Runs fail with `The provided token has expired` after the machine slept; `rustfs-auth` above 0 | Restart Polaris ([Observability — failures after the machine slept](../reference/observability.md#failures-after-the-machine-slept)) |

@@ -35,9 +35,10 @@ def test_inventory_selects_only_v2_resources(tmp_path):
 def test_the_full_volume_and_network_lists_cover_every_v2_store():
     assert set(reset.VOLUMES) == {f"lakehouse-local_{n}" for n in (
         "keycloak-db-data", "polaris-db-data", "rustfs-data", "ldap-data", "jupyterhub-state", "jenkins-home", "airflow-postgres-data", "airflow-logs",
-        "starrocks-fe-meta", "starrocks-be-storage")}
+        "starrocks-fe-meta", "starrocks-be-storage", "librechat-mongodb", "semantic-models-cache")}
     assert set(reset.NETWORKS) == {f"lakehouse-local_{n}" for n in (
-        "core", "jupyter-user", "data-access", "rustfs-identity", "airflow-internal", "airflow-spark", "starrocks", "polaris-audit", "airflow-audit")}
+        "core", "jupyter-user", "data-access", "rustfs-identity", "airflow-internal", "airflow-spark", "starrocks", "polaris-audit", "airflow-audit",
+        "librechat", "librechat-egress", "librechat-identity", "starrocks-agent")}
 
 
 def test_directory_guard_refuses_anything_but_the_generated_runtime_directories(tmp_path):

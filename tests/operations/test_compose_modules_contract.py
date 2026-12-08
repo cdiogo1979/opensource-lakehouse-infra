@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MODULES = ("compose.core.yml", "compose.jupyter.yml", "compose.jenkins.yml", "compose.starrocks.yml", "compose.airflow.yml")
+MODULES = ("compose.core.yml", "compose.jupyter.yml", "compose.jenkins.yml", "compose.starrocks.yml", "compose.airflow.yml", "compose.librechat.yml")
 SKIP = {"aidlc-docs", ".agents", ".claude", ".runtime", ".git", ".pytest_cache", ".hypothesis", "__pycache__"}
 RETIRED = (
     "docker-compose.yml", "docker-compose.airflow.yml", "docker-compose.starrocks.yml", "docker-compose.deferred.yml",
@@ -44,6 +44,7 @@ def test_each_module_owns_the_expected_services():
     assert services("compose.jupyter.yml") == {"jupyterhub"}
     assert services("compose.jenkins.yml") == {"jenkins"}
     assert services("compose.starrocks.yml") == {"starrocks-fe", "starrocks-be"}
+    assert services("compose.librechat.yml") == {"librechat", "librechat-mongodb", "semantic-models-mcp", "starrocks-mcp"}
 
 
 def test_resource_names_are_unchanged():

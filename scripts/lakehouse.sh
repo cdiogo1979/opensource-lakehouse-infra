@@ -15,6 +15,7 @@ TIMEOUT_SECONDS="${STARTUP_TIMEOUT_SECONDS:-600}"
 SERVICES=(keycloak-db polaris-db rustfs ldap keycloak polaris)
 STARROCKS_SERVICES=(starrocks-fe starrocks-be)
 AIRFLOW_SERVICES=(airflow-postgres airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-token-broker airflow-log-cleanup)
+LIBRECHAT_SERVICES=(librechat-mongodb semantic-models-mcp starrocks-mcp librechat)
 
 if [[ -f .env ]]; then
   while IFS='=' read -r key value; do
@@ -22,6 +23,7 @@ if [[ -f .env ]]; then
     if [[ "$key" == JUPYTER_ENABLED && -z "${JUPYTER_ENABLED:-}" ]]; then JUPYTER_ENABLED="$value"; fi
     if [[ "$key" == JENKINS_ENABLED && -z "${JENKINS_ENABLED:-}" ]]; then JENKINS_ENABLED="$value"; fi
     if [[ "$key" == STARROCKS_ENABLED && -z "${STARROCKS_ENABLED:-}" ]]; then STARROCKS_ENABLED="$value"; fi
+    if [[ "$key" == LIBRECHAT_HOST_PORT && -z "${LIBRECHAT_HOST_PORT:-}" ]]; then LIBRECHAT_HOST_PORT="$value"; fi
   done < .env
 fi
 JUPYTERHUB_HOST_PORT="${JUPYTERHUB_HOST_PORT:-8000}"
@@ -39,12 +41,14 @@ if [[ "$STARROCKS_ENABLED" == true ]]; then MODULE_FILES+=(-f compose.starrocks.
 # ${arr[@]+...} keeps an empty array safe under set -u in bash 3.2.
 COMPOSE=(docker compose -f compose.core.yml ${MODULE_FILES[@]+"${MODULE_FILES[@]}"})
 AIRFLOW_COMPOSE=("${COMPOSE[@]}" -f compose.airflow.yml --profile airflow)
+# The LibreChat data agent needs StarRocks: its file is only used with compose.starrocks.yml.
+LIBRECHAT_COMPOSE=("${COMPOSE[@]}" -f compose.librechat.yml --profile librechat)
 # The scheduled reconciler (Keycloak groups to Polaris and StarRocks) is set up by the product
 # bootstrap; once it exists, start and stop manage it with the rest of the stack.
 RECONCILER_COMPOSE=(docker compose -f compose.core.yml --profile scheduled-reconciliation)
 reconciler_exists() { docker inspect lakehouse-local-polaris-group-reconciler-1 >/dev/null 2>&1; }
 
-usage() { echo "Usage: scripts/lakehouse.sh {start|status|stop|start-airflow|airflow-status|stop-airflow|reconcile-starrocks [--dry-run]|rotate-checkpoint-keys [--product FILE]|rotate-lineage-keys [--product FILE]|reset [--yes|--dry-run]}" >&2; }
+usage() { echo "Usage: scripts/lakehouse.sh {start|status|stop|start-airflow|airflow-status|stop-airflow|start-librechat|librechat-status|stop-librechat|reconcile-starrocks [--dry-run]|rotate-checkpoint-keys [--product FILE]|rotate-lineage-keys [--product FILE]|reset [--yes|--dry-run]}" >&2; }
 
 # The staged checkpoint keys are bind-mounted into the Hub and the Airflow scheduler; create the
 # folder first so Docker never creates it, and say which buckets still lack a key.
@@ -363,6 +367,81 @@ start_airflow() {
   echo "Airflow is ready at http://127.0.0.1:${AIRFLOW_HOST_PORT}; each data product's production and UAT Bundles are registered (no DAG was run)."
 }
 
+librechat_service_state() {
+  local service="$1" container
+  container="$("${LIBRECHAT_COMPOSE[@]}" ps -q "$service" 2>/dev/null)"
+  if [[ -z "$container" ]]; then echo stopped; return; fi
+  docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container" 2>/dev/null || echo unavailable
+}
+
+show_librechat_status() {
+  local service state
+  for service in keycloak starrocks-fe "${LIBRECHAT_SERVICES[@]}"; do
+    if [[ "$service" == keycloak || "$service" == starrocks-fe ]]; then state="$(service_state "$service")"; else state="$(librechat_service_state "$service")"; fi
+    printf '%-24s %s\n' "$service" "$state"
+  done
+}
+
+wait_for_librechat_services() {
+  local start=$SECONDS service state all_ready
+  while true; do
+    all_ready=true
+    for service in "$@"; do
+      state="$(librechat_service_state "$service")"
+      [[ "$state" == healthy ]] || all_ready=false
+    done
+    [[ "$all_ready" == true ]] && return 0
+    if (( SECONDS - start >= TIMEOUT_SECONDS )); then
+      echo "ERROR: LibreChat readiness timed out after ${TIMEOUT_SECONDS}s." >&2
+      show_librechat_status >&2
+      return 1
+    fi
+    sleep 3
+  done
+}
+
+# The LibreChat data agent (intent 20261208-librechat-semantic-agent): its own module, started
+# and stopped on demand on top of a running platform with StarRocks.
+start_librechat() {
+  require_tools
+  if ! [[ "$TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: STARTUP_TIMEOUT_SECONDS must be a positive integer." >&2
+    return 2
+  fi
+  if [[ "$STARROCKS_ENABLED" != true ]]; then
+    echo "ERROR: the LibreChat data agent queries StarRocks, which is disabled (STARROCKS_ENABLED=false)." >&2
+    return 2
+  fi
+  local state
+  for service in keycloak starrocks-fe; do
+    state="$(service_state "$service")"
+    if [[ "$state" != healthy ]]; then
+      echo "ERROR: $service is $state; start the platform first (scripts/lakehouse.sh start)." >&2
+      return 2
+    fi
+  done
+  # The StarRocks OAuth2 client secret (core runtime), then LibreChat's own secrets; the
+  # latter refuses, with instructions, until the Anthropic API key is in place.
+  python3 scripts/setup/prepare-runtime.py
+  python3 scripts/setup/prepare-librechat.py || return 2
+  # Keycloak joins network librechat-identity and the FE network starrocks-agent with the
+  # OAuth2 settings; Compose recreates them only when their configuration changed.
+  "${COMPOSE[@]}" up -d keycloak starrocks-fe
+  wait_for_services keycloak starrocks-fe
+  python3 infra/keycloak/bootstrap-realm.py \
+    --librechat-secret-file .runtime/credentials/keycloak-librechat-client-secret
+  # Every person's agent login ('<name>'@'<agent subnet>'), and the LDAP bind pattern an FE
+  # restart resets.
+  python3 infra/starrocks/reconcile-starrocks-users.py
+  "${LIBRECHAT_COMPOSE[@]}" up --build -d "${LIBRECHAT_SERVICES[@]}"
+  wait_for_librechat_services "${LIBRECHAT_SERVICES[@]}"
+  echo "LibreChat is ready at http://127.0.0.1:${LIBRECHAT_HOST_PORT:-3080}: sign in with your Keycloak user and pick up the Lakehouse Data Agent."
+}
+
+stop_librechat() {
+  "${LIBRECHAT_COMPOSE[@]}" stop "${LIBRECHAT_SERVICES[@]}"
+}
+
 case "${1:-}" in
   start) start_stack ;;
   reset) require_tools; python3 scripts/operations/reset-lakehouse.py "${@:2}" ;;
@@ -371,6 +450,13 @@ case "${1:-}" in
   rotate-lineage-keys) require_tools; python3 infra/rustfs/bootstrap-lineage.py --rotate "${@:2}" ;;
   status) require_tools; show_status ;;
   start-airflow) start_airflow ;;
+  start-librechat) start_librechat ;;
+  librechat-status) require_tools; show_librechat_status ;;
+  stop-librechat)
+    require_tools
+    stop_librechat
+    echo "LibreChat and its MCP servers stopped; conversations (volume librechat-mongodb) and model copies were preserved."
+    ;;
   airflow-status)
     require_tools
     prepare_airflow_environment
@@ -395,6 +481,8 @@ case "${1:-}" in
     fi
     # First, so it doesn't run its cycle against services that are stopping.
     if reconciler_exists; then "${RECONCILER_COMPOSE[@]}" stop polaris-group-reconciler; fi
+    # The LibreChat module uses StarRocks and Keycloak: stop it before them.
+    if [[ "$STARROCKS_ENABLED" == true ]]; then stop_librechat; fi
     if [[ "$STARROCKS_ENABLED" == true ]]; then "${COMPOSE[@]}" stop starrocks-be starrocks-fe; fi
     if [[ "$JENKINS_ENABLED" == true ]]; then "${COMPOSE[@]}" stop jenkins; fi
     if [[ "$JUPYTER_ENABLED" == true ]]; then "${COMPOSE[@]}" stop jupyterhub; fi

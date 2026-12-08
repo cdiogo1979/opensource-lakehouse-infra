@@ -20,7 +20,7 @@ def test_only_the_fe_publishes_ports_and_only_on_loopback():
 
 
 def test_networks_volumes_and_limits():
-    assert "networks: [core, data-access, starrocks, polaris-audit, airflow-audit]" in COMPOSE
+    assert "networks: [core, data-access, starrocks, polaris-audit, airflow-audit, starrocks-agent]" in COMPOSE
     assert "networks: [data-access, starrocks, polaris-audit, airflow-audit]" in COMPOSE
     assert "name: lakehouse-local_starrocks" in COMPOSE and "internal: true" in COMPOSE
     assert "starrocks-fe-meta:/opt/starrocks/fe/meta" in COMPOSE and "starrocks-be-storage:/opt/starrocks/be/storage" in COMPOSE
@@ -29,13 +29,18 @@ def test_networks_volumes_and_limits():
 
 def test_no_secrets_in_compose_or_config():
     body = "\n".join(line for line in COMPOSE.splitlines() if not line.lstrip().startswith("#"))
-    assert "secrets:" not in body and "environment:" not in body
+    assert "secrets:" not in body
+    # The FE's only environment is the (non-secret) OAuth2 redirect URL of the agent logins.
+    environment = re.findall(r"^    environment:\n((?:      .+\n)+)", body + "\n", re.M)
+    assert environment == ["      STARROCKS_OAUTH2_REDIRECT_URL: http://127.0.0.1:${STARROCKS_HTTP_PORT:-8030}/api/oauth2\n"]
     # Only the TLS keystore, its password file, the LDAP CA, and the built AuditLoader package
     # (its plugin.conf holds the loader password) are mounted from the runtime, read-only.
     runtime_mounts = [line.strip() for line in body.splitlines() if ".runtime/" in line]
     assert runtime_mounts == [
         "- ./.runtime/container-mounts/starrocks-fe-keystore.p12:/run/secrets/starrocks_fe_keystore.p12:ro",
         "- ./.runtime/container-mounts/starrocks-keystore-password:/run/secrets/starrocks_keystore_password:ro",
+        # The client secret of Keycloak client starrocks-oauth2 (agent logins), read by fe-entrypoint.sh.
+        "- ./.runtime/container-mounts/starrocks-oauth2-client-secret:/run/secrets/starrocks_oauth2_client_secret:ro",
         "- ./.runtime/container-mounts/ldap-ca.crt:/run/certs/ldap-ca.crt:ro",
         "- ./.runtime/starrocks-audit:/opt/lakehouse/starrocks-audit:ro",
         # The audit catalogs verify polaris-db and airflow-postgres with their CAs, on the FE and the BE.
@@ -99,3 +104,16 @@ def test_audit_capture_mounts_and_login_events():
     assert re.search(r"^volumes:\n(  \S+:\n)*  starrocks-fe-plugins:\n", COMPOSE, re.M)
     fe_conf = (ROOT / "infra/starrocks/conf/fe.conf").read_text(encoding="utf-8")
     assert re.search(r"^audit_log_modules = slow_query,query,connection$", fe_conf, re.M)
+
+
+def test_agent_network_and_fe_oauth2_settings():
+    agent = COMPOSE[COMPOSE.index("  starrocks-agent:\n"):]
+    assert "name: lakehouse-local_starrocks-agent" in agent and "internal: true" in agent
+    assert "- subnet: ${STARROCKS_AGENT_SUBNET:-10.250.250.0/24}" in agent
+    entry = (ROOT / "infra/starrocks/fe-entrypoint.sh").read_text()
+    assert 'if [ -f "$oauth2_secret_file" ] && [ -s "$oauth2_secret_file" ]; then' in entry
+    for key in ("oauth2_auth_server_url", "oauth2_token_server_url", "oauth2_jwks_url", "oauth2_redirect_url", "oauth2_client_id",
+                "oauth2_client_secret", "oauth2_principal_field = preferred_username", "oauth2_required_issuer", "oauth2_required_audience"):
+        assert f"echo \"{key}" in entry, key
+    # The browser goes to the public issuer; the FE itself calls Keycloak on the core network.
+    assert "http://keycloak.localhost:8080/realms/lakehouse" in entry and "http://keycloak:8080/realms/lakehouse" in entry

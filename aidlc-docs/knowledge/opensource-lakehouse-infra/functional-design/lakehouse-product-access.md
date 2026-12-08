@@ -77,6 +77,7 @@ Optional product-file block granting a product's roles read access to platform-w
 - **Airflow**: maps groups to roles from `apps.airflow` at each sign-in.
 - **Airflow writes**: a run of a DAG from `<name>-main` or `<name>-uat` writes as that product's `writer_user`, and only if its DAG ID starts with that bundle name and Airflow confirms the bundle (`infra/airflow-token-broker/app.py`). No product can obtain another product's writer token through Airflow. `data_products.product_for_dag_id` and the broker share `DAG_ID_PATTERN`.
 - **Jenkins**: one folder per product; the owner group is always its admin, and `apps.jenkins` grants the other roles permissions on that folder only. Product groups read Jenkins globally but see no other product's folder. With a `repo`, the folder holds `<name>_ci` and `<name>_cd` (see `jenkins-ci-access.md`).
+- **LibreChat** (optional data agent module): every realm user may sign in (client `librechat`); queries run with the person's own StarRocks roles through their agent login (see `starrocks-sql-access.md` and `librechat-data-agent.md`).
 - **Failing closed**: an unreadable or invalid product file admits only the platform administrator, in both JupyterHub and Airflow.
 
 ## User storage (LDAP, since 2026-11-09)

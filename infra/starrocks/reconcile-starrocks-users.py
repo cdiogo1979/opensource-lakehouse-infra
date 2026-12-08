@@ -2,7 +2,11 @@
 """Synchronize StarRocks LDAP-login users and role grants with Keycloak product groups.
 
 Every Keycloak user in a product group gets a StarRocks user holding exactly the
-managed roles of its groups as default roles. People log in with their username and
+managed roles of its groups as default roles. Each such person (not the writers) also
+gets an agent login, '<name>'@'<agent subnet pattern>' IDENTIFIED WITH
+authentication_oauth2, with the same roles: the LibreChat agent's StarRocks MCP
+server connects from that subnet and the person signs in through Keycloak, so the
+agent sees only what the person may see. Users on other hosts are left alone. People log in with their username and
 LDAP password (`authentication_ldap_simple`, over TLS); each product's writer user
 logs in with its Keycloak access token (`authentication_jwt`), as the platform's
 materialized-view deployer does. Platform admins also get the built-in admin roles.
@@ -37,6 +41,8 @@ REALM = "lakehouse"
 LDAP_PLUGIN = "AUTHENTICATION_LDAP_SIMPLE"
 JWT_PLUGIN = "AUTHENTICATION_JWT"
 MANAGED_PLUGINS = frozenset({LDAP_PLUGIN, JWT_PLUGIN})
+OAUTH2_PLUGIN = "AUTHENTICATION_OAUTH2"
+AGENT_PLUGINS = frozenset({OAUTH2_PLUGIN})
 GRANTABLE_ROLES = frozenset(sr.MANAGED_ROLES) | frozenset(sr.PLATFORM_ADMIN_BUILTINS)
 
 
@@ -57,8 +63,13 @@ class UserPlan:
     conflicts: list[str] = field(default_factory=list)
     switch: list[str] = field(default_factory=list)
     token_users: frozenset[str] = frozenset()
+    # "%" for people's and writers' users; the agent subnet pattern for agent logins.
+    host: str = "%"
+    agent: bool = False
 
     def plugin_for(self, name: str) -> str:
+        if self.agent:
+            return OAUTH2_PLUGIN
         return JWT_PLUGIN if name in self.token_users else LDAP_PLUGIN
 
     def is_empty(self) -> bool:
@@ -82,12 +93,21 @@ def desired_users(memberships: dict[str, set[str]]) -> dict[str, frozenset[str]]
     return desired
 
 
-def plan_users(current: dict[str, UserState], desired: dict[str, frozenset[str]], token_users: frozenset[str] = frozenset()) -> UserPlan:
+def agent_desired(desired: dict[str, frozenset[str]], token_users: frozenset[str]) -> dict[str, frozenset[str]]:
+    """The people who get an agent login: every desired user except the product writers."""
+    return {name: roles for name, roles in desired.items() if name not in token_users}
+
+
+def plan_users(current: dict[str, UserState], desired: dict[str, frozenset[str]], token_users: frozenset[str] = frozenset(),
+               agent_host: str | None = None) -> UserPlan:
     """Changes that make managed users match the desired users and login methods (SR-14, SR-16, BR-3).
 
     ``token_users`` (the product writers) log in with a Keycloak token; everyone else with LDAP.
+    With ``agent_host``, ``current`` holds the users on that host and the plan is for agent
+    logins (OAuth2 only; a user there with another login method is a conflict).
     """
-    plan = UserPlan(token_users=frozenset(token_users))
+    plan = UserPlan(token_users=frozenset(token_users), host=agent_host or "%", agent=agent_host is not None)
+    managed = AGENT_PLUGINS if plan.agent else MANAGED_PLUGINS
     for name in sorted(desired):
         roles = desired[name]
         state = current.get(name)
@@ -96,7 +116,7 @@ def plan_users(current: dict[str, UserState], desired: dict[str, frozenset[str]]
             plan.grant += [(name, role) for role in sorted(roles)]
             plan.defaults.append(name)
             continue
-        if state.plugin not in MANAGED_PLUGINS:
+        if state.plugin not in managed:
             plan.conflicts.append(name)
             continue
         if state.plugin != plan.plugin_for(name):
@@ -107,32 +127,43 @@ def plan_users(current: dict[str, UserState], desired: dict[str, frozenset[str]]
         plan.revoke += [(name, role) for role in extra]
         if missing or extra:
             plan.defaults.append(name)
-    plan.drop = sorted(name for name, state in current.items() if state.plugin in MANAGED_PLUGINS and name not in desired)
+    plan.drop = sorted(name for name, state in current.items() if state.plugin in managed and name not in desired)
     return plan
 
 
 def render_plan(plan: UserPlan) -> list[tuple[str, str]]:
     """(SQL, operation) in apply order: create, switch, grant, revoke, default roles, drop."""
     statements: list[tuple[str, str]] = []
+    kind = "agent login" if plan.agent else "user"
+
+    def who(name: str) -> str:
+        return sr.user_identity(name, plan.host)
+
+    def label(name: str) -> str:
+        return f"agent login {name}" if plan.agent else name
+
     for name, _roles in plan.create:
-        statements.append((f"CREATE USER IF NOT EXISTS {sr.user_identity(name)} {login_clause(plan.plugin_for(name))};", f"create user {name}"))
+        statements.append((f"CREATE USER IF NOT EXISTS {who(name)} {login_clause(plan.plugin_for(name))};", f"create {kind} {name}"))
     for name in plan.switch:
         # ALTER keeps the user's grants and the objects it owns (materialized views).
         target = "token" if plan.plugin_for(name) == JWT_PLUGIN else "LDAP"
-        statements.append((f"ALTER USER {sr.user_identity(name)} {login_clause(plan.plugin_for(name))};", f"switch {name} to {target} login"))
+        statements.append((f"ALTER USER {who(name)} {login_clause(plan.plugin_for(name))};", f"switch {name} to {target} login"))
     for name, role in plan.grant:
-        statements.append((f"GRANT {sr.quote_identifier(role)} TO USER {sr.user_identity(name)};", f"grant {role} to {name}"))
+        statements.append((f"GRANT {sr.quote_identifier(role)} TO USER {who(name)};", f"grant {role} to {label(name)}"))
     for name, role in plan.revoke:
-        statements.append((f"REVOKE {sr.quote_identifier(role)} FROM USER {sr.user_identity(name)};", f"revoke {role} from {name}"))
+        statements.append((f"REVOKE {sr.quote_identifier(role)} FROM USER {who(name)};", f"revoke {role} from {label(name)}"))
     for name in plan.defaults:
-        statements.append((f"SET DEFAULT ROLE ALL TO {sr.user_identity(name)};", f"default roles of {name}"))
+        statements.append((f"SET DEFAULT ROLE ALL TO {who(name)};", f"default roles of {label(name)}"))
     for name in plan.drop:
-        statements.append((f"DROP USER {sr.user_identity(name)};", f"drop user {name}"))
+        statements.append((f"DROP USER {who(name)};", f"drop {kind} {name}"))
     return statements
 
 
 def login_clause(plugin: str) -> str:
     """``IDENTIFIED WITH ...`` for a login method: LDAP, or a Keycloak token checked against the realm keys."""
+    if plugin == OAUTH2_PLUGIN:
+        # No AS clause: the FE-wide oauth2_* settings in fe.conf apply (fe-entrypoint.sh).
+        return "IDENTIFIED WITH authentication_oauth2"
     if plugin == JWT_PLUGIN:
         settings = {"jwks_url": sr.JWT_JWKS_URL, "principal_field": "preferred_username", "required_issuer": sr.JWT_ISSUER}
         return f"IDENTIFIED WITH authentication_jwt AS {sr.quote_literal(json.dumps(settings, sort_keys=True))}"
@@ -194,22 +225,24 @@ def read_keycloak_memberships(base_url: str, admin_password: str) -> dict[str, s
 
 # ---- StarRocks ----
 
-def _identity_name(text: str) -> str:
-    # 'name'@'%' -> name
-    return text.split("@", 1)[0].strip().strip("'`\"")
+def _identity(text: str) -> tuple[str, str]:
+    # 'name'@'host' -> (name, host); user names cannot contain @.
+    name, _, host = text.partition("@")
+    return name.strip().strip("'`\""), (host.strip().strip("'`\"") or "%")
 
 
-def read_starrocks_users(runner: sr.SqlRunner) -> dict[str, UserState]:
+def read_starrocks_users(runner: sr.SqlRunner, host: str = "%", managed: frozenset[str] = MANAGED_PLUGINS) -> dict[str, UserState]:
+    """Users on ``host`` by name, with their roles when their login method is in ``managed``."""
     rows = runner.query("SHOW ALL AUTHENTICATION;", "list users")
     users: dict[str, UserState] = {}
     for row in rows:
-        name = _identity_name(row.get("UserIdentity", ""))
+        name, user_host = _identity(row.get("UserIdentity", ""))
         plugin = (row.get("AuthPlugin") or "").strip().upper()
-        if not name or name == "root":
+        if not name or name == "root" or user_host != host:
             continue
         roles: frozenset[str] = frozenset()
-        if plugin in MANAGED_PLUGINS:
-            grants = runner.query(f"SHOW GRANTS FOR {sr.user_identity(name)};", f"read grants of {name}")
+        if plugin in managed:
+            grants = runner.query(f"SHOW GRANTS FOR {sr.user_identity(name, host)};", f"read grants of {name}@{host}")
             roles = frozenset(role for grant in grants for role in parse_user_roles(grant.get("Grants", "")))
         users[name] = UserState(name, plugin, roles)
     return users
@@ -275,6 +308,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: StarRocks user reconcile aborted, nothing changed: {error}.", file=sys.stderr)
         return 1
     desired = desired_users(memberships)
+    try:
+        agent_host = sr.agent_host()
+    except sr.StarRocksError as error:
+        print(f"ERROR: StarRocks user reconcile refused: {error}", file=sys.stderr)
+        return 1
     if not desired:
         print("ERROR: Keycloak returned no product-group members; refusing to change StarRocks users.", file=sys.stderr)
         return 1
@@ -289,19 +327,30 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         if not args.dry_run and sr.ensure_ldap_login(runner) == "set":
             print("StarRocks LDAP bind pattern was missing (FE restart) and is set again.")
-        plan = plan_users(read_starrocks_users(runner), desired, token_users())
+        writers = token_users()
+        plan = plan_users(read_starrocks_users(runner), desired, writers)
         if not args.dry_run:
             for sql, operation in render_plan(plan):
+                runner.execute(sql, operation)
+        agents = plan_users(read_starrocks_users(runner, agent_host, AGENT_PLUGINS), agent_desired(desired, writers), agent_host=agent_host)
+        for sql, operation in render_plan(agents):
+            if args.dry_run:
+                print(f"would run: {sql}")
+            else:
                 runner.execute(sql, operation)
     except sr.StarRocksError as error:
         print(f"ERROR: StarRocks user reconcile failed: {error}", file=sys.stderr)
         return 1
     for name in plan.conflicts:
         print(f"WARNING: StarRocks user {name} exists with an unmanaged login method; left unchanged.")
+    for name in agents.conflicts:
+        print(f"WARNING: StarRocks user {name}@{agent_host} exists without an OAuth2 login; no agent login for {name}.")
     suffix = " (dry run; nothing changed)" if args.dry_run else ""
     print(
         f"StarRocks users reconciled{suffix}: {len(desired)} desired; created {[n for n, _ in plan.create]}; switched login {plan.switch}; "
-        f"{len(plan.grant)} grant(s), {len(plan.revoke)} revoke(s); dropped {plan.drop}."
+        f"{len(plan.grant)} grant(s), {len(plan.revoke)} revoke(s); dropped {plan.drop}. "
+        f"Agent logins ({agent_host}): created {[n for n, _ in agents.create]}; "
+        f"{len(agents.grant)} grant(s), {len(agents.revoke)} revoke(s); dropped {agents.drop}."
     )
     return 0
 

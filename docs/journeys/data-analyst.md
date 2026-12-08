@@ -2,7 +2,7 @@
 
 For a product's analysts and BI users (group `role-<product>-analyst`, for example `peter-analyst` in `role-default-analyst`): querying the product's tables with SQL from the command line, DBeaver, or a BI tool. Back to the [README](../../README.md).
 
-Your default access: read the product's production tables and materialized views; nothing in UAT or dev ([access levels](../reference/data-products.md#access-levels)). You may also use JupyterHub ([JupyterHub](../reference/jupyterhub.md)).
+Your default access: read the product's production tables and materialized views; nothing in UAT or dev ([access levels](../reference/data-products.md#access-levels)). You may also use JupyterHub ([JupyterHub](../reference/jupyterhub.md)), and, when the platform admin runs it, the [LibreChat data agent](../reference/librechat-agent.md), which answers questions in plain language with your own access (ask it for prod).
 
 ## Journey at a glance
 

@@ -16,6 +16,9 @@ services:
     # The entrypoint adds the TLS keystore settings to the tracked fe.conf.
     entrypoint: [/usr/bin/tini-static, --, /opt/lakehouse/fe-entrypoint.sh]
     hostname: starrocks-fe
+    environment:
+      # Where Keycloak sends the browser after an agent login (the FE's HTTP port on the host).
+      STARROCKS_OAUTH2_REDIRECT_URL: http://127.0.0.1:${STARROCKS_HTTP_PORT:-8030}/api/oauth2
     ports:
       - 127.0.0.1:${STARROCKS_QUERY_PORT:-9030}:9030
       - 127.0.0.1:${STARROCKS_HTTP_PORT:-8030}:8030
@@ -24,6 +27,9 @@ services:
       - ./infra/starrocks/fe-entrypoint.sh:/opt/lakehouse/fe-entrypoint.sh:ro
       - ./.runtime/container-mounts/starrocks-fe-keystore.p12:/run/secrets/starrocks_fe_keystore.p12:ro
       - ./.runtime/container-mounts/starrocks-keystore-password:/run/secrets/starrocks_keystore_password:ro
+      # Client secret of Keycloak client starrocks-oauth2: the FE-wide settings of the
+      # LibreChat agent's per-person OAuth2 logins (fe-entrypoint.sh).
+      - ./.runtime/container-mounts/starrocks-oauth2-client-secret:/run/secrets/starrocks_oauth2_client_secret:ro
       # Password logins are checked against LDAP over LDAPS, verified with this CA.
       - ./.runtime/container-mounts/ldap-ca.crt:/run/certs/ldap-ca.crt:ro
       - starrocks-fe-meta:/opt/starrocks/fe/meta
@@ -39,7 +45,9 @@ services:
       - ./.runtime/container-mounts/airflow-db-ca.crt:/run/certs/airflow-db-ca.crt:ro
     # polaris-audit and airflow-audit (defined in compose.core.yml): reach polaris-db and
     # airflow-postgres for the catalogs polaris_audit and airflow_audit.
-    networks: [core, data-access, starrocks, polaris-audit, airflow-audit]
+    # starrocks-agent: the LibreChat agent's StarRocks MCP server connects from this subnet,
+    # where each person has an OAuth2 login ('<name>'@'<subnet pattern>').
+    networks: [core, data-access, starrocks, polaris-audit, airflow-audit, starrocks-agent]
     mem_limit: ${STARROCKS_FE_MEMORY_LIMIT:-3g}
     healthcheck:
       <<: *starrocks-health
@@ -73,6 +81,15 @@ networks:
     name: lakehouse-local_starrocks
     driver: bridge
     internal: true
+  # The LibreChat agent's StarRocks MCP server and the FE only. Agent logins in StarRocks
+  # are host-scoped to this subnet; keep STARROCKS_AGENT_SUBNET a /8, /16 or /24.
+  starrocks-agent:
+    name: lakehouse-local_starrocks-agent
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${STARROCKS_AGENT_SUBNET:-10.250.250.0/24}
 
 volumes:
   starrocks-fe-meta:

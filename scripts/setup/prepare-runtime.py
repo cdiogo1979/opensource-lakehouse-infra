@@ -182,6 +182,9 @@ def main() -> None:
     read_or_create("jenkins-break-glass-password", secrets.token_hex(24))
     read_or_create("starrocks-root-password", secrets.token_hex(24))
     read_or_create("srv-starrocks-client-secret", secrets.token_hex(32))
+    # Keycloak client starrocks-oauth2: the FE-wide settings of the LibreChat agent's
+    # per-person StarRocks logins. Always created and staged, so the FE's file mount exists.
+    read_or_create("starrocks-oauth2-client-secret", secrets.token_hex(32))
     # The LDAP directory: its administrator (recovery only) and Keycloak's bind identity.
     read_or_create("ldap-admin-password", secrets.token_hex(24))
     read_or_create("ldap-keycloak-password", secrets.token_hex(24))
@@ -268,6 +271,7 @@ def main() -> None:
         "keycloak-admin-password",
         "keycloak-writer-client-secret",
         "srv-default-writer-password",
+        "starrocks-oauth2-client-secret",
         "jupyterhub-oidc-client-secret",
         "jupyterhub-auth-state-crypt-key",
         "polaris-bootstrap-secret",
