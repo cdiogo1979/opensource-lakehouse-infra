@@ -55,6 +55,7 @@ For `default`, as set in `data-products/default.yaml`; every other product's gro
 - **Users in LDAP**: the realm's user storage is the provider `lakehouse-ldap`. It reads and writes users and passwords in the `ldap` service over LDAPS (`ldaps://ldap:636`, bind `cn=keycloak,ou=services,dc=lakehouse,dc=local`), and Keycloak trusts its CA through `truststore-paths`. Groups stay in Keycloak. Client service accounts (`service-account-*`) and the `master` realm stay local.
 - **Hostnames**: browsers use `keycloak.localhost:8080`, the canonical issuer. Containers call `keycloak:8080`, because `.localhost` means loopback inside a container.
 - **Writer identity**: workload writes use `srv-default-writer` through the confidential `lakehouse-writer` client (password grant, one-hour tokens).
+- **LibreChat data agent clients** (created by `start-librechat`): `librechat`, confidential with PKCE, signs people in to LibreChat (every realm user may); `starrocks-oauth2`, confidential, signs a person in to StarRocks through the agent, whose agent login checks the token's audience and username ([LibreChat data agent](librechat-agent.md#how-access-works)).
 - **Optional CLI client**: the human CLI client `lakehouse-cli` has no callback until an application needs one: `python3 infra/keycloak/bootstrap-realm.py --redirect-uri 'http://localhost:PORT/EXACT/CALLBACK'`.
 
 ## Moving an existing stack to LDAP

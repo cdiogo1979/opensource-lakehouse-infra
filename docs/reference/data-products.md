@@ -63,6 +63,10 @@ repo:                      # optional: the product's DAG and CI repository (read
 
 **The `repo` block** (optional) gives the product its own Airflow DAG bundles: `<name>-main` tracks `prod_branch` and `<name>-uat` tracks `uat_branch`. The URL must be credential-free `https`; the repository is read without credentials. Several products may share one repository. `default` uses `opensource-lakehouse-sample-dp` (`main` and `uat`). There is no writer field: runs from a product's bundles always write as that product's `writer_user` (see [Airflow](airflow.md)). The same block gives the product its Jenkins jobs `<name>_ci` and `<name>_cd` (see [Jenkins](jenkins.md)).
 
+## Semantic models
+
+A product repository may hold semantic models in `semantic_models/**/*.yml` (Apache Ossie format): datasets, fields, joins, metrics, instructions and known-good SQL, written against the production names. The [LibreChat data agent](librechat-agent.md#the-semantic-models) reads them from the repository's uat and prod branches every 15 minutes, rewrites the names for UAT from this file, and uses them to write SQL. A change reaches the agent by the same pull requests as the code.
+
 ## Platform sources
 
 The optional `platform_sources` block grants a product's roles read access to platform-wide data. All four sources are meant for the audit data product only:

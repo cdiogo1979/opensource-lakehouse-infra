@@ -15,7 +15,7 @@
 7. [Security](#security) ([full page](docs/security.md))
 8. [All documentation](#all-documentation)
    - [Components in depth](docs/components.md)
-   - Reference: [Data products](docs/reference/data-products.md), [AI-DLC](docs/reference/aidlc.md), [Identity](docs/reference/identity.md), [Polaris](docs/reference/polaris.md), [RustFS](docs/reference/rustfs.md), [JupyterHub](docs/reference/jupyterhub.md), [Airflow](docs/reference/airflow.md), [StarRocks](docs/reference/starrocks.md), [LibreChat data agent](docs/reference/librechat-agent.md), [Jenkins](docs/reference/jenkins.md), [Workload Python](docs/reference/workload-python.md), [Streaming checkpoints](docs/reference/streaming-checkpoints.md), [Spark lineage](docs/reference/spark-lineage.md), [Observability](docs/reference/observability.md), [Operations](docs/reference/operations.md), [Scripts](docs/reference/scripts.md), [Vulnerability alerts](docs/reference/vulnerability-alerts.md), [Known limitations](docs/reference/limitations.md)
+   - Reference: [Data products](docs/reference/data-products.md), [AI-DLC](docs/reference/aidlc.md), [Identity](docs/reference/identity.md), [Polaris](docs/reference/polaris.md), [RustFS](docs/reference/rustfs.md), [JupyterHub](docs/reference/jupyterhub.md), [Airflow](docs/reference/airflow.md), [StarRocks](docs/reference/starrocks.md), [LibreChat data agent](docs/reference/librechat-agent.md), [Jenkins](docs/reference/jenkins.md), [LibreChat data agent](docs/reference/librechat-agent.md), [Workload Python](docs/reference/workload-python.md), [Streaming checkpoints](docs/reference/streaming-checkpoints.md), [Spark lineage](docs/reference/spark-lineage.md), [Observability](docs/reference/observability.md), [Operations](docs/reference/operations.md), [Scripts](docs/reference/scripts.md), [Vulnerability alerts](docs/reference/vulnerability-alerts.md), [Known limitations](docs/reference/limitations.md)
    - [Platform evolution](docs/evolution.md)
 9. [Known limitations](#known-limitations) ([full list](docs/reference/limitations.md))
 10. [Future work](#future-work) ([details](docs/future-work.md))
@@ -121,6 +121,7 @@ Each journey page has its own diagram of how that role moves through the platfor
 | Airflow 3.3 | Scheduled Spark workloads from Git DAG bundles | <http://127.0.0.1:8085> | airflow (optional) |
 | StarRocks 4.1.7 | Interactive SQL over the Iceberg tables, with materialized views for acceleration | `127.0.0.1:9030` (MySQL protocol) | starrocks |
 | Jenkins 2.580 | CI for each data product's repository, one folder per product | <http://127.0.0.1:8090> | jenkins |
+| LibreChat 0.8.9 | Data agent: answers questions with SQL written from the products' semantic models, run in StarRocks as you (read only) | <http://127.0.0.1:3080> | librechat (optional, `start-librechat`) |
 | AI-DLC | The change workflow, adapted from AWS's AI-DLC workflows v1: every platform change is a planned, approved and recorded intent, and the canonical design stays current | none (in the repository: `.claude/skills/aidlc-workflows`, `aidlc-docs/`) | — |
 
 How they fit together: [Components](docs/components.md).
@@ -134,6 +135,7 @@ cp .env.example .env                    # first time only
 ./scripts/lakehouse.sh start            # 1. start core and the enabled modules
 ./scripts/bootstrap-default-product.sh  # 2. create realm, users, and every data product
 ./scripts/lakehouse.sh start-airflow    # optional: Airflow
+./scripts/lakehouse.sh start-librechat  # optional: the LibreChat data agent (needs an Anthropic API key)
 ```
 
 Then sign in as one of the [bootstrap users](docs/reference/identity.md#bootstrap-users) with the password `ChangeM3!`. Details of both steps: [Platform admin journey](docs/journeys/platform-admin.md#1-start-the-platform).
@@ -208,6 +210,7 @@ The most important ones; all of them, with workarounds, are in [Known limitation
 - **StarRocks**: no Iceberg table drops through it; after a restart, password logins recover within five minutes; a materialized view stops refreshing if its author leaves every product group.
 - **Repositories and packages**: product repositories must be public; a product's extra packages come from public PyPI on every run and need aarch64 wheels.
 - **Jenkins**: no webhooks (scans every 5 and 30 minutes), and pull request discovery is github.com only and unauthenticated.
+- **LibreChat data agent**: questions, models, SQL and the rows it reads go to the Anthropic API; open it at `127.0.0.1`, not `localhost`; it needs StarRocks and about 1.5 GiB.
 - **RustFS console**: the bucket-list page keeps reloading for Keycloak users (upstream bug); open a bucket directly.
 
 ## Future work
