@@ -56,6 +56,7 @@ For `default`, as set in `data-products/default.yaml`; every other product's gro
 - **Hostnames**: browsers use `keycloak.localhost:8080`, the canonical issuer. Containers call `keycloak:8080`, because `.localhost` means loopback inside a container.
 - **Writer identity**: workload writes use `srv-default-writer` through the confidential `lakehouse-writer` client (password grant, one-hour tokens).
 - **LibreChat data agent clients** (created by `start-librechat`): `librechat`, confidential with PKCE, signs people in to LibreChat (every realm user may); `starrocks-oauth2`, confidential, signs a person in to StarRocks through the agent, whose agent login checks the token's audience and username ([LibreChat data agent](librechat-agent.md#how-access-works)).
+- **Metabase client** (created by `start-metabase`): `metabase-sync`, confidential, client credentials only; its service account has only `view-users` and `query-groups` of `realm-management`, to read people and their groups for Metabase memberships ([Metabase BI](metabase.md#how-access-works)). Metabase itself signs people in through LDAP, not Keycloak.
 - **Optional CLI client**: the human CLI client `lakehouse-cli` has no callback until an application needs one: `python3 infra/keycloak/bootstrap-realm.py --redirect-uri 'http://localhost:PORT/EXACT/CALLBACK'`.
 
 ## Moving an existing stack to LDAP

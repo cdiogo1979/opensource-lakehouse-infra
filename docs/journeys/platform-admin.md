@@ -38,6 +38,7 @@ cp .env.example .env                    # first time only
 ./scripts/lakehouse.sh start            # 1. start core and the enabled modules
 ./scripts/bootstrap-default-product.sh  # 2. create realm, users, and every data product
 ./scripts/lakehouse.sh start-airflow    # optional: Airflow
+./scripts/lakehouse.sh start-metabase   # optional: Metabase BI
 ```
 
 - **Step 1** creates missing credentials under `.runtime/credentials/` and starts the containers. It never changes realm, users, buckets, or catalogs.
@@ -119,6 +120,7 @@ The file format and access levels: [Data products](../reference/data-products.md
 | Secrets and rotation (client secrets, LDAP, checkpoint keys) | [Operations — secrets](../reference/operations.md#secrets-and-rotation) |
 | Change the workload Python packages | [Workload Python environment](../reference/workload-python.md#changing-it) |
 | Moving an older stack to LDAP | [Identity — migration](../reference/identity.md#moving-an-existing-stack-to-ldap) |
+| Metabase: start, status, sync now, rotate a BI password | [Metabase BI](../reference/metabase.md) |
 | Change the platform itself (code, configuration, components) | [AI-DLC: the change workflow](../reference/aidlc.md) |
 
 ## 6. Troubleshoot
@@ -134,6 +136,7 @@ The file format and access levels: [Data products](../reference/data-products.md
 | Polaris reports `Read timed out` from storage | Check `docker ps` for RustFS `unhealthy`; restart it with `docker compose -f compose.core.yml restart rustfs` (data is kept) |
 | RustFS console bucket list keeps reloading | Upstream bug; open a bucket directly ([Known limitations](../reference/limitations.md)) |
 | The LibreChat data agent won't start or can't query | See [LibreChat data agent — troubleshooting](../reference/librechat-agent.md#troubleshooting) |
+| Metabase won't start, sign-in fails, or a metric is missing | See [Metabase BI — troubleshooting](../reference/metabase.md#troubleshooting) |
 | Keycloak is down and you need Jenkins | Use `jenkins-break-glass` ([Jenkins](../reference/jenkins.md#configuration)) |
 | Runs much slower than usual, tasks retried with "shouldn't be running anymore", the Airflow UI unresponsive | Too many runs at once; see [Observability — slow, retried or killed runs](../reference/observability.md#slow-retried-or-killed-runs) |
 | Runs fail with `The provided token has expired` after the machine slept; `rustfs-auth` above 0 | Restart Polaris ([Observability — failures after the machine slept](../reference/observability.md#failures-after-the-machine-slept)) |

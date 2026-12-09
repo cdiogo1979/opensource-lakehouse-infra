@@ -65,7 +65,7 @@ Text alternative: you develop in Jupyter on dev data: clone the product reposito
 | `configs/<env>.yml` (`storage_path`, `database_name`, `catalog_name`, optional `checkpoint_path`) and optional `configs/<product>/<env>.yml` | Passes `--environment` and `--config-dir`; the repository's loader reads them |
 | `dags/lakehouse.py`, a fixed stub, and nothing else in `dags/` | Refuses anything else in CI |
 | optional root `requirements.txt` (pinned extras) | Installs them per run and in Jupyter, constrained by the platform lock |
-| optional `semantic_models/**/*.yml` (Apache Ossie) | Serves them, from the uat and prod branches, to the [LibreChat data agent](../reference/librechat-agent.md#the-semantic-models), which writes its SQL from them |
+| optional `semantic_models/**/*.yml` (Apache Ossie) | Serves them, from the uat and prod branches, to the [LibreChat data agent](../reference/librechat-agent.md#the-semantic-models), which writes its SQL from them, and to [Metabase](../reference/metabase.md#the-semantic-models), as table and field descriptions, foreign keys and metric cards |
 
 Workflow JSON, task fields, subprojects and layers: [Airflow — workflow files](../reference/airflow.md#workflow-files). Package rules: [Workload Python environment](../reference/workload-python.md#a-products-extra-packages).
 

@@ -1,0 +1,6 @@
+# The build context is the repository root: send only what the image copies (never .runtime/).
+*
+!infra/metabase/sync/requirements.txt
+!infra/metabase/sync/metabase_sync/
+!infra/semantic-models-mcp/semantic_models_mcp/
+**/__pycache__

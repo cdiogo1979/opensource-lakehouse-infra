@@ -113,6 +113,17 @@
       ],
       "pkce": "S256",
       "secret_file": ".runtime/credentials/keycloak-librechat-client-secret"
+    },
+    "metabase-sync": {
+      "type": "confidential client-credentials client (service account only), created by start-metabase",
+      "purpose": "The Metabase sync reads users and their groups to set Metabase memberships; no browser or password flow",
+      "service_account_roles": {
+        "realm-management": [
+          "view-users",
+          "query-groups"
+        ]
+      },
+      "secret_file": ".runtime/credentials/metabase-sync-client-secret"
     }
   },
   "token_contract": {

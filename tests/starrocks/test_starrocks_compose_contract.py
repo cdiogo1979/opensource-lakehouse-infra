@@ -20,7 +20,7 @@ def test_only_the_fe_publishes_ports_and_only_on_loopback():
 
 
 def test_networks_volumes_and_limits():
-    assert "networks: [core, data-access, starrocks, polaris-audit, airflow-audit, starrocks-agent]" in COMPOSE
+    assert "networks: [core, data-access, starrocks, polaris-audit, airflow-audit, starrocks-agent, starrocks-bi]" in COMPOSE
     assert "networks: [data-access, starrocks, polaris-audit, airflow-audit]" in COMPOSE
     assert "name: lakehouse-local_starrocks" in COMPOSE and "internal: true" in COMPOSE
     assert "starrocks-fe-meta:/opt/starrocks/fe/meta" in COMPOSE and "starrocks-be-storage:/opt/starrocks/be/storage" in COMPOSE

@@ -36,6 +36,8 @@ Use your own username and password, the same as for Keycloak sign-in. **Every co
 
 ## 2. Connect DBeaver or a BI tool
 
+If the platform runs [Metabase](../reference/metabase.md), open <http://127.0.0.1:3000> and sign in with your username and password: you get your products' prod connections, with their metrics in `<product>` / `prod metrics`, and nothing to set up.
+
 1. **DBeaver**: create a **StarRocks** connection to host `127.0.0.1`, port `9030`, with your username and password; on the **SSL** tab, enable SSL (or set the driver property `sslMode=REQUIRED`).
 2. **Other JDBC and BI clients** (MySQL Connector/J, or ODBC, for example Power BI): username and password, with `sslMode=REQUIRED`. The client sends the password with the MySQL clear-text authentication plugin, which these drivers use only over TLS.
 3. **Optional, verify the certificate**: import the CA and use `sslMode=VERIFY_IDENTITY` ([StarRocks — certificate](../reference/starrocks.md#verify-the-certificate)).

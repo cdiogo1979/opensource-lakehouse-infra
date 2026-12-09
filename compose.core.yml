@@ -32,10 +32,12 @@ services:
       - ldap-data:/var/lib/openldap/data
       - ./.runtime/container-mounts/ldap-admin-password:/run/secrets/ldap_admin_password:ro
       - ./.runtime/container-mounts/ldap-keycloak-password:/run/secrets/ldap_keycloak_password:ro
+      - ./.runtime/container-mounts/ldap-metabase-password:/run/secrets/ldap_metabase_password:ro
       - ./.runtime/container-mounts/ldap-ca.crt:/run/certs/ldap-ca.crt:ro
       - ./.runtime/container-mounts/ldap-server.crt:/run/certs/ldap-server.crt:ro
       - ./.runtime/container-mounts/ldap-server-key.pem:/run/certs/ldap-server-key.pem:ro
-    networks: [core]
+    # metabase-identity: Metabase signs people in over LDAPS (compose.metabase.yml).
+    networks: [core, metabase-identity]
     healthcheck:
       test: [CMD-SHELL, 'ldapsearch -x -H ldapi:/// -s base -b "" namingContexts >/dev/null']
       interval: 5s
@@ -65,6 +67,8 @@ services:
       # issuer host; this alias makes that host reach Keycloak for LibreChat only.
       librechat-identity:
         aliases: [keycloak.localhost]
+      # The Metabase sync reads users and groups with its service account (compose.metabase.yml).
+      metabase-identity: {}
     depends_on:
       keycloak-db:
         condition: service_healthy
@@ -271,6 +275,11 @@ networks:
     internal: true
   librechat-identity:
     name: lakehouse-local_librechat-identity
+    driver: bridge
+    internal: true
+  # LDAP and Keycloak for Metabase and its sync only (compose.metabase.yml).
+  metabase-identity:
+    name: lakehouse-local_metabase-identity
     driver: bridge
     internal: true
   # polaris-db and the StarRocks FE and BE only (the catalog polaris_audit): defined here so

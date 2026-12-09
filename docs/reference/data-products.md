@@ -65,7 +65,7 @@ repo:                      # optional: the product's DAG and CI repository (read
 
 ## Semantic models
 
-A product repository may hold semantic models in `semantic_models/**/*.yml` (Apache Ossie format): datasets, fields, joins, metrics, instructions and known-good SQL, written against the production names. The [LibreChat data agent](librechat-agent.md#the-semantic-models) reads them from the repository's uat and prod branches every 15 minutes, rewrites the names for UAT from this file, and uses them to write SQL. A change reaches the agent by the same pull requests as the code.
+A product repository may hold semantic models in `semantic_models/**/*.yml` (Apache Ossie format): datasets, fields, joins, metrics, instructions and known-good SQL, written against the production names. The [LibreChat data agent](librechat-agent.md#the-semantic-models) reads them from the repository's uat and prod branches every 15 minutes, rewrites the names for UAT from this file, and uses them to write SQL. A change reaches the agent by the same pull requests as the code. [Metabase](metabase.md#the-semantic-models) reads the same copies and turns them into table and field metadata and metric cards.
 
 ## Platform sources
 

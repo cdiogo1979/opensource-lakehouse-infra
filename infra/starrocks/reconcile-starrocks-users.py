@@ -16,6 +16,12 @@ product group are dropped. Root, built-in users, and native-password users are
 never changed. If Keycloak cannot be read, or returns no product-group members,
 nothing is applied.
 
+Metabase's service users, 'srv-<product>-bi[-uat]'@'<BI subnet pattern>' with a
+native password and only their bi_<product>_<env> role, are reconciled on the BI host:
+grants always, creation only with --create-bi (start-metabase, which has the password
+files), password changes only with --rotate-bi <product>. BI users of a removed product
+are dropped; other users on that host are left alone.
+
 With --bind-pattern-only it only re-applies the LDAP bind pattern that an FE
 restart resets, so password logins recover even while the user sync is refused.
 """
@@ -23,6 +29,7 @@ restart resets, so password logins recover even while the user sync is refused.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -43,6 +50,10 @@ JWT_PLUGIN = "AUTHENTICATION_JWT"
 MANAGED_PLUGINS = frozenset({LDAP_PLUGIN, JWT_PLUGIN})
 OAUTH2_PLUGIN = "AUTHENTICATION_OAUTH2"
 AGENT_PLUGINS = frozenset({OAUTH2_PLUGIN})
+# Metabase's service users log in with a native password (BR-10).
+NATIVE_PLUGIN = "MYSQL_NATIVE_PASSWORD"
+BI_PLUGINS = frozenset({NATIVE_PLUGIN})
+BI_USER_NAME = re.compile(r"^srv-[a-z][a-z0-9]{1,19}-bi(?:-[a-z]+)?$")
 GRANTABLE_ROLES = frozenset(sr.MANAGED_ROLES) | frozenset(sr.PLATFORM_ADMIN_BUILTINS)
 
 
@@ -74,6 +85,24 @@ class UserPlan:
 
     def is_empty(self) -> bool:
         return not (self.create or self.switch or self.grant or self.revoke or self.defaults or self.drop)
+
+
+@dataclass
+class BiPlan:
+    """Changes to Metabase's StarRocks users on the BI host (BR-10)."""
+
+    create: list[sr.BiUser] = field(default_factory=list)
+    rotate: list[sr.BiUser] = field(default_factory=list)
+    grant: list[tuple[str, str]] = field(default_factory=list)
+    revoke: list[tuple[str, str]] = field(default_factory=list)
+    defaults: list[str] = field(default_factory=list)
+    drop: list[str] = field(default_factory=list)
+    conflicts: list[str] = field(default_factory=list)
+    # Desired users that don't exist and won't be created now (scheduled mode, or no password file).
+    waiting: list[str] = field(default_factory=list)
+
+    def is_empty(self) -> bool:
+        return not (self.create or self.rotate or self.grant or self.revoke or self.defaults or self.drop)
 
 
 # ---- Pure planning ----
@@ -129,6 +158,86 @@ def plan_users(current: dict[str, UserState], desired: dict[str, frozenset[str]]
             plan.defaults.append(name)
     plan.drop = sorted(name for name, state in current.items() if state.plugin in managed and name not in desired)
     return plan
+
+
+def plan_bi_users(current: dict[str, UserState], users: tuple[sr.BiUser, ...], available: frozenset[str] = frozenset(),
+                  create: bool = False, rotate: frozenset[str] = frozenset()) -> BiPlan:
+    """Changes that make the BI users on the BI host match ``users`` (BR-10.3, BR-10.4, BR-10.5).
+
+    ``current`` holds the users on the BI host. ``available`` names the users whose password
+    file exists. Users are created only with ``create`` (start-metabase); passwords change
+    only for the products in ``rotate``. Each user holds exactly its own BI role.
+    """
+    plan = BiPlan()
+    wanted = {user.name for user in users}
+    for user in sorted(users, key=lambda u: u.name):
+        state = current.get(user.name)
+        if state is None:
+            if create and user.name in available:
+                plan.create.append(user)
+                plan.grant.append((user.name, user.role))
+                plan.defaults.append(user.name)
+            else:
+                plan.waiting.append(user.name)
+            continue
+        if state.plugin not in BI_PLUGINS:
+            plan.conflicts.append(user.name)
+            continue
+        if user.product in rotate and user.name in available:
+            plan.rotate.append(user)
+        missing = [user.role] if user.role not in state.roles else []
+        extra = sorted((state.roles & GRANTABLE_ROLES) - {user.role})
+        plan.grant += [(user.name, role) for role in missing]
+        plan.revoke += [(user.name, role) for role in extra]
+        if missing or extra:
+            plan.defaults.append(user.name)
+    # A product or environment that is gone: its BI user goes too. Other users on the host are left alone.
+    plan.drop = sorted(
+        name for name, state in current.items()
+        if state.plugin in BI_PLUGINS and BI_USER_NAME.match(name) and name not in wanted
+    )
+    return plan
+
+
+def native_password_hash(password: str) -> str:
+    """The mysql_native_password hash, so the SQL never carries the password itself."""
+    return "*" + hashlib.sha1(hashlib.sha1(password.encode("utf-8")).digest()).hexdigest().upper()
+
+
+def render_bi_plan(plan: BiPlan, host: str, passwords: dict[str, str] | None = None) -> list[tuple[str, str]]:
+    """(SQL, operation) in apply order. Without ``passwords`` (dry run) the hash is a placeholder."""
+    statements: list[tuple[str, str]] = []
+
+    def who(name: str) -> str:
+        return sr.user_identity(name, host)
+
+    def identified(name: str) -> str:
+        value = native_password_hash(passwords[name]) if passwords is not None else "<hash of the password file>"
+        return f"IDENTIFIED BY PASSWORD {sr.quote_literal(value)}"
+
+    for user in plan.create:
+        statements.append((f"CREATE USER IF NOT EXISTS {who(user.name)} {identified(user.name)};", f"create BI user {user.name}"))
+    for user in plan.rotate:
+        statements.append((f"ALTER USER {who(user.name)} {identified(user.name)};", f"rotate the password of BI user {user.name}"))
+    for name, role in plan.grant:
+        statements.append((f"GRANT {sr.quote_identifier(role)} TO USER {who(name)};", f"grant {role} to BI user {name}"))
+    for name, role in plan.revoke:
+        statements.append((f"REVOKE {sr.quote_identifier(role)} FROM USER {who(name)};", f"revoke {role} from BI user {name}"))
+    for name in plan.defaults:
+        statements.append((f"SET DEFAULT ROLE ALL TO {who(name)};", f"default roles of BI user {name}"))
+    for name in plan.drop:
+        statements.append((f"DROP USER {who(name)};", f"drop BI user {name}"))
+    return statements
+
+
+def bi_passwords(users: tuple[sr.BiUser, ...], credentials: Path) -> dict[str, str]:
+    """The BI passwords whose files exist (BR-10.5: the scheduled reconciler has none)."""
+    passwords: dict[str, str] = {}
+    for user in users:
+        path = credentials / user.password_file
+        if path.exists():
+            passwords[user.name] = sr.read_secret(path)
+    return passwords
 
 
 def render_plan(plan: UserPlan) -> list[tuple[str, str]]:
@@ -291,6 +400,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--keycloak-admin-password-file", type=Path, default=sr.CREDENTIALS / "keycloak-admin-password")
     parser.add_argument("--root-password-file", type=Path, default=sr.CREDENTIALS / "starrocks-root-password")
     parser.add_argument("--bind-pattern-only", action="store_true", help="only re-apply the LDAP bind pattern after an FE restart")
+    parser.add_argument("--create-bi", action="store_true", help="create missing Metabase BI users from their password files (start-metabase)")
+    parser.add_argument("--rotate-bi", action="append", default=[], metavar="PRODUCT",
+                        help="set the BI users' passwords of PRODUCT from their files again (repeatable)")
+    parser.add_argument("--credentials-dir", type=Path, default=sr.CREDENTIALS)
     args = parser.parse_args(argv)
     if not sr.starrocks_enabled():
         print("NOTICE: StarRocks is disabled (STARROCKS_ENABLED=false); skipping the StarRocks user reconcile.")
@@ -310,6 +423,11 @@ def main(argv: list[str] | None = None) -> int:
     desired = desired_users(memberships)
     try:
         agent_host = sr.agent_host()
+        bi_host = sr.bi_host()
+        unknown = sorted(set(args.rotate_bi) - {user.product for user in sr.BI_USERS})
+        if unknown:
+            raise sr.StarRocksError("--rotate-bi names no product with BI users: " + ", ".join(unknown))
+        passwords = bi_passwords(sr.BI_USERS, args.credentials_dir) if (args.create_bi or args.rotate_bi) else {}
     except sr.StarRocksError as error:
         print(f"ERROR: StarRocks user reconcile refused: {error}", file=sys.stderr)
         return 1
@@ -338,6 +456,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"would run: {sql}")
             else:
                 runner.execute(sql, operation)
+        bi = plan_bi_users(read_starrocks_users(runner, bi_host, BI_PLUGINS), sr.BI_USERS, frozenset(passwords),
+                           create=args.create_bi, rotate=frozenset(args.rotate_bi))
+        for sql, operation in render_bi_plan(bi, bi_host, None if args.dry_run else passwords):
+            if args.dry_run:
+                print(f"would run: {sql}")
+            else:
+                runner.execute(sql, operation)
     except sr.StarRocksError as error:
         print(f"ERROR: StarRocks user reconcile failed: {error}", file=sys.stderr)
         return 1
@@ -345,12 +470,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"WARNING: StarRocks user {name} exists with an unmanaged login method; left unchanged.")
     for name in agents.conflicts:
         print(f"WARNING: StarRocks user {name}@{agent_host} exists without an OAuth2 login; no agent login for {name}.")
+    for name in bi.conflicts:
+        print(f"WARNING: StarRocks user {name}@{bi_host} exists without a native password login; left unchanged.")
+    rotated = {user.product for user in bi.rotate}
+    for product in sorted(set(args.rotate_bi) - rotated):
+        print(f"WARNING: no BI password of {product} was rotated (user or password file missing).")
     suffix = " (dry run; nothing changed)" if args.dry_run else ""
     print(
         f"StarRocks users reconciled{suffix}: {len(desired)} desired; created {[n for n, _ in plan.create]}; switched login {plan.switch}; "
         f"{len(plan.grant)} grant(s), {len(plan.revoke)} revoke(s); dropped {plan.drop}. "
         f"Agent logins ({agent_host}): created {[n for n, _ in agents.create]}; "
-        f"{len(agents.grant)} grant(s), {len(agents.revoke)} revoke(s); dropped {agents.drop}."
+        f"{len(agents.grant)} grant(s), {len(agents.revoke)} revoke(s); dropped {agents.drop}. "
+        f"BI users ({bi_host}): created {[u.name for u in bi.create]}; rotated {[u.name for u in bi.rotate]}; "
+        f"{len(bi.grant)} grant(s), {len(bi.revoke)} revoke(s); dropped {bi.drop}; not created {bi.waiting}."
     )
     return 0
 

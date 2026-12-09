@@ -14,7 +14,10 @@ MODEL = sr.build_model([DEFAULT, SALES])
 def test_every_product_group_maps_to_its_role_and_platform_admin_is_kept():
     assert MODEL.group_roles["role-sales-analyst"] == "role_sales_analyst"
     assert MODEL.group_roles["role-platform-admin"] == "role_platform_admin"
-    assert MODEL.managed_roles[-1] == "role_platform_admin" and len(MODEL.managed_roles) == 9
+    people = [role for role in MODEL.managed_roles if not role.startswith("bi_")]
+    assert people[-1] == "role_platform_admin" and len(people) == 9
+    # Metabase's roles (BR-10): one per product for prod and uat.
+    assert [role for role in MODEL.managed_roles if role.startswith("bi_")] == ["bi_default_prod", "bi_default_uat", "bi_sales_prod", "bi_sales_uat"]
     assert set(MODEL.mv_databases) == {"default_lh", "default_lhuat", "default_lhdev", "sales_lh", "sales_lhuat", "sales_lhdev"}
 
 

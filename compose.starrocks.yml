@@ -47,7 +47,9 @@ services:
     # airflow-postgres for the catalogs polaris_audit and airflow_audit.
     # starrocks-agent: the LibreChat agent's StarRocks MCP server connects from this subnet,
     # where each person has an OAuth2 login ('<name>'@'<subnet pattern>').
-    networks: [core, data-access, starrocks, polaris-audit, airflow-audit, starrocks-agent]
+    # starrocks-bi: Metabase connects from this subnet with its service users
+    # ('srv-<product>-bi[-uat]'@'<subnet pattern>').
+    networks: [core, data-access, starrocks, polaris-audit, airflow-audit, starrocks-agent, starrocks-bi]
     mem_limit: ${STARROCKS_FE_MEMORY_LIMIT:-3g}
     healthcheck:
       <<: *starrocks-health
@@ -90,6 +92,15 @@ networks:
     ipam:
       config:
         - subnet: ${STARROCKS_AGENT_SUBNET:-10.250.250.0/24}
+  # Metabase and the FE only. Metabase's StarRocks users are host-scoped to this subnet;
+  # keep STARROCKS_BI_SUBNET a /8, /16 or /24 that doesn't overlap STARROCKS_AGENT_SUBNET.
+  starrocks-bi:
+    name: lakehouse-local_starrocks-bi
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${STARROCKS_BI_SUBNET:-10.250.251.0/24}
 
 volumes:
   starrocks-fe-meta:
