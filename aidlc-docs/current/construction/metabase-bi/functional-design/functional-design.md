@@ -15,7 +15,7 @@ Rules marked *(trial)* depend on Code Generation step 1 and are confirmed or cor
 | `Product` | name, namespace (`<ns>`), environments, access levels per role and environment (`none`, `read`, `write`, `manage`), repo (uat and prod branches) | `data_products.py` |
 | `Environment` | `prod` (catalog `lakehouse`, database `<ns>`) or `uat` (catalog `lakehouse_uat`, database `<ns>uat`) | product file |
 | `Connection` | product, environment, Metabase database ID, name `<product> (<env>)`, BI user | bootstrap |
-| `BiUser` | `srv-<product>-bi` (prod) or `srv-<product>-bi-uat`, host `<bi subnet pattern>`, role `bi-<product>-<env>`, password file | C3 |
+| `BiUser` | `srv-<product>-bi` (prod) or `srv-<product>-bi-uat`, host `<bi subnet pattern>`, role `bi_<product>_<env>`, password file | C3 |
 | `ManagedGroup` | name `<product>-<role>`, set of connections it may query | `access.derive()` |
 | `Member` | Metabase user ID, email, Keycloak groups | Metabase and Keycloak |
 | `ModelSet` | per product and environment: validated Ossie models after the environment rewrite, plus the errors of invalid files | `semantic_models_mcp` |
@@ -127,8 +127,8 @@ Rules marked *(trial)* depend on Code Generation step 1 and are confirmed or cor
    - name = `display_name`, description = `description`.
 
    Card type `metric` works in OSS with legacy MBQL; every BR-6 pattern ran and matched its SQL (trial M-8).
-2. Identity: `SyncState` maps the metric key to the card ID. A card that has disappeared is recreated. A card the state doesn't know is never touched.
-3. A metric removed from the model has its card archived. If a model file fails validation, its metrics are kept (not archived) until it is valid again, so a broken commit doesn't wipe dashboards.
+2. Identity: `SyncState` maps the metric key to the card ID and a fingerprint of the card body last sent; a card is updated when the fingerprint changes (Metabase may normalise the stored query, so its own copy isn't compared). A card that has disappeared is recreated. A card the state doesn't know is never touched.
+3. A metric removed from the model has its card archived. If any model file of the connection's branch fails validation, or the copy couldn't be refreshed, no card of that connection is archived until it is valid again, so a broken commit doesn't wipe dashboards.
 
 ### BR-8 Sync planning and apply (`planner`, pure; `apply`)
 1. For each connection: desired (tables, fields, metrics, groups, permissions, memberships) against current (read from the API) gives actions, each tagged `create`, `update`, `archive` or `skip(reason)`.
@@ -136,7 +136,7 @@ Rules marked *(trial)* depend on Code Generation step 1 and are confirmed or cor
    - fields: in the model;
    - metrics: known to `SyncState`;
    - groups: derived names;
-   - collections: those created by the sync and recorded in `SyncState`.
+   - collections: those created by the sync and recorded in `SyncState`; when the state is lost, a collection with the same name and parent is adopted rather than duplicated.
 
    Unmanaged objects never produce actions. *(PBT-03 invariant)*
 3. **Idempotence**: applying the planned actions to the current state and planning again gives no actions. *(PBT-04, advisory)*
@@ -161,11 +161,11 @@ Rules marked *(trial)* depend on Code Generation step 1 and are confirmed or cor
 3. `metabase-status` prints the services, the last cycle's time and result, the counts, and the first skips and errors. It never prints secrets.
 
 ### BR-10 StarRocks BI users (reconciler)
-1. Roles `bi-<product>-<env>` (from `bootstrap-starrocks.py`, like the product roles):
+1. Roles `bi_<product>_<env>` (from `bootstrap-starrocks.py`, like the product roles):
    - `USAGE` on the environment's catalog;
    - `SELECT` on `ALL TABLES IN DATABASE <db>`;
    - the `information_schema` grant the product roles use (`METADATA_DATABASE`).
-2. Users `'srv-<product>-bi[-uat]'@'<pattern of STARROCKS_BI_SUBNET>'`, identified by a native password (`mysql_native_password`), with default role `bi-<product>-<env>` and no other role.
+2. Users `'srv-<product>-bi[-uat]'@'<pattern of STARROCKS_BI_SUBNET>'`, identified by a native password (`mysql_native_password`), with default role `bi_<product>_<env>` and no other role.
 3. **Plan**:
    - create when the password file exists and the user doesn't;
    - re-grant when the role set differs;
@@ -173,14 +173,14 @@ Rules marked *(trial)* depend on Code Generation step 1 and are confirmed or cor
    - never change the password except through `--rotate-bi <product>`, which uses the file;
    - never touch people or agent logins.
 4. A user on the BI host with another plugin is a conflict and is reported, not changed (as agent logins).
-5. The scheduled reconciler (no password files) keeps roles and grants and creates nothing. Only `start-metabase` creates BI users.
+5. The scheduled reconciler (no password files, no `--create-bi`) keeps roles and grants and creates nothing. Only `start-metabase` (`--create-bi`) creates BI users. The SQL carries the `mysql_native_password` hash (`IDENTIFIED BY PASSWORD`), never the password.
 6. `STARROCKS_BI_SUBNET` must be a /8, /16 or /24, and must not overlap `STARROCKS_AGENT_SUBNET`. A bad value is refused before any change.
 
 ### BR-11 Bootstrap (`bootstrap-metabase.py`)
 1. **Setup**: if `GET /api/session/properties` shows `has-user-setup: false`, run `POST /api/setup` with the break-glass admin (`metabase-admin@lakehouse.local`, password from the file) and the site name "Lakehouse". Analytics are off.
 2. **LDAP** (`PUT /api/ldap/settings`, trial M-11): `ldap-host` `ldap`, `ldap-port` 636, `ldap-security` `ssl`, `ldap-bind-dn` `cn=metabase,ou=services,dc=lakehouse,dc=local`, `ldap-password` from the file, `ldap-user-base` `ou=people,dc=lakehouse,dc=local`, `ldap-user-filter` `(&(objectClass=inetOrgPerson)(|(uid={login})(mail={login})))`, attributes `mail`, `givenName`, `sn`, `ldap-group-sync` false, `ldap-enabled` true. The CA is trusted through the JVM truststore built at container start.
 3. **Password sign-in** stays on: turning it off is a paid feature (trial M-13). Only the break-glass admin has a local password; LDAP users have none, and no mail is configured, so there is no reset path. Documented as a limitation.
-4. **API key**: if `.runtime/credentials/metabase-api-key` is missing or rejected, create the key "lakehouse-sync" in the admin group and write the file (0600). It is never printed.
+4. **API key**: if `.runtime/credentials/metabase-api-key` is missing or rejected, create the key "lakehouse-sync" in the admin group (or regenerate it when it exists) and write the file (0600). It is never printed.
 5. **Connections**: create or update `<product> (<env>)` with:
    - engine `starrocks`;
    - host `starrocks-fe`, port 9030;
@@ -190,7 +190,8 @@ Rules marked *(trial)* depend on Code Generation step 1 and are confirmed or cor
    - `schema-filters-type: inclusion`, `schema-filters-patterns: <db>`: the driver's `dbname` alone doesn't limit the sync, which otherwise lists other products' table names (trial M-5).
 
    Schema sync and fingerprinting stay at Metabase's defaults, except daily scans. A connection for a product that no longer exists is reported, not deleted (its saved questions would be lost).
-6. "All Users" permissions per BR-2.1 are applied at once, so no window grants the default.
+6. "All Users" permissions per BR-2.1 (no queries on managed connections) and BR-2.2 (no access to the root collection) are applied at once, so no window grants the default.
+8. **Passwords**: a connection update sends Metabase's masked value, which keeps the stored password; `--rotate-bi` sends the passwords from the files (after `reconcile-starrocks-users.py --rotate-bi`). `--force-ldap` sends the LDAP settings and bind password again.
 7. **Idempotent**: a second run changes nothing and prints "unchanged".
 
 ### BR-12 Secrets and logs

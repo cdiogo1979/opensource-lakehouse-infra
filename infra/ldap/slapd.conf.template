@@ -35,6 +35,13 @@ access to attrs=userPassword
   by self write
   by anonymous auth
   by * none
+# Metabase (cn=metabase) finds a person by uid or mail before binding as them: it reads
+# these attributes in ou=people and nothing else (no passwords beyond anonymous auth).
+access to dn.subtree="ou=people,dc=lakehouse,dc=local" attrs=entry,objectClass,uid,mail,cn,givenName,sn
+  by dn.exact="cn=keycloak,ou=services,dc=lakehouse,dc=local" write
+  by dn.exact="cn=metabase,ou=services,dc=lakehouse,dc=local" read
+  by self read
+  by * none
 access to dn.subtree="ou=people,dc=lakehouse,dc=local"
   by dn.exact="cn=keycloak,ou=services,dc=lakehouse,dc=local" write
   by self read

@@ -83,7 +83,7 @@ A long-running Python service, one cycle at start and then every `METABASE_SYNC_
 - **Ownership markers**: managed metrics carry a marker in their description (for example a trailing `[managed by lakehouse]`) or in a collection the sync owns, per the trial. Managed groups are exactly the derived names. Managed field metadata is tracked in a state table in the sync's volume, keyed by field ID with a hash of the last applied value, so the sync recognises hand edits on fields it never managed.
 
 ### C3: StarRocks BI identities (`infra/starrocks/`)
-- **Roles**: `bootstrap-starrocks.py` manages one role per product and environment, `bi-<product>-<env>` (prod, uat). Its grants:
+- **Roles**: `bootstrap-starrocks.py` manages one role per product and environment, `bi_<product>_<env>` (prod, uat). Its grants:
   - `USAGE` on the environment's catalog;
   - `SELECT` on `ALL TABLES IN DATABASE <namespace>`;
   - the `information_schema` grant needed to sync (as the existing `METADATA_DATABASE` grant).
@@ -93,14 +93,15 @@ A long-running Python service, one cycle at start and then every `METABASE_SYNC_
   - These users are a third plan, beside the people (LDAP) and the agent logins (OAuth2), and kept out of both.
   - They are created only when the password file exists (`--bi` or detection of `.runtime/credentials/starrocks-bi-*`). The scheduled cycle only keeps their grants and never drops them for lacking a file.
   - They are dropped when their product is removed.
-- **Subnet**: `STARROCKS_BI_SUBNET` (a /8, /16 or /24), validated by `agent_host_pattern`, which is reused.
+- **Subnet**: `STARROCKS_BI_SUBNET` (a /8, /16 or /24), validated by `subnet_host_pattern` (shared with the agent subnet) and refused when it overlaps `STARROCKS_AGENT_SUBNET` (`bi_host_pattern`).
 
 ### C4: Host scripts
 - **`scripts/setup/prepare-metabase.py`**: creates once, in `.runtime/credentials/` (0600):
   - `metabase-encryption-key`, `metabase-db-password`, `metabase-admin-password`;
-  - `starrocks-bi-<product>[-uat]-password` for each product with a namespace;
-  - `metabase-ldap-bind-password`;
+  - `starrocks-<product>-bi[-uat]-password` for each product with a namespace;
   - `metabase-sync-client-secret`.
+
+  The LDAP bind password `ldap-metabase-password` is made by the core `prepare-runtime.py` (like `ldap-keycloak-password`), because the LDAP service mounts it whether or not Metabase runs; `prepare-metabase.py` only reads it.
 
   It stages the container mounts and writes `.runtime/container-mounts/metabase.env` (0600). It never prints values.
 - **`infra/metabase/bootstrap-metabase.py`**: idempotent, run from the host against `127.0.0.1:${METABASE_HOST_PORT}`:
@@ -114,16 +115,16 @@ A long-running Python service, one cycle at start and then every `METABASE_SYNC_
     1. checks that StarRocks is enabled and the FE, LDAP and Keycloak are healthy;
     2. runs `prepare-runtime.py` and `prepare-metabase.py`;
     3. bootstraps the realm (the `metabase-sync` client) and LDAP (the `cn=metabase` bind);
-    4. runs `bootstrap-starrocks.py --runtime-only` (the BI roles) and `reconcile-starrocks-users.py` (the BI users);
+    4. runs `bootstrap-starrocks.py --skip-smoke` (the BI roles, with every product's roles and grants; `--runtime-only` manages no roles) and `reconcile-starrocks-users.py --create-bi` (the BI users);
     5. `up --build -d metabase metabase-db`, then waits for health;
     6. runs `bootstrap-metabase.py`;
-    7. starts `metabase-sync` and waits for its first cycle.
-  - `stop-metabase`, `metabase-status` (services, last sync time and result, counts of applied and skipped items).
+    7. runs the first sync cycle in the foreground (`run --rm metabase-sync python -m metabase_sync --once`), then starts `metabase-sync`.
+  - `stop-metabase`, `metabase-status [--sync-now]` (services, last sync time and result, counts of applied and skipped items; the state is read from the sync's volume by a throwaway container, formatted by `scripts/operations/metabase-sync-status.py`).
   - `stop` stops the module before StarRocks and LDAP. `reset` removes its volumes, networks and secrets.
 
 ### C5: Identity additions (`infra/keycloak/`, `infra/ldap/`)
 - **Keycloak**: a confidential client `metabase-sync` with a service account holding `realm-management` roles `view-users` and `query-groups` only. It is added to `realm-contract.json` and created by `bootstrap-realm.py --metabase-sync-secret-file`, and is narrower than the reconcilers' `admin`.
-- **LDAP**: a service entry `cn=metabase,ou=services`, seeded by the entrypoint with a generated password.
+- **LDAP**: a service entry `cn=metabase,ou=services`, seeded by the entrypoint (and added to directories seeded before it) with the password from `ldap-metabase-password`, refreshed at every start.
   - Access: read on `ou=people` (`uid`, `mail`, `cn`, `givenName`, `sn`), no access to `userPassword` beyond the existing anonymous `auth`, and nothing else.
   - Metabase uses it to find the person before binding as them.
 

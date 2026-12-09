@@ -62,8 +62,10 @@ def test_realm_bootstrap_is_create_only_and_retires_the_old_writer_and_owner_log
     source = (ROOT / "infra/keycloak/bootstrap-realm.py").read_text(encoding="utf-8")
     assert "write-service-account" not in source
     assert "platform-admin-password" not in source and "ensure_owner_user" not in source
-    # The StarRocks service account joins each product's writer group in keycloak_products.
-    assert "service-account-user" not in source
+    # The StarRocks service account joins each product's writer group in keycloak_products;
+    # the only service-account lookup here grants metabase-sync its read roles (C5).
+    grant = source[source.index("def grant_service_account_roles"):source.index("def add_user_to_group")]
+    assert "service-account-user" in grant and "service-account-user" not in source.replace(grant, "")
 
     class ExistingUserAPI:
         def __init__(self):

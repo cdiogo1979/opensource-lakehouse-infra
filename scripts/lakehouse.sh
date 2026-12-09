@@ -16,6 +16,7 @@ SERVICES=(keycloak-db polaris-db rustfs ldap keycloak polaris)
 STARROCKS_SERVICES=(starrocks-fe starrocks-be)
 AIRFLOW_SERVICES=(airflow-postgres airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-token-broker airflow-log-cleanup)
 LIBRECHAT_SERVICES=(librechat-mongodb semantic-models-mcp starrocks-mcp librechat)
+METABASE_SERVICES=(metabase-db metabase metabase-sync)
 
 if [[ -f .env ]]; then
   while IFS='=' read -r key value; do
@@ -24,6 +25,7 @@ if [[ -f .env ]]; then
     if [[ "$key" == JENKINS_ENABLED && -z "${JENKINS_ENABLED:-}" ]]; then JENKINS_ENABLED="$value"; fi
     if [[ "$key" == STARROCKS_ENABLED && -z "${STARROCKS_ENABLED:-}" ]]; then STARROCKS_ENABLED="$value"; fi
     if [[ "$key" == LIBRECHAT_HOST_PORT && -z "${LIBRECHAT_HOST_PORT:-}" ]]; then LIBRECHAT_HOST_PORT="$value"; fi
+    if [[ "$key" == METABASE_HOST_PORT && -z "${METABASE_HOST_PORT:-}" ]]; then METABASE_HOST_PORT="$value"; fi
   done < .env
 fi
 JUPYTERHUB_HOST_PORT="${JUPYTERHUB_HOST_PORT:-8000}"
@@ -43,12 +45,14 @@ COMPOSE=(docker compose -f compose.core.yml ${MODULE_FILES[@]+"${MODULE_FILES[@]
 AIRFLOW_COMPOSE=("${COMPOSE[@]}" -f compose.airflow.yml --profile airflow)
 # The LibreChat data agent needs StarRocks: its file is only used with compose.starrocks.yml.
 LIBRECHAT_COMPOSE=("${COMPOSE[@]}" -f compose.librechat.yml --profile librechat)
+# Metabase BI needs StarRocks too: its file is only used with compose.starrocks.yml.
+METABASE_COMPOSE=("${COMPOSE[@]}" -f compose.metabase.yml --profile metabase)
 # The scheduled reconciler (Keycloak groups to Polaris and StarRocks) is set up by the product
 # bootstrap; once it exists, start and stop manage it with the rest of the stack.
 RECONCILER_COMPOSE=(docker compose -f compose.core.yml --profile scheduled-reconciliation)
 reconciler_exists() { docker inspect lakehouse-local-polaris-group-reconciler-1 >/dev/null 2>&1; }
 
-usage() { echo "Usage: scripts/lakehouse.sh {start|status|stop|start-airflow|airflow-status|stop-airflow|start-librechat|librechat-status|stop-librechat|reconcile-starrocks [--dry-run]|rotate-checkpoint-keys [--product FILE]|rotate-lineage-keys [--product FILE]|reset [--yes|--dry-run]}" >&2; }
+usage() { echo "Usage: scripts/lakehouse.sh {start|status|stop|start-airflow|airflow-status|stop-airflow|start-librechat|librechat-status|stop-librechat|start-metabase|metabase-status [--sync-now]|stop-metabase|reconcile-starrocks [--dry-run]|rotate-checkpoint-keys [--product FILE]|rotate-lineage-keys [--product FILE]|reset [--yes|--dry-run]}" >&2; }
 
 # The staged checkpoint keys are bind-mounted into the Hub and the Airflow scheduler; create the
 # folder first so Docker never creates it, and say which buckets still lack a key.
@@ -442,6 +446,96 @@ stop_librechat() {
   "${LIBRECHAT_COMPOSE[@]}" stop "${LIBRECHAT_SERVICES[@]}"
 }
 
+metabase_service_state() {
+  local service="$1" container
+  container="$("${METABASE_COMPOSE[@]}" ps -q "$service" 2>/dev/null)"
+  if [[ -z "$container" ]]; then echo stopped; return; fi
+  docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container" 2>/dev/null || echo unavailable
+}
+
+show_metabase_status() {
+  local service state
+  for service in ldap keycloak starrocks-fe "${METABASE_SERVICES[@]}"; do
+    case "$service" in
+      ldap|keycloak|starrocks-fe) state="$(service_state "$service")" ;;
+      *) state="$(metabase_service_state "$service")" ;;
+    esac
+    printf '%-24s %s\n' "$service" "$state"
+  done
+  # The sync's last cycle (state.json in its volume), read without starting the service.
+  if docker volume inspect lakehouse-local_metabase-models-cache >/dev/null 2>&1; then
+    docker run --rm --network none -v lakehouse-local_metabase-models-cache:/state:ro --entrypoint cat \
+      local/lakehouse-metabase-sync:1.0.0 /state/state.json 2>/dev/null | python3 scripts/operations/metabase-sync-status.py
+  else
+    echo "Metabase sync: no cycle has run yet."
+  fi
+}
+
+wait_for_metabase_services() {
+  local start=$SECONDS service state all_ready
+  while true; do
+    all_ready=true
+    for service in "$@"; do
+      state="$(metabase_service_state "$service")"
+      [[ "$state" == healthy ]] || all_ready=false
+    done
+    [[ "$all_ready" == true ]] && return 0
+    if (( SECONDS - start >= TIMEOUT_SECONDS )); then
+      echo "ERROR: Metabase readiness timed out after ${TIMEOUT_SECONDS}s." >&2
+      show_metabase_status >&2
+      return 1
+    fi
+    sleep 3
+  done
+}
+
+# Metabase BI (intent 20261209-metabase-bi): its own module, started and stopped on demand
+# on top of a running platform with StarRocks (application design C4).
+start_metabase() {
+  require_tools
+  if ! [[ "$TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: STARTUP_TIMEOUT_SECONDS must be a positive integer." >&2
+    return 2
+  fi
+  if [[ "$STARROCKS_ENABLED" != true ]]; then
+    echo "ERROR: Metabase queries StarRocks, which is disabled (STARROCKS_ENABLED=false)." >&2
+    return 2
+  fi
+  local state
+  for service in ldap keycloak starrocks-fe; do
+    state="$(service_state "$service")"
+    if [[ "$state" != healthy ]]; then
+      echo "ERROR: $service is $state; start the platform first (scripts/lakehouse.sh start)." >&2
+      return 2
+    fi
+  done
+  # Core secrets (the LDAP bind ldap-metabase-password among them), then the module's own.
+  python3 scripts/setup/prepare-runtime.py
+  python3 scripts/setup/prepare-metabase.py || return 2
+  # LDAP seeds cn=metabase and joins metabase-identity with Keycloak; the FE joins starrocks-bi.
+  # Compose recreates them only when their configuration changed.
+  "${COMPOSE[@]}" up -d ldap keycloak starrocks-fe
+  wait_for_services ldap keycloak starrocks-fe
+  python3 infra/keycloak/bootstrap-realm.py \
+    --metabase-sync-secret-file .runtime/credentials/metabase-sync-client-secret
+  # The BI roles (with every product's roles and grants), then the BI users from their password files.
+  python3 infra/starrocks/bootstrap-starrocks.py --skip-smoke
+  python3 infra/starrocks/reconcile-starrocks-users.py --create-bi
+  "${METABASE_COMPOSE[@]}" up --build -d metabase-db metabase
+  wait_for_metabase_services metabase-db metabase
+  python3 infra/metabase/bootstrap-metabase.py
+  # The first sync cycle in the foreground, so its result shows here; then the service.
+  "${METABASE_COMPOSE[@]}" build metabase-sync
+  "${METABASE_COMPOSE[@]}" run --rm --no-deps metabase-sync python -m metabase_sync --once \
+    || echo "WARNING: the first Metabase sync cycle was not clean; see scripts/lakehouse.sh metabase-status." >&2
+  "${METABASE_COMPOSE[@]}" up -d --no-deps metabase-sync
+  echo "Metabase is ready at http://127.0.0.1:${METABASE_HOST_PORT:-3000}: sign in with your LDAP username (or email) and password."
+}
+
+stop_metabase() {
+  "${METABASE_COMPOSE[@]}" stop metabase-sync metabase metabase-db
+}
+
 case "${1:-}" in
   start) start_stack ;;
   reset) require_tools; python3 scripts/operations/reset-lakehouse.py "${@:2}" ;;
@@ -456,6 +550,21 @@ case "${1:-}" in
     require_tools
     stop_librechat
     echo "LibreChat and its MCP servers stopped; conversations (volume librechat-mongodb) and model copies were preserved."
+    ;;
+  start-metabase) start_metabase ;;
+  metabase-status)
+    require_tools
+    if [[ "${2:-}" == --sync-now ]]; then
+      "${METABASE_COMPOSE[@]}" exec -T metabase-sync python -m metabase_sync --once || true
+    elif [[ -n "${2:-}" ]]; then
+      usage; exit 2
+    fi
+    show_metabase_status
+    ;;
+  stop-metabase)
+    require_tools
+    stop_metabase
+    echo "Metabase and its sync stopped; its database (volume metabase-db-data) and model copies were preserved."
     ;;
   airflow-status)
     require_tools
@@ -481,8 +590,8 @@ case "${1:-}" in
     fi
     # First, so it doesn't run its cycle against services that are stopping.
     if reconciler_exists; then "${RECONCILER_COMPOSE[@]}" stop polaris-group-reconciler; fi
-    # The LibreChat module uses StarRocks and Keycloak: stop it before them.
-    if [[ "$STARROCKS_ENABLED" == true ]]; then stop_librechat; fi
+    # The LibreChat and Metabase modules use StarRocks, Keycloak and LDAP: stop them before those.
+    if [[ "$STARROCKS_ENABLED" == true ]]; then stop_librechat; stop_metabase; fi
     if [[ "$STARROCKS_ENABLED" == true ]]; then "${COMPOSE[@]}" stop starrocks-be starrocks-fe; fi
     if [[ "$JENKINS_ENABLED" == true ]]; then "${COMPOSE[@]}" stop jenkins; fi
     if [[ "$JUPYTER_ENABLED" == true ]]; then "${COMPOSE[@]}" stop jupyterhub; fi

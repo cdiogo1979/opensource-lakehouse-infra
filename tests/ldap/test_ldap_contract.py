@@ -34,6 +34,26 @@ def test_ldaps_only_argon2_and_least_privilege_acls():
     assert "TLSProtocolMin 3.3" in TEMPLATE
 
 
+def test_metabase_reads_only_lookup_attributes_of_people():
+    clause = TEMPLATE[TEMPLATE.index('access to dn.subtree="ou=people,dc=lakehouse,dc=local" attrs='):]
+    clause = clause[:clause.index("\naccess to ", 1)]
+    assert "attrs=entry,objectClass,uid,mail,cn,givenName,sn\n" in clause and "userPassword" not in clause
+    assert 'by dn.exact="cn=metabase,ou=services,dc=lakehouse,dc=local" read' in clause
+    assert 'by dn.exact="cn=keycloak,ou=services,dc=lakehouse,dc=local" write' in clause and "by self read" in clause
+    # The specific clause comes first (the first matching clause wins), and Metabase appears nowhere else.
+    assert TEMPLATE.index("attrs=entry,objectClass") < TEMPLATE.index('access to dn.subtree="ou=people,dc=lakehouse,dc=local"\n')
+    assert TEMPLATE.count("cn=metabase,ou=services") == 1
+
+
+def test_metabase_bind_entry_is_seeded_and_refreshed_from_its_file():
+    assert "secret /run/secrets/ldap_metabase_password" in ENTRYPOINT and 'metabase_hash=$(hash_file "$work/metabase")' in ENTRYPOINT
+    assert ENTRYPOINT.count("dn: cn=metabase,ou=services,$SUFFIX") == 4  # seed, the existence check, refresh, add to an older directory
+    assert "changetype: add" in ENTRYPOINT and 'slapmodify -f "$CONF" -l "$work/metabase.ldif"' in ENTRYPOINT
+    assert "ldap-metabase-password:/run/secrets/ldap_metabase_password:ro" in LDAP_SERVICE
+    runtime = (ROOT / "scripts/setup/prepare-runtime.py").read_text()
+    assert 'read_or_create("ldap-metabase-password", secrets.token_hex(24))' in runtime and '        "ldap-metabase-password",\n' in runtime
+
+
 def test_secrets_come_from_files_and_are_never_arguments():
     assert "slappasswd -o module-load=argon2.so -h '{ARGON2}' -T" in ENTRYPOINT
     assert " -s " not in ENTRYPOINT and " -w " not in ENTRYPOINT

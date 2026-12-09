@@ -75,3 +75,67 @@ The complete audit history through intent `20261208-librechat-semantic-agent` is
 **Email**: cdiogo@gmail.com
 
 ---
+
+## Code Generation step 3: StarRocks BI identities
+**Timestamp**: 2026-12-09T15:10:00Z
+**User Input**: (none; executing the approved plan)
+**AI Response**: "Step 3 done: starrocks_common.py (BiUser, BI_ENVIRONMENTS prod/uat, bi roles in the model and managed roles, subnet_host_pattern, bi_host with overlap refusal); reconcile-starrocks-users.py (plan_bi_users, render_bi_plan with the native password hash, --create-bi, --rotate-bi, --credentials-dir); compose.starrocks.yml network starrocks-bi; .env.example STARROCKS_BI_SUBNET. Design change synced (DOC-01): BI roles are bi_<product>_<env> with underscores, like the product roles. Tests: tests/starrocks, polaris, librechat, operations 326 passed."
+**Context**: CONSTRUCTION - Code Generation, Part 2.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+## Code Generation step 4: identity additions
+**Timestamp**: 2026-12-09T15:40:00Z
+**User Input**: (none; executing the approved plan)
+**AI Response**: "Step 4 done: bootstrap-realm.py client metabase-sync (client credentials only, service account with realm-management view-users and query-groups, created with --metabase-sync-secret-file) and realm-contract.json entry; LDAP cn=metabase seeded and refreshed by the entrypoint from ldap-metabase-password (made by prepare-runtime.py, like ldap-keycloak-password), ACL read on lookup attributes of ou=people only; compose.core.yml network metabase-identity joined by ldap and keycloak. Design synced (DOC-01): the bind password moved from prepare-metabase.py to prepare-runtime.py. Host suite (without in-image JupyterHub tests): 988 passed, 6 skipped."
+**Context**: CONSTRUCTION - Code Generation, Part 2.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+## Code Generation step 5: Metabase image and module
+**Timestamp**: 2026-12-09T16:20:00Z
+**User Input**: (none; executing the approved plan)
+**AI Response**: "Step 5 done: infra/metabase/Dockerfile (pinned v0.65.6 digest, apk upgrade, vendored driver checked against SHA256SUMS), lakehouse-entrypoint.sh (truststore of the JRE CAs plus the StarRocks and LDAP CAs, then the image's run_metabase.sh), plugins/ (jar, SHA256SUMS, README), compose.metabase.yml (metabase, metabase-db, metabase-sync; profile metabase; limits 1800m/256m/192m; loopback port), scripts/setup/prepare-metabase.py, .env.example METABASE_HOST_PORT. Compose config validated. Container DNS failed in Docker (host resolved), so apk upgrade could not run; the image without that line built and the wrapper was verified (both CAs imported). Design synced: BI password files are starrocks-<product>-bi[-uat]-password. tests/metabase: 13 passed."
+**Context**: CONSTRUCTION - Code Generation, Part 2.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+## Code Generation step 6: bootstrap
+**Timestamp**: 2026-12-09T16:50:00Z
+**User Input**: (none; executing the approved plan)
+**AI Response**: "Step 6 done: infra/metabase/bootstrap-metabase.py (setup, break-glass login, LDAP settings, API key create or regenerate written 0600 and staged, one connection per BI user with verified TLS and the schema inclusion filter, All Users closed on data and the root collection; removed products' connections reported; errors name the operation and HTTP status only). BR-11 synced (regenerate, --rotate-bi, --force-ldap, root collection). tests/metabase: 21 passed."
+**Context**: CONSTRUCTION - Code Generation, Part 2.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+## Code Generation steps 7 and 8: sync and its tests
+**Timestamp**: 2026-12-09T18:10:00Z
+**User Input**: (none; executing the approved plan)
+**AI Response**: "Steps 7-8 done: infra/metabase/sync (package metabase_sync: config, metabase_api, keycloak_groups, access, mapping, metric_compiler, membership, planner, apply, cycle, __main__; Dockerfile with Dockerfile.dockerignore; requirements PyYAML only). All 92 tpch and audit metrics compile and round-trip. tests/metabase_sync (PBT for access, compiler, membership, planner; end-to-end cycle against a fake Metabase and a file:// repo: second cycle makes no writes) and scripts/verify/metabase-sync-tests.sh: 134 passed on the host and in the image. Design synced (DOC-01): collection adoption by name and parent, card fingerprints, no archiving while any model file of the connection is invalid. The full Metabase image built with the real Dockerfile once container DNS was bypassed for the Alpine CDN (Docker's resolver failed AAAA lookups; the host and Debian images were fine)."
+**Context**: CONSTRUCTION - Code Generation, Part 2.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+## Code Generation steps 9 and 10: lakehouse.sh and contract tests
+**Timestamp**: 2026-12-09T18:50:00Z
+**User Input**: (none; executing the approved plan)
+**AI Response**: "Steps 9-10 done: lakehouse.sh start-metabase (C4 order), stop-metabase, metabase-status [--sync-now], stop stops the module before StarRocks, Keycloak and LDAP; reset-lakehouse.py covers the module's volumes and networks (secrets are under .runtime/credentials, already removed); the scan list picks up both images from Compose. Design synced (DOC-01): bootstrap-starrocks.py --skip-smoke (--runtime-only manages no roles), reconcile --create-bi, the first sync cycle in the foreground. Tests: tests/metabase contracts added, reset and scan-list tests updated. Host suite 1149 passed, 6 skipped, 1 pre-existing failure (Airflow PBT case collision on macOS)."
+**Context**: CONSTRUCTION - Code Generation, Part 2.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+## Code Generation steps 11 to 13: docs, knowledge and runs
+**Timestamp**: 2026-12-09T20:10:00Z
+**User Input**: (none; executing the approved plan)
+**AI Response**: "Steps 11-13 done. Docs: new docs/reference/metabase.md; README (components, quick start, references, limitations), components, security (diagram, identity, networks, secrets, supply chain, risk row), identity, scripts, limitations, vulnerability-alerts (thirteen built images; the LibreChat ones were missing), data-products, operations, starrocks (BI users), and the analyst, developer, owner and admin journeys. Knowledge: application-design.md, new functional-design/metabase-bi.md, starrocks-sql-access.md, lakehouse-product-access.md, librechat-data-agent.md. Runs: host 1149 passed, 6 skipped, 1 pre-existing failure (Airflow PBT case collision on macOS); metabase-sync 134 and semantic-models-mcp 49 passed in their images; docs links clean; list-images --check flags only rustfs/rustfs:1.0.4 (pinned by version, pre-existing)."
+**Context**: CONSTRUCTION - Code Generation, Part 2; presenting the Code Generation gate.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+## Code Generation gate: approval
+**Timestamp**: 2026-12-09T20:20:00Z
+**User Input**: "approve and continue"
+**AI Response**: "Code Generation approved; starting Build and Test."
+**Context**: CONSTRUCTION - Code Generation gate.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com

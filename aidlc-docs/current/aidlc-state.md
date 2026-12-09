@@ -4,7 +4,7 @@
 - Project Type: Brownfield
 - Start Date: 2026-12-09T08:33:23Z
 - Lifecycle Phase: CONSTRUCTION
-- Current Stage: CONSTRUCTION - Code Generation
+- Current Stage: CONSTRUCTION - Build and Test
 - Intent: Metabase as the platform's BI tool, querying StarRocks directly, with each product's semantic model (the Apache Ossie files in the product repositories, as used by the LibreChat agent) pushed into Metabase by the platform, per environment.
 - Intent ID: 20261209-metabase-bi
 - Previous Intent: aidlc-docs/archive/20261208-librechat-semantic-agent (closed)
@@ -33,7 +33,7 @@
 ### CONSTRUCTION PHASE
 - [x] Functional Design (`construction/metabase-bi/functional-design/functional-design.md`), approved 2026-12-09
 - [x] NFR Requirements, NFR Design, Infrastructure Design: SKIP (per execution plan)
-- [ ] Code Generation (`construction/plans/metabase-bi-code-generation-plan.md`), plan awaiting approval
+- [x] Code Generation (`construction/plans/metabase-bi-code-generation-plan.md`), approved 2026-12-09
 - [ ] Build and Test
 ### DEPLOY PHASE
 - [ ] Deploy handoff
@@ -49,7 +49,7 @@
 <!-- intent-lifecycle:start -->
 ```json
 {
-  "current_stage": "CONSTRUCTION - Code Generation",
+  "current_stage": "CONSTRUCTION - Build and Test",
   "intent_id": "20261209-metabase-bi",
   "name": "Metabase BI",
   "previous_intent": "aidlc-docs/archive/20261208-librechat-semantic-agent",

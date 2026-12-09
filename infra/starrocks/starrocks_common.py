@@ -7,6 +7,7 @@ secret, and grant details stay out of terminal output and process arguments.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import subprocess
@@ -67,6 +68,46 @@ class Model:
     # Roles that read each audit catalog, by catalog name (platform_sources.<catalog>: read):
     # polaris_audit, airflow_audit (audit_catalogs.SPECS).
     catalog_readers: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # Metabase's service users, one per product and BI environment (BR-10).
+    bi_users: tuple["BiUser", ...] = ()
+
+
+@dataclass(frozen=True)
+class BiUser:
+    """A Metabase connection's StarRocks login: one product, one environment, read only (BR-10)."""
+
+    name: str
+    product: str
+    environment: str
+    role: str
+    catalog: str
+    database: str
+
+    @property
+    def password_file(self) -> str:
+        return f"starrocks-{self.name.removeprefix('srv-')}-password"
+
+
+# Metabase connects to the prod and UAT copies of each product, never dev.
+BI_ENVIRONMENTS = ("prod", "uat")
+
+
+def bi_role(product: str, environment: str) -> str:
+    """bi_<product>_<env>: underscores, like the product roles."""
+    return f"bi_{product}_{environment}"
+
+
+def bi_user_name(product: str, environment: str) -> str:
+    return f"srv-{product}-bi" if environment == "prod" else f"srv-{product}-bi-{environment}"
+
+
+def bi_users_of(products: list) -> tuple[BiUser, ...]:
+    return tuple(
+        BiUser(bi_user_name(product.name, env.key), product.name, env.key, bi_role(product.name, env.key), env.catalog, env.namespace)
+        for product in products
+        for env in product.environments
+        if env.key in BI_ENVIRONMENTS
+    )
 
 
 PLATFORM_ADMIN_GROUP = data_products.PLATFORM_ADMIN_GROUP
@@ -106,6 +147,10 @@ def build_model(products: list) -> Model:
         scopes.append(RoleScope(PLATFORM_ADMIN_ROLE, catalog, None, "manage", "", "none"))
     for database in mv_databases:
         scopes.append(RoleScope(PLATFORM_ADMIN_ROLE, INTERNAL_CATALOG, None, "none", database, "manage"))
+    bi_users = bi_users_of(products)
+    # A BI role reads one environment's namespace and nothing else (no MVs: a connection
+    # sees one catalog, and the product's MVs live in the internal catalog).
+    scopes += [RoleScope(user.role, user.catalog, user.database, "read", "", "none") for user in bi_users]
     default = next((product for product in products if product.protected), None)
     audit_readers = tuple(
         data_products.starrocks_role(product.groups[role])
@@ -125,11 +170,12 @@ def build_model(products: list) -> Model:
     return Model(
         environments=environments_of(default) if default else (),
         group_roles=group_roles,
-        managed_roles=tuple(dict.fromkeys(group_roles.values())),
+        managed_roles=tuple(dict.fromkeys([*group_roles.values(), *(user.role for user in bi_users)])),
         scopes=tuple(scopes),
         mv_databases=mv_databases,
         audit_readers=audit_readers,
         catalog_readers=catalog_readers,
+        bi_users=bi_users,
     )
 
 
@@ -143,6 +189,7 @@ ENVIRONMENTS = MODEL.environments
 # Keycloak group -> StarRocks role (underscores).
 GROUP_ROLES = MODEL.group_roles
 MANAGED_ROLES = MODEL.managed_roles
+BI_USERS = MODEL.bi_users
 
 
 class StarRocksError(Exception):
@@ -187,6 +234,7 @@ def starrocks_enabled(env_file: Path = ROOT / ".env") -> bool:
 
 
 DEFAULT_AGENT_SUBNET = "10.250.250.0/24"
+DEFAULT_BI_SUBNET = "10.250.251.0/24"
 
 
 def env_setting(name: str, default: str, env_file: Path = ROOT / ".env") -> str:
@@ -200,25 +248,49 @@ def env_setting(name: str, default: str, env_file: Path = ROOT / ".env") -> str:
     return value or default
 
 
-def agent_host_pattern(subnet: str) -> str:
-    """The StarRocks host pattern of the LibreChat agent subnet: 10.250.250.0/24 -> 10.250.250.%.
+def subnet_host_pattern(subnet: str, setting: str = "STARROCKS_AGENT_SUBNET") -> str:
+    """The StarRocks host pattern of a subnet: 10.250.250.0/24 -> 10.250.250.%.
 
     Only /8, /16 and /24 map to a ``%`` pattern exactly, so other prefixes are refused.
+    ``setting`` names the variable in the error messages.
     """
     match = re.fullmatch(r"(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})/(\d{1,2})", subnet.strip())
     if not match or any(int(part) > 255 for part in match.groups()[:4]):
-        raise StarRocksError(f"STARROCKS_AGENT_SUBNET is not an IPv4 subnet: {subnet!r}")
+        raise StarRocksError(f"{setting} is not an IPv4 subnet: {subnet!r}")
     octets, prefix = [int(part) for part in match.groups()[:4]], int(match.group(5))
     if prefix not in (8, 16, 24):
-        raise StarRocksError("STARROCKS_AGENT_SUBNET must be a /8, /16 or /24 subnet")
+        raise StarRocksError(f"{setting} must be a /8, /16 or /24 subnet")
     kept = prefix // 8
     if any(octets[kept:]):
-        raise StarRocksError(f"STARROCKS_AGENT_SUBNET has host bits set: {subnet!r}")
+        raise StarRocksError(f"{setting} has host bits set: {subnet!r}")
     return ".".join(str(octet) for octet in octets[:kept]) + ".%"
+
+
+def agent_host_pattern(subnet: str) -> str:
+    """The host pattern of the LibreChat agent subnet."""
+    return subnet_host_pattern(subnet, "STARROCKS_AGENT_SUBNET")
 
 
 def agent_host() -> str:
     return agent_host_pattern(env_setting("STARROCKS_AGENT_SUBNET", DEFAULT_AGENT_SUBNET))
+
+
+def bi_host_pattern(bi_subnet: str, agent_subnet: str) -> str:
+    """The host pattern of the Metabase subnet, refused when it overlaps the agent subnet (BR-10.6).
+
+    Overlapping patterns would let one service's login match the other's host.
+    """
+    pattern = subnet_host_pattern(bi_subnet, "STARROCKS_BI_SUBNET")
+    agent = subnet_host_pattern(agent_subnet, "STARROCKS_AGENT_SUBNET")
+    if ipaddress.ip_network(bi_subnet.strip()).overlaps(ipaddress.ip_network(agent_subnet.strip())):
+        raise StarRocksError(f"STARROCKS_BI_SUBNET overlaps STARROCKS_AGENT_SUBNET ({pattern} and {agent})")
+    return pattern
+
+
+def bi_host() -> str:
+    return bi_host_pattern(
+        env_setting("STARROCKS_BI_SUBNET", DEFAULT_BI_SUBNET), env_setting("STARROCKS_AGENT_SUBNET", DEFAULT_AGENT_SUBNET)
+    )
 
 
 def read_secret(path: Path) -> str:

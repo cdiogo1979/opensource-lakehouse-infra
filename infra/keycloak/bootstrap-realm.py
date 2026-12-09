@@ -335,6 +335,10 @@ STARROCKS_DEFAULT_HTTP_PORT = 8030
 LIBRECHAT_CLIENT_ID = "librechat"
 LIBRECHAT_CALLBACK_PATH = "/oauth/openid/callback"
 LIBRECHAT_DEFAULT_PORT = 3080
+# Metabase sync (module compose.metabase.yml): a service account that reads users and
+# their groups to set Metabase memberships, and nothing else.
+METABASE_SYNC_CLIENT_ID = "metabase-sync"
+METABASE_SYNC_ROLES = ("view-users", "query-groups")
 
 
 def _is_starrocks_oauth2_port_change(current: list[str], desired: list[str]) -> bool:
@@ -722,6 +726,47 @@ def starrocks_service_client_configuration(secret: str) -> dict:
     }
 
 
+def metabase_sync_client_configuration(secret: str) -> dict:
+    """Client-credentials only: no browser flow, no password grant (C5)."""
+    return {
+        "clientId": METABASE_SYNC_CLIENT_ID,
+        "enabled": True,
+        "protocol": "openid-connect",
+        "publicClient": False,
+        "bearerOnly": False,
+        "standardFlowEnabled": False,
+        "directAccessGrantsEnabled": False,
+        "serviceAccountsEnabled": True,
+        "clientAuthenticatorType": "client-secret",
+        "attributes": {"access.token.lifespan": "300"},
+        "secret": secret,
+    }
+
+
+def grant_service_account_roles(api: KeycloakAdmin, client: dict, role_names: tuple[str, ...]) -> None:
+    """Give a client's service account exactly these realm-management roles (adds only; the
+    client is created here, so nothing else grants it roles)."""
+    management = find_client(api, REALM_MANAGEMENT_CLIENT_ID)
+    if management is None:
+        raise BootstrapError("The realm-management client is missing.")
+    status, account = api.request("GET", f"/admin/realms/{REALM}/clients/{client['id']}/service-account-user")
+    checked(status, (200,), "Service account lookup")
+    path = f"/admin/realms/{REALM}/users/{account['id']}/role-mappings/clients/{management['id']}"
+    status, current = api.request("GET", path)
+    checked(status, (200,), "Service account role lookup")
+    held = {item.get("name") for item in current or []}
+    missing = []
+    for name in role_names:
+        if name in held:
+            continue
+        status, role = api.request("GET", f"/admin/realms/{REALM}/clients/{management['id']}/roles/{name}")
+        checked(status, (200,), f"Realm-management role {name} lookup")
+        missing.append(role)
+    if missing:
+        status, _ = api.request("POST", path, missing)
+        checked(status, (204,), "Assign service account roles")
+
+
 def add_user_to_group(api: KeycloakAdmin, user_id: str, group: dict) -> None:
     status, memberships = api.request("GET", f"/admin/realms/{REALM}/users/{user_id}/groups")
     checked(status, (200,), "User group lookup")
@@ -744,6 +789,8 @@ def main() -> int:
     parser.add_argument("--starrocks-oauth2-secret-file", type=Path, default=Path(".runtime/credentials/starrocks-oauth2-client-secret"),
                         help="Client secret of starrocks-oauth2 (agent logins); used while StarRocks is enabled")
     parser.add_argument("--librechat-secret-file", type=Path, help="Protected LibreChat OIDC client secret; enables the librechat client")
+    parser.add_argument("--metabase-sync-secret-file", type=Path,
+                        help="Protected client secret of metabase-sync; enables the Metabase sync's service account")
     parser.add_argument("--ldap-bind-password-file", type=Path, default=Path(".runtime/credentials/ldap-keycloak-password"))
     parser.add_argument("--base-url", default="http://127.0.0.1:8080")
     args = parser.parse_args()
@@ -769,6 +816,7 @@ def main() -> int:
         starrocks_http_port = host_port("STARROCKS_HTTP_PORT", STARROCKS_DEFAULT_HTTP_PORT)
         librechat_secret = read_secret(args.librechat_secret_file) if args.librechat_secret_file else None
         librechat_port = host_port("LIBRECHAT_HOST_PORT", LIBRECHAT_DEFAULT_PORT)
+        metabase_sync_secret = read_secret(args.metabase_sync_secret_file) if args.metabase_sync_secret_file else None
         ldap_bind_password = read_secret(args.ldap_bind_password_file)
         identities = load_bootstrap_identities()
         api = KeycloakAdmin(args.base_url, os.environ.get("KEYCLOAK_ADMIN_USERNAME", "admin"), password)
@@ -814,6 +862,9 @@ def main() -> int:
             ensure_client(api, starrocks_oauth2_client_configuration(starrocks_oauth2_secret, starrocks_http_port))
         if librechat_secret is not None:
             ensure_client(api, librechat_client_configuration(librechat_secret, librechat_port))
+        if metabase_sync_secret is not None:
+            metabase_sync = ensure_client(api, metabase_sync_client_configuration(metabase_sync_secret))
+            grant_service_account_roles(api, metabase_sync, METABASE_SYNC_ROLES)
 
         admin_group = ensure_group(api, REALM_ADMIN_GROUP)
         grant_realm_admin(api, admin_group["id"])
@@ -830,7 +881,8 @@ def main() -> int:
         callback_state = "callback=configured" if args.redirect_uri else "callback=not-configured"
         airflow_state = "airflow-client=configured" if airflow_secret is not None else "airflow-client=not-requested"
         agent_state = ("starrocks-oauth2-client=configured" if starrocks_oauth2_secret is not None else "starrocks-oauth2-client=starrocks-disabled") + "; " + (
-            "librechat-client=configured" if librechat_secret is not None else "librechat-client=not-requested")
+            "librechat-client=configured" if librechat_secret is not None else "librechat-client=not-requested") + "; " + (
+            "metabase-sync-client=configured" if metabase_sync_secret is not None else "metabase-sync-client=not-requested")
         print(f"Keycloak realm bootstrap verified (operation_id={operation_id}; {callback_state}; {airflow_state}; writer-client={WRITER_CLIENT_ID}; rustfs-client=configured; jenkins-client=configured; starrocks-client=configured; {agent_state}; ldap-federation={ldap_state}; groups={len(groups)}; realm-admin-group={REALM_ADMIN_GROUP}; bootstrap-users-created={created}).")
         return 0
     except (BootstrapError, keycloak_products.KeycloakProductError, data_products.ProductError, ldap_federation.LdapFederationError) as error:

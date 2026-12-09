@@ -185,9 +185,11 @@ def main() -> None:
     # Keycloak client starrocks-oauth2: the FE-wide settings of the LibreChat agent's
     # per-person StarRocks logins. Always created and staged, so the FE's file mount exists.
     read_or_create("starrocks-oauth2-client-secret", secrets.token_hex(32))
-    # The LDAP directory: its administrator (recovery only) and Keycloak's bind identity.
+    # The LDAP directory: its administrator (recovery only), Keycloak's bind identity, and
+    # Metabase's search identity (always made, so the LDAP mount exists without Metabase).
     read_or_create("ldap-admin-password", secrets.token_hex(24))
     read_or_create("ldap-keycloak-password", secrets.token_hex(24))
+    read_or_create("ldap-metabase-password", secrets.token_hex(24))
     # JupyterHub's maintenance service (deleting migrated users' old Hub records).
     read_or_create("jupyterhub-maintenance-token", secrets.token_hex(32))
     # Polaris audit export logins (intent 20261126-polaris-audit-capture): the StarRocks
@@ -278,6 +280,7 @@ def main() -> None:
         "polaris-bootstrap-credentials",
         "ldap-admin-password",
         "ldap-keycloak-password",
+        "ldap-metabase-password",
         "jupyterhub-maintenance-token",
     ):
         stage_readonly_mount(filename, 0o400 if filename.startswith("jupyterhub-") else 0o644)
