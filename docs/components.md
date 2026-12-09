@@ -26,11 +26,13 @@ The stack is one Compose project, `lakehouse-local`, split into module files. `s
 
 | File | Module | Services | Runs |
 |---|---|---|---|
-| `compose.core.yml` | Core | Keycloak and its database, Polaris and its database, schema init, the Polaris audit export init and purge, the scheduled group reconciler, RustFS | always |
+| `compose.core.yml` | Core | Keycloak, its database and LDAP, Polaris and its database, schema init, the Polaris audit export init and purge, the scheduled group reconciler, RustFS | always |
 | `compose.jupyter.yml` | Jupyter | JupyterHub and per-user Spark servers | unless `JUPYTER_ENABLED=false` |
 | `compose.jenkins.yml` | Jenkins | Jenkins | unless `JENKINS_ENABLED=false` |
 | `compose.starrocks.yml` | StarRocks | StarRocks FE and BE | unless `STARROCKS_ENABLED=false` |
 | `compose.airflow.yml` | Airflow | Airflow and its writer token broker | through `start-airflow`, `airflow-status`, and `stop-airflow` |
+| `compose.librechat.yml` | LibreChat data agent | LibreChat, its MongoDB, the semantic-models MCP server and the StarRocks MCP server | through `start-librechat`, `librechat-status`, and `stop-librechat`; needs StarRocks |
+| `compose.metabase.yml` | Metabase BI | Metabase, its Postgres and the Metabase sync | through `start-metabase`, `metabase-status`, and `stop-metabase`; needs StarRocks |
 
 - **Opt-outs**: set the flags in `.env`. A disabled module is not started, shown in `status`, or stopped, and its volumes are kept.
 - **Core dependency**: every module needs core. When you run Compose yourself, always pass `compose.core.yml` first:
@@ -38,6 +40,13 @@ The stack is one Compose project, `lakehouse-local`, split into module files. `s
   ```sh
   docker compose -f compose.core.yml -f compose.jenkins.yml logs -f jenkins
   docker compose -f compose.core.yml -f compose.starrocks.yml ps
+  ```
+
+  Airflow, LibreChat and Metabase services belong to a Compose profile, so name it too. LibreChat and Metabase also need the StarRocks file:
+
+  ```sh
+  docker compose -f compose.core.yml -f compose.airflow.yml --profile airflow ps
+  docker compose -f compose.core.yml -f compose.starrocks.yml -f compose.metabase.yml --profile metabase logs -f metabase-sync
   ```
 
 - **Orphan warnings and rebuilds**: a manual command that leaves out some modules makes Compose call the other modules' containers "orphans". **Never** add `--remove-orphans`, because it deletes them. Set `COMPOSE_IGNORE_ORPHANS=true` to hide the warning. If you rebuild images by hand, set `BUILDX_NO_DEFAULT_ATTESTATIONS=1`, as the scripts do, so unchanged images keep their ID and containers are not recreated.
