@@ -1,0 +1,2 @@
+# The sync and the shared semantic models package need only PyYAML (the same pin as the agent's).
+PyYAML==6.0.3

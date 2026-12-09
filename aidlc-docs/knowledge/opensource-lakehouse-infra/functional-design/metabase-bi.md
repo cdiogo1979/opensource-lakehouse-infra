@@ -81,7 +81,7 @@ BI on the data products' StarRocks tables: Metabase OSS reads each product's env
    Composite primary keys get no `type/PK`.
 5. Visibility: `details-only` if `extended_metadata.group_labels` contains `Details`, else `normal`.
 6. Composite relationships (for example `task_attempt_run`) become a `Skip` ("composite relationship: not expressible in Metabase").
-7. FK targets are applied (`fk_target_field_id`); implicit joins work through them. Whether the query builder UI offers the joined columns, given the driver declares no `foreign-keys` feature, is checked in Build and Test.
+7. FK targets are applied (`fk_target_field_id`); implicit joins work through them in the API. Whether the query builder UI offers the joined columns, given the driver declares no `foreign-keys` feature, was not checked live.
 
 ### BR-6 Metric compilation (`metric_compiler`, pure)
 1. Input: an Ossie metric's `expression.sql` (StarRocks SQL) and its dataset's columns. Output: an MBQL aggregation expression, or a `Skip` with the unsupported construct named.
@@ -137,6 +137,7 @@ BI on the data products' StarRocks tables: Metabase OSS reads each product's env
    Card type `metric` works in OSS with legacy MBQL; every BR-6 pattern ran and matched its SQL.
 2. Identity: `SyncState` maps the metric key to the card ID and a fingerprint of the card body last sent; a card is updated when the fingerprint changes (Metabase may normalise the stored query, so its own copy isn't compared). A card that has disappeared is recreated. A card the state doesn't know is never touched.
 3. A metric removed from the model has its card archived. If any model file of the connection's branch fails validation, or the copy couldn't be refreshed, no card of that connection is archived until it is valid again, so a broken commit doesn't wipe dashboards.
+4. **No Metabase Models**: the sync creates no cards of type `model`, so Browse → Models is empty; the datasets reach Metabase only as table and field metadata (BR-5). Follow-up (`docs/future-work.md`, decided 2026-12-09): one Model per dataset in the connection's managed collection, plus joined (native SQL) Models for the composite relationships skipped today. Metrics stay on the source tables, so they don't depend on cards someone can edit in the UI.
 
 ### BR-8 Sync planning and apply (`planner`, pure; `apply`)
 1. For each connection: desired (tables, fields, metrics, groups, permissions, memberships) against current (read from the API) gives actions, each tagged `create`, `update`, `archive` or `skip(reason)`.

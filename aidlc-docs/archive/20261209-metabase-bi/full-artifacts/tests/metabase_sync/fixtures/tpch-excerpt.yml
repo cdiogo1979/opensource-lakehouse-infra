@@ -1,0 +1,83 @@
+# A trimmed copy of the tpch model (sample-dp) for the mapping and cycle tests.
+version: "0.3.0.dev0"
+name: tpch
+datasets:
+- name: tpch_lineitem
+  source: lakehouse.default_lh.tpch_lineitem
+  primary_key: [l_orderkey, l_linenumber]
+  description: >-
+    One row per line of an order.
+  fields:
+  - name: l_orderkey
+    expression: {sql: l_orderkey}
+    display_name: Order
+    description: The order this line belongs to.
+  - name: l_partkey
+    expression: {sql: l_partkey}
+    display_name: Part
+  - name: l_suppkey
+    expression: {sql: l_suppkey}
+    display_name: Supplier
+  - name: l_extendedprice
+    expression: {sql: l_extendedprice}
+    display_name: Extended price
+  - name: l_discount
+    expression: {sql: l_discount}
+    display_name: Discount
+  - name: l_returnflag
+    expression: {sql: l_returnflag}
+    display_name: Return flag
+  - name: l_comment
+    expression: {sql: l_comment}
+    display_name: Comment
+    extended_metadata: {group_labels: [Details]}
+  - name: net_price
+    expression: {sql: l_extendedprice * (1 - l_discount)}
+    display_name: Net price
+  metrics:
+  - name: revenue
+    expression: {sql: SUM(l_extendedprice * (1 - l_discount))}
+    display_name: Revenue
+    description: Net sales after discount.
+  - name: returned_revenue
+    expression: {sql: "SUM(CASE WHEN l_returnflag = 'R' THEN l_extendedprice * (1 - l_discount) END)"}
+    display_name: Returned revenue
+  - name: median_price
+    expression: {sql: PERCENTILE_APPROX(l_extendedprice, 0.5)}
+    display_name: Median price
+- name: tpch_orders
+  source: lakehouse.default_lh.tpch_orders
+  primary_key: [o_orderkey]
+  description: One row per order.
+  fields:
+  - name: o_orderkey
+    expression: {sql: o_orderkey}
+    display_name: Order key
+  - name: o_orderpriority
+    expression: {sql: o_orderpriority}
+    display_name: Priority
+  metrics:
+  - name: orders
+    expression: {sql: COUNT(*)}
+    display_name: Orders
+- name: tpch_partsupp
+  source: lakehouse.default_lh.tpch_partsupp
+  primary_key: [ps_partkey, ps_suppkey]
+  fields:
+  - name: ps_partkey
+    expression: {sql: ps_partkey}
+  - name: ps_suppkey
+    expression: {sql: ps_suppkey}
+relationships:
+- name: lineitem_order
+  from: tpch_lineitem
+  to: tpch_orders
+  from_columns: [l_orderkey]
+  to_columns: [o_orderkey]
+  cardinality: ManyToOne
+- name: lineitem_partsupp
+  from: tpch_lineitem
+  to: tpch_partsupp
+  from_columns: [l_partkey, l_suppkey]
+  to_columns: [ps_partkey, ps_suppkey]
+  cardinality: ManyToOne

@@ -49,11 +49,13 @@
 <!-- intent-lifecycle:start -->
 ```json
 {
+  "archive": "aidlc-docs/archive/20261209-metabase-bi",
   "current_stage": "DEPLOY - Deploy handoff",
   "intent_id": "20261209-metabase-bi",
   "name": "Metabase BI",
   "previous_intent": "aidlc-docs/archive/20261208-librechat-semantic-agent",
-  "status": "VERIFICATION_COMPLETE"
+  "status": "CLOSED",
+  "summary": "aidlc-docs/archive/20261209-metabase-bi/intent-summary.md"
 }
 ```
 <!-- intent-lifecycle:end -->

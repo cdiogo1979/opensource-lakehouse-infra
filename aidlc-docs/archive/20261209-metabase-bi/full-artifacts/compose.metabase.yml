@@ -1,0 +1,141 @@
+# Metabase module: dashboards and questions on the data products' StarRocks tables.
+# Started and stopped on its own with `scripts/lakehouse.sh start-metabase` /
+# `stop-metabase`, always together with compose.core.yml (LDAP and Keycloak) and
+# compose.starrocks.yml (the FE and network starrocks-bi). Every service is in profile
+# metabase, so `start` never starts it.
+#   metabase       Metabase OSS on loopback only; people sign in with their LDAP password
+#   metabase-db    Metabase's own database (users, questions, collections, settings)
+#   metabase-sync  pushes the products' semantic models (metrics, field metadata) and the
+#                  Keycloak-derived groups and permissions into Metabase
+# Reference: docs/reference/metabase.md.
+services:
+  metabase:
+    image: local/lakehouse-metabase:v0.65.6
+    build:
+      context: ./infra/metabase
+      dockerfile: Dockerfile
+    profiles: [metabase]
+    # MB_ENCRYPTION_SECRET_KEY (the image reads no _FILE for it), written by
+    # scripts/setup/prepare-metabase.py with mode 0600. Optional to Compose so stop and
+    # status work before the first start-metabase; start-metabase refuses to start without it.
+    env_file:
+      - path: ./.runtime/container-mounts/metabase.env
+        required: false
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_HOST: metabase-db
+      MB_DB_PORT: "5432"
+      MB_DB_DBNAME: metabase
+      MB_DB_USER: metabase
+      MB_DB_PASS_FILE: /run/secrets/metabase_db_password
+      MB_JETTY_HOST: 0.0.0.0
+      MB_JETTY_PORT: "3000"
+      MB_PLUGINS_DIR: /plugins
+      MB_SITE_URL: http://127.0.0.1:${METABASE_HOST_PORT:-3000}
+      MB_CHECK_FOR_UPDATES: "false"
+      MB_ANON_TRACKING_ENABLED: "false"
+      # No sample database (SQLite, open to native SQL) or Examples collection; the bootstrap also
+      # removes any that an earlier start added.
+      MB_LOAD_SAMPLE_CONTENT: "false"
+      JAVA_TIMEZONE: UTC
+      # The wrapper entrypoint adds the truststore; the image adds its own options.
+      JAVA_OPTS: -Xmx${METABASE_JAVA_HEAP:-768m}
+    ports:
+      - 127.0.0.1:${METABASE_HOST_PORT:-3000}:3000
+    volumes:
+      - ./.runtime/container-mounts/metabase-db-password:/run/secrets/metabase_db_password:ro
+      # The connections verify the FE (serverSslCert) and LDAPS is verified: both CAs go
+      # into the JVM truststore at start (infra/metabase/lakehouse-entrypoint.sh).
+      - ./.runtime/container-mounts/starrocks-ca.crt:/run/certs/starrocks-ca.crt:ro
+      - ./.runtime/container-mounts/ldap-ca.crt:/run/certs/ldap-ca.crt:ro
+    # starrocks-bi: the only way to the FE; StarRocks matches the BI users by its subnet.
+    # metabase-identity: LDAPS to ldap for sign-in.
+    # metabase-web: only for the published port (Docker publishes no port of a container on
+    # internal networks only); no outbound NAT, so Metabase still can't reach the internet.
+    networks: [metabase, starrocks-bi, metabase-identity, metabase-web]
+    depends_on:
+      metabase-db:
+        condition: service_healthy
+      starrocks-fe:
+        condition: service_healthy
+      ldap:
+        condition: service_healthy
+    mem_limit: ${METABASE_MEMORY_LIMIT:-1800m}
+    healthcheck:
+      test: [CMD, curl, -fsS, -o, /dev/null, http://127.0.0.1:3000/api/health]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 180s
+    restart: on-failure:3
+
+  metabase-db:
+    image: postgres:17.11-alpine3.24@sha256:1bcc18d81671b02906296aad470ec9778a6b71016ce953092024b680bad007b0
+    profiles: [metabase]
+    environment:
+      POSTGRES_DB: metabase
+      POSTGRES_USER: metabase
+      POSTGRES_PASSWORD_FILE: /run/secrets/metabase_db_password
+    volumes:
+      - metabase-db-data:/var/lib/postgresql/data
+      - ./.runtime/container-mounts/metabase-db-password:/run/secrets/metabase_db_password:ro
+    # Internal network only: nothing but Metabase reaches it.
+    networks: [metabase]
+    mem_limit: ${METABASE_DB_MEMORY_LIMIT:-256m}
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U metabase -d metabase]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: on-failure:3
+
+  metabase-sync:
+    image: local/lakehouse-metabase-sync:1.0.0
+    build:
+      # The repository root: the image installs the semantic models package shared with
+      # the LibreChat agent (infra/semantic-models-mcp/semantic_models_mcp).
+      context: .
+      dockerfile: infra/metabase/sync/Dockerfile
+    profiles: [metabase]
+    environment:
+      METABASE_URL: http://metabase:3000
+      KEYCLOAK_URL: http://keycloak:8080
+      METABASE_SYNC_SECONDS: ${METABASE_SYNC_SECONDS:-900}
+    volumes:
+      # The product files and the platform's loader: products, access levels, repositories.
+      - ./data-products:/opt/lakehouse/data-products:ro
+      - ./infra/products:/opt/lakehouse/products:ro
+      - ./.runtime/container-mounts/metabase-api-key:/run/secrets/metabase_api_key:ro
+      - ./.runtime/container-mounts/metabase-sync-client-secret:/run/secrets/metabase_sync_client_secret:ro
+      # The last good model copies and the last cycle's status (state.json).
+      - metabase-models-cache:/var/lib/metabase-sync
+    # metabase-identity: Keycloak's admin API (read users and groups).
+    # metabase-egress: reads the product repositories (https) on GitHub.
+    networks: [metabase, metabase-identity, metabase-egress]
+    depends_on:
+      metabase:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    mem_limit: ${METABASE_SYNC_MEMORY_LIMIT:-192m}
+    restart: on-failure:3
+
+networks:
+  metabase:
+    name: lakehouse-local_metabase
+    driver: bridge
+    internal: true
+  metabase-egress:
+    name: lakehouse-local_metabase-egress
+    driver: bridge
+  metabase-web:
+    name: lakehouse-local_metabase-web
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+
+volumes:
+  metabase-db-data:
+    name: lakehouse-local_metabase-db-data
+  metabase-models-cache:
+    name: lakehouse-local_metabase-models-cache
