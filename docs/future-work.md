@@ -110,5 +110,6 @@ Recorded as follow-ups during earlier intents:
 | Verify storage-credential refresh for long writes | A single Iceberg write over about 50 minutes is not verified |
 | A least-privilege identity for the reconcilers | They use the Keycloak administrator today |
 | Restart JupyterHub when the product model changes | The Hub keeps the model it started with |
+| Metabase Models from the semantic models: one per dataset, plus joined Models for composite relationships | Metabase gets table metadata and metric cards only, so Browse → Models is empty and composite relationships are skipped (decided 2026-12-09, intent `20261209-metabase-bi`) |
 
 Current status of the follow-ups: `aidlc-docs/current/aidlc-state.md`.

@@ -39,7 +39,7 @@ Text alternative:
 
 | Service | Image | Networks | Host port | `mem_limit` |
 |---|---|---|---|---|
-| `metabase` | `local/lakehouse-metabase:v0.65.6`, built from `metabase/metabase:v0.65.6@sha256:21a0c25c12a9d6334c9efb3d74db9973707baaf543ae6abb43bd6d42818e01af` (the newest release at least two weeks old) plus the vendored driver jar in `/plugins` | `metabase` (internal), `starrocks-bi`, `metabase-identity` | `127.0.0.1:${METABASE_HOST_PORT:-3000}:3000` | 1800m (trial M-17) |
+| `metabase` | `local/lakehouse-metabase:v0.65.6`, built from `metabase/metabase:v0.65.6@sha256:21a0c25c12a9d6334c9efb3d74db9973707baaf543ae6abb43bd6d42818e01af` (the newest release at least two weeks old) plus the vendored driver jar in `/plugins` | `metabase` (internal), `starrocks-bi`, `metabase-identity`, `metabase-web` | `127.0.0.1:${METABASE_HOST_PORT:-3000}:3000` | 1800m (trial M-17) |
 | `metabase-db` | `postgres:17.11-alpine3.24@sha256:1bcc18d81671b02906296aad470ec9778a6b71016ce953092024b680bad007b0` (already pinned for core and Airflow) | `metabase` | none | 256m |
 
 The module total is about 2.2 GiB of limits; actual use is measured in Build and Test.
@@ -55,6 +55,7 @@ The module total is about 2.2 GiB of limits; actual use is measured in Build and
   - `starrocks-bi` is defined in `compose.starrocks.yml`: internal, subnet `${STARROCKS_BI_SUBNET:-10.250.251.0/24}`, joined by `starrocks-fe` and only `metabase`. This is the same pattern as `starrocks-agent`.
   - `metabase-identity` is defined in `compose.core.yml`: internal, joined by `ldap` and `keycloak`.
   - `metabase-egress` is a normal bridge, used only by `metabase-sync`.
+  - `metabase-web` is a bridge with outbound NAT off (`enable_ip_masquerade: "false"`), joined only by `metabase`: Docker publishes no port of a container that is on internal networks only (found in Build and Test). Metabase still can't reach the internet.
 - **Image** (`infra/metabase/Dockerfile`):
   - FROM the pinned digest, followed by an OS package upgrade.
   - `COPY` of `infra/metabase/plugins/starrocks.metabase-driver-v1.2.0.jar`. The build fails if its SHA-256 differs from `infra/metabase/plugins/SHA256SUMS`.

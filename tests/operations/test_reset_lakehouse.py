@@ -38,7 +38,7 @@ def test_the_full_volume_and_network_lists_cover_every_v2_store():
         "starrocks-fe-meta", "starrocks-be-storage", "librechat-mongodb", "semantic-models-cache", "metabase-db-data", "metabase-models-cache")}
     assert set(reset.NETWORKS) == {f"lakehouse-local_{n}" for n in (
         "core", "jupyter-user", "data-access", "rustfs-identity", "airflow-internal", "airflow-spark", "starrocks", "polaris-audit", "airflow-audit",
-        "librechat", "librechat-egress", "librechat-identity", "starrocks-agent", "metabase", "metabase-egress", "metabase-identity", "starrocks-bi")}
+        "librechat", "librechat-egress", "librechat-identity", "starrocks-agent", "metabase", "metabase-egress", "metabase-identity", "metabase-web", "starrocks-bi")}
 
 
 def test_directory_guard_refuses_anything_but_the_generated_runtime_directories(tmp_path):

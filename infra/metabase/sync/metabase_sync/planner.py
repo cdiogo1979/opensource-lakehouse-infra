@@ -45,7 +45,8 @@ def data_permissions_patch(graph: dict, desired: dict[int, dict[int, str]]) -> d
         current = groups.get(str(group_id)) or {}
         for database_id, level in databases.items():
             entry = current.get(str(database_id)) or {}
-            if entry.get("create-queries") != level or entry.get("view-data") != "unrestricted":
+            # Metabase leaves defaults out of the graph: a missing create-queries is "no".
+            if entry.get("create-queries", NO_QUERY) != level or entry.get("view-data") != "unrestricted":
                 patch.setdefault(str(group_id), {})[str(database_id)] = {"view-data": "unrestricted", "create-queries": level}
     return patch
 
@@ -109,7 +110,8 @@ def collection_permissions_patch(graph: dict, desired: dict[int, dict[int, str]]
     for group_id, collections in desired.items():
         current = groups.get(str(group_id)) or {}
         for collection_id, level in collections.items():
-            if current.get(str(collection_id)) != level:
+            # Metabase leaves "none" out of the graph: a missing entry is "none".
+            if current.get(str(collection_id), "none") != level:
                 patch.setdefault(str(group_id), {})[str(collection_id)] = level
     return patch
 

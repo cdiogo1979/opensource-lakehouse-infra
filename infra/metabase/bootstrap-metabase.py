@@ -65,6 +65,17 @@ MASKED = "**MetabasePass**"
 class BootstrapError(Exception):
     """A safe failure: names the operation, never a secret or a response body."""
 
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+# Metabase tests a new connection before saving it and answers 400 when the test fails. The first
+# test can fail transiently while Metabase starts syncing the connection created just before
+# ("could not load system variables"; Build and Test), so a create is tried a few times.
+CREATE_ATTEMPTS = 4
+CREATE_RETRY_SECONDS = 10
+
 
 # ---- Pure planning ----
 
@@ -127,14 +138,14 @@ def data_permissions_patch(graph: dict, group_id: int, database_ids: list[int]) 
     patch = {}
     for database_id in database_ids:
         entry = current.get(str(database_id)) or {}
-        if entry.get("create-queries") != "no":
+        if entry.get("create-queries", "no") != "no":  # Metabase leaves the default ("no") out of the graph
             patch[str(database_id)] = {"view-data": "unrestricted", "create-queries": "no"}
     return patch
 
 
 def root_collection_patch(graph: dict, group_id: int) -> dict:
     current = (graph.get("groups") or {}).get(str(group_id)) or {}
-    return {} if current.get("root") == "none" else {"root": "none"}
+    return {} if current.get("root", "none") == "none" else {"root": "none"}  # "none" is left out of the graph
 
 
 def ldap_drift(settings: dict[str, object]) -> list[str]:
@@ -166,7 +177,7 @@ class MetabaseApi:
         except (urllib.error.URLError, OSError) as error:
             raise BootstrapError(f"Metabase is unreachable during: {operation}") from error
         if status not in expected:
-            raise BootstrapError(f"Metabase refused {operation} (HTTP {status})")
+            raise BootstrapError(f"Metabase refused {operation} (HTTP {status})", status)
         try:
             return json.loads(text) if text else None
         except ValueError:
@@ -212,7 +223,9 @@ def login(api: MetabaseApi, admin_password: str) -> None:
 
 
 def ensure_ldap(api: MetabaseApi, bind_password: str, force: bool) -> str:
-    settings = {item.get("key"): item.get("value") for item in api.request("GET", "/api/setting", operation="read settings") or []}
+    # A setting at its default reads as value null, with the default beside it.
+    settings = {item.get("key"): item.get("default") if item.get("value") is None else item.get("value")
+                for item in api.request("GET", "/api/setting", operation="read settings") or []}
     if not ldap_drift(settings) and not force:
         return "unchanged"
     api.request("PUT", "/api/ldap/settings", {**LDAP_SETTINGS, "ldap-password": bind_password}, operation="set LDAP settings",
@@ -256,7 +269,19 @@ def write_private(path: Path, text: str) -> None:
         raise
 
 
-def ensure_connections(api: MetabaseApi, desired: list[Connection], rotate: bool) -> tuple[dict[str, int], dict[str, list[str]]]:
+def create_connection(api: MetabaseApi, connection: Connection, details: dict, sleep=time.sleep) -> dict:
+    for attempt in range(1, CREATE_ATTEMPTS + 1):
+        try:
+            return api.request("POST", "/api/database", {"engine": ENGINE, "name": connection.name, "details": details, "is_full_sync": True},
+                               operation=f"create connection {connection.name}")
+        except BootstrapError as error:
+            if error.status != 400 or attempt == CREATE_ATTEMPTS:
+                raise
+            sleep(CREATE_RETRY_SECONDS)
+    raise AssertionError("unreachable")
+
+
+def ensure_connections(api: MetabaseApi, desired: list[Connection], rotate: bool, sleep=time.sleep) -> tuple[dict[str, int], dict[str, list[str]]]:
     listing = api.request("GET", "/api/database", operation="list connections")
     databases = listing.get("data", []) if isinstance(listing, dict) else (listing or [])
     by_name = {db["name"]: db for db in databases}
@@ -268,8 +293,7 @@ def ensure_connections(api: MetabaseApi, desired: list[Connection], rotate: bool
             current = api.request("GET", f"/api/database/{current['id']}", operation=f"read connection {connection.name}")
         action, details = plan_connection(current, connection, rotate)
         if action == "create":
-            created = api.request("POST", "/api/database", {"engine": ENGINE, "name": connection.name, "details": details, "is_full_sync": True},
-                                  operation=f"create connection {connection.name}")
+            created = create_connection(api, connection, details, sleep)
             ids[connection.name] = created["id"]
             report["created"].append(connection.name)
         else:
@@ -280,6 +304,23 @@ def ensure_connections(api: MetabaseApi, desired: list[Connection], rotate: bool
             else:
                 report["unchanged"].append(connection.name)
     return ids, report
+
+
+def remove_sample_content(api: MetabaseApi) -> list[str]:
+    """Setup adds a sample SQLite database, which every person could query with native SQL, and an
+    "Examples" collection built on it (found in Build and Test). Both go: the database is deleted
+    and the collection archived. Metabase doesn't add them again at restart."""
+    removed: list[str] = []
+    listing = api.request("GET", "/api/database", operation="list connections")
+    for database in (listing.get("data", []) if isinstance(listing, dict) else (listing or [])):
+        if database.get("is_sample"):
+            api.request("DELETE", f"/api/database/{database['id']}", operation="delete the sample database", expected=(200, 204))
+            removed.append("sample database")
+    for collection in api.request("GET", "/api/collection", operation="list collections") or []:
+        if collection.get("is_sample") and not collection.get("archived"):
+            api.request("PUT", f"/api/collection/{collection['id']}", {"archived": True}, operation="archive the sample collection")
+            removed.append("sample collection")
+    return removed
 
 
 def close_all_users(api: MetabaseApi, all_users: int, database_ids: list[int]) -> list[str]:
@@ -334,6 +375,7 @@ def main(argv: list[str] | None = None) -> int:
             raise BootstrapError("Metabase's built-in groups are missing")
         key = ensure_api_key(api, args.credentials_dir, groups[ADMINISTRATORS])
         stage_api_key()
+        removed = remove_sample_content(api)
         ids, connections = ensure_connections(api, desired_connections(sr.BI_USERS, passwords), args.rotate_bi)
         closed = close_all_users(api, groups[ALL_USERS], sorted(ids.values()))
     except (BootstrapError, sr.StarRocksError, RuntimeError) as error:
@@ -345,12 +387,13 @@ def main(argv: list[str] | None = None) -> int:
     for name in connections["unmanaged"]:
         print(f"WARNING: connection {name!r} matches no data product; left in place (its saved questions would be lost).")
     unchanged = setup == "already-set-up" and ldap == "unchanged" and key == "unchanged" and not connections["created"] \
-        and not connections["updated"] and not closed
+        and not connections["updated"] and not closed and not removed
     if unchanged:
         print(f"Metabase bootstrap: unchanged ({len(ids)} connections).")
     else:
         print(f"Metabase bootstrap: setup {setup}; LDAP {ldap}; API key {key}; connections created {connections['created']}, "
-              f"updated {connections['updated']}, unchanged {len(connections['unchanged'])}; All Users closed: {closed or 'unchanged'}.")
+              f"updated {connections['updated']}, unchanged {len(connections['unchanged'])}; All Users closed: {closed or 'unchanged'}; "
+              f"removed: {removed or 'nothing'}.")
     return 0
 
 

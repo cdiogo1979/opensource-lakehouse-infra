@@ -139,7 +139,7 @@ Rules marked *(trial)* depend on Code Generation step 1 and are confirmed or cor
    - collections: those created by the sync and recorded in `SyncState`; when the state is lost, a collection with the same name and parent is adopted rather than duplicated.
 
    Unmanaged objects never produce actions. *(PBT-03 invariant)*
-3. **Idempotence**: applying the planned actions to the current state and planning again gives no actions. *(PBT-04, advisory)*
+3. **Idempotence**: applying the planned actions to the current state and planning again gives no actions. *(PBT-04, advisory)* Metabase leaves defaults out of its permission graphs (a missing `create-queries` is `no`, a missing collection entry is `none`), so the plans read a missing entry as the default, and the tests' fakes store graphs the same way (found in Build and Test).
 4. **Order**:
    1. groups;
    2. collections and permissions;
@@ -158,7 +158,8 @@ Rules marked *(trial)* depend on Code Generation step 1 and are confirmed or cor
    - per connection, the counts of created, updated, archived and skipped objects;
    - the skips with their reasons (at most 200, then a count);
    - the errors.
-3. `metabase-status` prints the services, the last cycle's time and result, the counts, and the first skips and errors. It never prints secrets.
+3. **One cycle at a time**: every cycle holds an exclusive lock on `cycle.lock` in the state volume, so the service's cycle, `--once` from `metabase-status --sync-now` and `start-metabase`'s first cycle (another container on the same volume) run one after the other; together they broke the git refresh of the shared copies (found in Build and Test).
+4. `metabase-status` prints the services, the last cycle's time and result, the counts, and the first skips and errors. It never prints secrets.
 
 ### BR-10 StarRocks BI users (reconciler)
 1. Roles `bi_<product>_<env>` (from `bootstrap-starrocks.py`, like the product roles):
@@ -189,10 +190,13 @@ Rules marked *(trial)* depend on Code Generation step 1 and are confirmed or cor
    - the additional options `useSSL=true&sslMode=verify-full&serverSslCert=/run/certs/starrocks-ca.crt`;
    - `schema-filters-type: inclusion`, `schema-filters-patterns: <db>`: the driver's `dbname` alone doesn't limit the sync, which otherwise lists other products' table names (trial M-5).
 
+   A create is tried up to 4 times, 10 s apart, when Metabase answers 400 (its connection test failed): the first test failed transiently in Build and Test while Metabase began syncing the connection created just before.
+
    Schema sync and fingerprinting stay at Metabase's defaults, except daily scans. A connection for a product that no longer exists is reported, not deleted (its saved questions would be lost).
-6. "All Users" permissions per BR-2.1 (no queries on managed connections) and BR-2.2 (no access to the root collection) are applied at once, so no window grants the default.
+6. **Sample content**: `MB_LOAD_SAMPLE_CONTENT=false` keeps Metabase from adding its sample SQLite database (open to native SQL for every person) and its Examples collection; the bootstrap also deletes any database flagged `is_sample` and archives any such collection (an earlier start added them, and Metabase adds the database again at restart without the setting).
+7. "All Users" permissions per BR-2.1 (no queries on managed connections) and BR-2.2 (no access to the root collection) are applied at once, so no window grants the default.
 8. **Passwords**: a connection update sends Metabase's masked value, which keeps the stored password; `--rotate-bi` sends the passwords from the files (after `reconcile-starrocks-users.py --rotate-bi`). `--force-ldap` sends the LDAP settings and bind password again.
-7. **Idempotent**: a second run changes nothing and prints "unchanged".
+9. **Idempotent**: a second run changes nothing and prints "unchanged". Settings at Metabase's default read as `value: null` with the default beside it, and the LDAP drift check compares the default; missing permission entries are read as the default (BR-8.3).
 
 ### BR-12 Secrets and logs
 1. Every secret comes from a file. None is printed, put in Compose values, or logged. Request logs redact `X-API-Key` and `Authorization`.

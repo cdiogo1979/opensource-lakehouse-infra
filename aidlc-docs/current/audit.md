@@ -139,3 +139,43 @@ The complete audit history through intent `20261208-librechat-semantic-agent` is
 **Context**: CONSTRUCTION - Code Generation gate.
 **User**: cdiogo1979
 **Email**: cdiogo@gmail.com
+
+## Build and Test: commit and platform switch
+**Timestamp**: 2026-12-09T20:40:00Z
+**User Input**: "yes commit and stop, I'll restart Docker"
+**AI Response**: "Wrote build, unit-test and integration-test instructions. Committed e72c562 on metabase-bi. Stopped the platform (lakehouse.sh stop; volumes kept), detached the worktree and checked out metabase-bi in the main checkout. Waiting for the user's Docker Desktop restart (container DNS failed AAAA lookups, so apk could not reach the Alpine CDN) before start and start-metabase."
+**Context**: CONSTRUCTION - Build and Test (live run).
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+## Build and Test: live run
+**Timestamp**: 2026-12-09T10:45:00Z
+**User Input**: "docker restarted, go ahead"
+**AI Response**: "Container DNS works after the restart. start and start-metabase run in the main checkout. Found and fixed live: no published port on internal-only networks (metabase-web, no outbound NAT); a transient 400 on a connection create (retry); permission graphs and LDAP settings re-sent every run because Metabase omits defaults (plans and fakes now read defaults); overlapping cycles broke the git refresh (cycle lock); a sample SQLite database open to native SQL (MB_LOAD_SAMPLE_CONTENT=false plus removal). Live scenarios 1-8 pass (sign-in, per-role connections as the BI users, metric cards equal to direct SQL, idempotent sync and bootstrap, module stop/start, memory within limits). Host 1150 passed, 6 skipped, 2 failures outside this intent (Airflow PBT case collision; a Hypothesis-found '¹' port in lakehouse_starrocks); in-image 135 and 49 passed; links clean. Designs and docs synced (DOC-01). Fixes are uncommitted."
+**Context**: CONSTRUCTION - Build and Test (live run).
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+## Build and Test gate: Metabase Models question
+**Timestamp**: 2026-12-09T13:35:00Z
+**User Input**: "should the models not be populated as well?"
+**AI Response**: "The semantic models reach Metabase as table and field metadata, foreign keys and metric cards (20 tpch and 72 audit cards per environment); the design (FR-4.3) creates no Metabase Models, so Browse → Models is empty. Offered to add one Model per dataset plus joined Models for composite relationships (a scope change back through Functional Design), or to record it as a follow-up."
+**Context**: CONSTRUCTION - Build and Test gate.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+## Build and Test gate: approval with follow-up
+**Timestamp**: 2026-12-09T13:41:25Z
+**User Input**: "lets record as follow up so we can close this intent"
+**AI Response**: "Build and Test approved; lifecycle VERIFICATION_COMPLETE. Recorded the Metabase Models follow-up in docs/future-work.md, docs/reference/limitations.md, docs/reference/metabase.md and the Build and Test summary. Wrote deploy/pr_request.md and deploy/deploy_instructions.md for the Deploy handoff gate; commit, push, PR and closure await the user's approval."
+**Context**: CONSTRUCTION - Build and Test gate; DEPLOY - Deploy handoff.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+## Deploy handoff gate: approval
+**Timestamp**: 2026-12-09T13:50:00Z
+**User Input**: "yes commit, push, open the PR and close"
+**AI Response**: "Deploy handoff approved. Committing the Build and Test fixes and handoff on metabase-bi, pushing, opening the PR into main, then closing the intent (compaction)."
+**Context**: DEPLOY - Deploy handoff gate; closure approval.
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com

@@ -34,6 +34,9 @@ services:
       MB_SITE_URL: http://127.0.0.1:${METABASE_HOST_PORT:-3000}
       MB_CHECK_FOR_UPDATES: "false"
       MB_ANON_TRACKING_ENABLED: "false"
+      # No sample database (SQLite, open to native SQL) or Examples collection; the bootstrap also
+      # removes any that an earlier start added.
+      MB_LOAD_SAMPLE_CONTENT: "false"
       JAVA_TIMEZONE: UTC
       # The wrapper entrypoint adds the truststore; the image adds its own options.
       JAVA_OPTS: -Xmx${METABASE_JAVA_HEAP:-768m}
@@ -47,7 +50,9 @@ services:
       - ./.runtime/container-mounts/ldap-ca.crt:/run/certs/ldap-ca.crt:ro
     # starrocks-bi: the only way to the FE; StarRocks matches the BI users by its subnet.
     # metabase-identity: LDAPS to ldap for sign-in.
-    networks: [metabase, starrocks-bi, metabase-identity]
+    # metabase-web: only for the published port (Docker publishes no port of a container on
+    # internal networks only); no outbound NAT, so Metabase still can't reach the internet.
+    networks: [metabase, starrocks-bi, metabase-identity, metabase-web]
     depends_on:
       metabase-db:
         condition: service_healthy
@@ -123,6 +128,11 @@ networks:
   metabase-egress:
     name: lakehouse-local_metabase-egress
     driver: bridge
+  metabase-web:
+    name: lakehouse-local_metabase-web
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
 
 volumes:
   metabase-db-data:

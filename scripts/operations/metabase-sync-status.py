@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print the Metabase sync's last cycle from its state.json on stdin (BR-9.3).
+"""Print the Metabase sync's last cycle from its state.json on stdin (BR-9.4).
 
 Shows when it ran, the result, the counts per connection, and the first skips and errors.
 The state holds no secrets; nothing else is read.

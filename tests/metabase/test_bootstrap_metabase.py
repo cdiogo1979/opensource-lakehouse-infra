@@ -36,12 +36,17 @@ class FakeMetabase:
         if path == "/api/setup":
             assert body["token"] == "tok" and body["prefs"]["allow_tracking"] is False
             self.set_up = True
+            self.databases[1] = {"name": "Sample Database", "engine": "sqlite", "is_sample": True, "details": {}}
+            self.collections = {2: {"id": 2, "name": "Examples", "is_sample": True, "archived": False}}
             return {"id": "s"}
         if path == "/api/session":
             assert body == {"username": bootstrap.ADMIN_EMAIL, "password": "admin-pw"}
             return {"id": "session-1"}
-        if path == "/api/setting":
-            return [{"key": key, "value": value} for key, value in self.settings.items()]
+        if path == "/api/setting":  # a setting at its default reads as value null, with the default beside it
+            defaults = {"ldap-attribute-email": "mail", "ldap-attribute-firstname": "givenName", "ldap-attribute-lastname": "sn",
+                        "ldap-group-sync": False}
+            return [{"key": key, "value": None if defaults.get(key, object()) == value else value, "default": defaults.get(key)}
+                    for key, value in self.settings.items()]
         if path == "/api/ldap/settings":
             assert body["ldap-password"] == "bind-pw"
             self.settings = {key: value for key, value in body.items() if key != "ldap-password"}
@@ -58,10 +63,21 @@ class FakeMetabase:
             self.keys[7] = ("lakehouse-sync", "mb_key_2")
             return {"unmasked_key": "mb_key_2"}
         if path == "/api/database" and method == "GET":
-            return {"data": [{"id": i, "name": d["name"], "engine": d["engine"]} for i, d in self.databases.items()]}
+            return {"data": [{"id": i, "name": d["name"], "engine": d["engine"], "is_sample": d.get("is_sample", False)}
+                             for i, d in self.databases.items()]}
+        if path == "/api/collection" and method == "GET":
+            return [dict(c) for c in getattr(self, "collections", {}).values()]
+        if path.startswith("/api/collection/") and path != "/api/collection/graph" and method == "PUT":
+            self.collections[int(path.rsplit("/", 1)[1])].update(body)
+            return None
+        if path.startswith("/api/database/") and method == "DELETE":
+            del self.databases[int(path.rsplit("/", 1)[1])]
+            return None
         if path == "/api/database":
             new_id = len(self.databases) + 10
             self.databases[new_id] = {"name": body["name"], "engine": body["engine"], "details": {**body["details"], "password": bootstrap.MASKED}}
+            # Metabase lets All Users query a new connection.
+            self.data_graph["groups"]["1"][str(new_id)] = {"view-data": "unrestricted", "create-queries": "query-builder-and-native"}
             self.sent_passwords = getattr(self, "sent_passwords", []) + [body["details"]["password"]]
             return {"id": new_id}
         if path.startswith("/api/database/"):
@@ -75,15 +91,17 @@ class FakeMetabase:
             if method == "GET":
                 return self.data_graph
             assert body["revision"] == self.data_graph["revision"]
-            for group, entries in body["groups"].items():
-                self.data_graph["groups"].setdefault(group, {}).update(entries)
+            for group, entries in body["groups"].items():  # Metabase leaves the default create-queries ("no") out
+                self.data_graph["groups"].setdefault(group, {}).update(
+                    {db: {k: v for k, v in e.items() if not (k == "create-queries" and v == "no")} for db, e in entries.items()})
             self.data_graph["revision"] += 1
             return self.data_graph
         if path == "/api/collection/graph":
             if method == "GET":
                 return self.collection_graph
-            for group, entries in body["groups"].items():
-                self.collection_graph["groups"][group].update(entries)
+            for group, entries in body["groups"].items():  # Metabase leaves "none" out
+                merged = {**self.collection_graph["groups"][group], **entries}
+                self.collection_graph["groups"][group] = {c: level for c, level in merged.items() if level != "none"}
             self.collection_graph["revision"] += 1
             return self.collection_graph
         raise AssertionError((method, path))
@@ -129,9 +147,12 @@ def test_first_run_sets_everything_up_and_second_run_is_unchanged(setup, capsys)
     assert (credentials / "metabase-api-key").read_text() == "mb_key_1\n" and "mb_key_1" not in out
     assert fake.settings["ldap-group-sync"] is False and fake.settings["ldap-security"] == "ssl"
     # All Users: no queries on managed connections, no root collection.
-    assert all(entry == {"view-data": "unrestricted", "create-queries": "no"} for entry in fake.data_graph["groups"]["1"].values())
+    assert all(entry == {"view-data": "unrestricted"} for entry in fake.data_graph["groups"]["1"].values())  # "no" is left out
     assert set(fake.data_graph["groups"]["1"]) == {str(i) for i in fake.databases}
-    assert fake.collection_graph["groups"]["1"]["root"] == "none" and fake.collection_graph["groups"]["2"]["root"] == "write"
+    assert "root" not in fake.collection_graph["groups"]["1"] and fake.collection_graph["groups"]["2"]["root"] == "write"
+    # The sample database is deleted and its Examples collection archived.
+    assert not any(d.get("is_sample") for d in fake.databases.values()) and fake.collections[2]["archived"] is True
+    assert "removed: ['sample database', 'sample collection']" in out
     assert not any(f"pw-{u.name}" in out for u in sr.BI_USERS)
 
     fake.writes.clear()
@@ -205,3 +226,32 @@ def test_http_errors_name_the_operation_not_the_body(monkeypatch):
     monkeypatch.setattr(bootstrap.urllib.request, "urlopen", refuse)
     with pytest.raises(bootstrap.BootstrapError, match=r"Metabase refused create connection x \(HTTP 400\)"):
         bootstrap.MetabaseApi("http://m").request("POST", "/api/database", {"details": {"password": "secret"}}, operation="create connection x")
+
+
+def test_a_refused_connection_create_is_retried_then_reported():
+    connection = bootstrap.Connection("default (uat)", {"password": "pw"})
+
+    class Flaky:
+        def __init__(self, failures, status=400):
+            self.failures, self.status, self.calls = failures, status, 0
+
+        def request(self, method, path, body=None, *, operation, expected=(200,), api_key=None):
+            self.calls += 1
+            if self.calls <= self.failures:
+                raise bootstrap.BootstrapError(f"Metabase refused {operation} (HTTP {self.status})", self.status)
+            return {"id": 11}
+
+    pauses = []
+    api = Flaky(failures=2)
+    assert bootstrap.create_connection(api, connection, {"password": "pw"}, pauses.append) == {"id": 11}
+    assert api.calls == 3 and pauses == [bootstrap.CREATE_RETRY_SECONDS] * 2
+
+    api = Flaky(failures=bootstrap.CREATE_ATTEMPTS)
+    with pytest.raises(bootstrap.BootstrapError, match="create connection default \\(uat\\) \\(HTTP 400\\)"):
+        bootstrap.create_connection(api, connection, {"password": "pw"}, pauses.append)
+    assert api.calls == bootstrap.CREATE_ATTEMPTS
+
+    api = Flaky(failures=1, status=403)  # only a failed connection test (400) is retried
+    with pytest.raises(bootstrap.BootstrapError):
+        bootstrap.create_connection(api, connection, {"password": "pw"}, pauses.append)
+    assert api.calls == 1

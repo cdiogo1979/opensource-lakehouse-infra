@@ -73,12 +73,17 @@ def test_only_metabase_is_published_and_only_on_loopback():
 def test_networks_keep_each_service_to_what_it_needs():
     networks = {name: set(service["networks"]) for name, service in SERVICES.items()}
     assert networks == {
-        "metabase": {"metabase", "starrocks-bi", "metabase-identity"},
+        "metabase": {"metabase", "starrocks-bi", "metabase-identity", "metabase-web"},
         "metabase-db": {"metabase"},
         "metabase-sync": {"metabase", "metabase-identity", "metabase-egress"},
     }
     assert COMPOSE["networks"]["metabase"] == {"name": "lakehouse-local_metabase", "driver": "bridge", "internal": True}
     assert COMPOSE["networks"]["metabase-egress"] == {"name": "lakehouse-local_metabase-egress", "driver": "bridge"}
+    # Docker publishes no port of a container on internal networks only: metabase-web carries the
+    # published port, with outbound NAT off so Metabase still has no way out.
+    assert COMPOSE["networks"]["metabase-web"] == {
+        "name": "lakehouse-local_metabase-web", "driver": "bridge",
+        "driver_opts": {"com.docker.network.bridge.enable_ip_masquerade": "false"}}
     # starrocks-bi (StarRocks) and metabase-identity (core) belong to the modules that own the FE, LDAP and Keycloak.
     assert "starrocks-bi" not in COMPOSE["networks"] and "metabase-identity" not in COMPOSE["networks"]
 
@@ -101,6 +106,7 @@ def test_secrets_come_from_files_and_never_from_compose():
 def test_privacy_and_update_settings():
     env = SERVICES["metabase"]["environment"]
     assert env["MB_CHECK_FOR_UPDATES"] == "false" and env["MB_ANON_TRACKING_ENABLED"] == "false"
+    assert env["MB_LOAD_SAMPLE_CONTENT"] == "false"  # no sample SQLite database open to native SQL
     assert env["MB_PLUGINS_DIR"] == "/plugins" and env["MB_DB_TYPE"] == "postgres"
 
 

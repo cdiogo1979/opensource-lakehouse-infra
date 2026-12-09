@@ -113,8 +113,9 @@ class FakeMetabase:
     def put_data_graph(self, revision, groups):
         assert revision == self.data["revision"]
         self.writes.append(("data", json.dumps(groups, sort_keys=True)))
-        for group, entries in groups.items():
-            self.data["groups"].setdefault(group, {}).update(entries)
+        for group, entries in groups.items():  # Metabase leaves the default create-queries ("no") out
+            self.data["groups"].setdefault(group, {}).update(
+                {db: {k: v for k, v in entry.items() if not (k == "create-queries" and v == "no")} for db, entry in entries.items()})
         self.data["revision"] += 1
 
     def collection_graph(self):
@@ -122,8 +123,9 @@ class FakeMetabase:
 
     def put_collection_graph(self, revision, groups):
         self.writes.append(("collections", json.dumps(groups, sort_keys=True)))
-        for group, entries in groups.items():
-            self.colls["groups"].setdefault(group, {}).update(entries)
+        for group, entries in groups.items():  # Metabase leaves "none" out
+            merged = {**self.colls["groups"].get(group, {}), **entries}
+            self.colls["groups"][group] = {c: level for c, level in merged.items() if level != "none"}
         self.colls["revision"] += 1
 
     def collections(self):
@@ -205,16 +207,20 @@ def test_first_cycle_applies_and_second_changes_nothing(world):
     assert ("superuser", 3, False) in metabase.writes and not any(w[:2] == ("superuser", 2) for w in metabase.writes)
     # Data permissions: All Users closed on managed connections only; analyst queries prod only.
     groups = metabase.data["groups"]
-    assert groups["1"]["10"]["create-queries"] == groups["1"]["11"]["create-queries"] == "no"
-    assert groups["1"]["12"]["create-queries"] == "query-builder-and-native"
+
+    def queries(group, db):  # Metabase leaves the default ("no") out
+        return groups[group][db].get("create-queries", "no")
+
+    assert queries("1", "10") == queries("1", "11") == "no" and groups["1"]["10"]["view-data"] == "unrestricted"
+    assert queries("1", "12") == "query-builder-and-native"
     analyst = str(metabase.group_ids["default-analyst"])
-    assert groups[analyst]["10"]["create-queries"] == "query-builder-and-native" and groups[analyst]["11"]["create-queries"] == "no"
+    assert queries(analyst, "10") == "query-builder-and-native" and queries(analyst, "11") == "no"
     # Collections: the product and one metrics collection per connection; others untouched.
     names = {c["name"]: c for c in metabase.collection_list}
     assert {"default", "prod metrics", "uat metrics"} <= set(names)
     assert metabase.colls["groups"]["1"]["900"] == "write"
     assert metabase.colls["groups"][str(developer)][str(names["default"]["id"])] == "write"
-    assert metabase.colls["groups"][analyst][str(names["uat metrics"]["id"])] == "none"
+    assert str(names["uat metrics"]["id"]) not in metabase.colls["groups"][analyst]  # "none" is left out
     # Metadata, foreign keys, and metrics in the right collections.
     lineitem = next(t for t in metabase.tables[10] if t["name"] == "tpch_lineitem")
     orders = next(t for t in metabase.tables[10] if t["name"] == "tpch_orders")

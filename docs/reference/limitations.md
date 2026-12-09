@@ -51,5 +51,6 @@ For everyone. Back to the [README](../../README.md). How to investigate the oper
   - Metabase's password sign-in can't be turned off in OSS, and LDAP sign-in has no password reset there; change passwords in Keycloak.
   - A person can open questions saved in a collection they can see even without access to the connection (Metabase OSS); keep product work in the product collection.
   - Metrics with functions other than the aggregates, `CASE`, arithmetic and `NULLIF` are skipped, and so are computed fields and composite keys (`metabase-status` lists them).
+  - The sync creates no Metabase Models (Browse → Models is empty): the semantic models reach Metabase as table and column metadata and metric cards. Models are a [follow-up](../future-work.md#platform-improvements-already-identified).
   - It needs StarRocks, and about 2.2 GiB while running. Its first start after an upgrade recreates LDAP, Keycloak and the StarRocks FE once.
 - **Public repositories only**: product repositories are read anonymously by Airflow and Jenkins, so they must be public (or reachable without credentials).

@@ -7,6 +7,16 @@ from sync_strategies import access, mapping, planner, products
 ALL_USERS = 1
 
 
+def stored_data(entry):
+    """What Metabase keeps: it leaves the default create-queries ("no") out of the graph."""
+    return {key: value for key, value in entry.items() if not (key == "create-queries" and value == "no")}
+
+
+def stored_collections(entries):
+    """What Metabase keeps: it leaves "none" out of the collection graph."""
+    return {key: value for key, value in entries.items() if value != "none"}
+
+
 def matrix_and_ids(items):
     matrix = access.derive(items)
     group_ids = {group.name: 100 + i for i, group in enumerate(matrix.groups)}
@@ -32,7 +42,7 @@ def test_data_permissions_touch_managed_entries_only_and_converge(items, groups)
     assert all(level == "no" for level in desired[ALL_USERS].values())
     after = {g: dict(e) for g, e in groups.items()}
     for g, entries in patch.items():
-        after.setdefault(g, {}).update(entries)
+        after.setdefault(g, {}).update({db: stored_data(entry) for db, entry in entries.items()})
     assert planner.data_permissions_patch({"revision": 2, "groups": after}, desired) == {}
 
 
@@ -55,7 +65,8 @@ def test_collection_permissions_follow_access_and_converge(items):
     patch = planner.collection_permissions_patch(graph, desired)
     assert "999" not in {c for entries in patch.values() for c in entries}
     for g, entries in patch.items():
-        graph["groups"].setdefault(g, {}).update(entries)
+        current = {**graph["groups"].get(g, {}), **entries}
+        graph["groups"][g] = stored_collections(current)
     assert planner.collection_permissions_patch(graph, desired) == {}
 
 

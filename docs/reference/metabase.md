@@ -6,7 +6,7 @@ The module is Metabase OSS 0.65.6 with the community StarRocks driver, its own P
 
 | Service | What it does | Reaches |
 |---|---|---|
-| `metabase` | The BI application, on `127.0.0.1` only. People sign in with their LDAP username (or email) and password. | StarRocks (from the BI subnet, TLS verified), LDAP (LDAPS) |
+| `metabase` | The BI application, on `127.0.0.1` only (network `metabase-web` carries the published port; it has no outbound NAT, so Metabase can't reach the internet). No sample database or example content. People sign in with their LDAP username (or email) and password. | StarRocks (from the BI subnet, TLS verified), LDAP (LDAPS) |
 | `metabase-db` | Metabase's own data: users, questions, dashboards, collections, settings. | Nothing (internal network) |
 | `metabase-sync` | Every 15 minutes: Metabase groups and permissions from the product files and Keycloak, and the products' semantic models as table and field metadata and metric cards. | Metabase, Keycloak (read users and groups), the product repositories on GitHub (read only) |
 
@@ -36,7 +36,7 @@ It is a separate module: `start` never starts it, and it uses about 2.2 GiB of l
 
    `./scripts/lakehouse.sh stop` stops it too, before StarRocks, Keycloak and LDAP.
 
-To run a sync cycle now (after merging a model change, for example): `./scripts/lakehouse.sh metabase-status --sync-now`.
+To run a sync cycle now (after merging a model change, for example): `./scripts/lakehouse.sh metabase-status --sync-now`. It waits for a running cycle to finish first. A person who signs in for the first time gets their groups at the next cycle.
 
 ## How access works
 
@@ -62,6 +62,7 @@ The sync reads each product's `semantic_models/` from its uat and prod branches 
 
 - **Skipped, with the reason** (see `metabase-status`): computed fields, composite keys and relationships, metrics with other functions (for example `YEAR()`), `ELSE`, or columns not in the dataset, datasets whose source isn't in the connection, and a table described by two models (the first by file path wins).
 - **Removals**: a metric removed from the model is archived in Metabase. While any model file on that branch is invalid, or the copy can't be refreshed, nothing is archived.
+- **No Metabase Models**: the sync sets the tables' own metadata and creates metric cards, but no Models (cards of type model), so Browse → Models stays empty. Models per dataset, and joined Models for composite relationships, are a [follow-up](../future-work.md#platform-improvements-already-identified).
 - **Changes you make by hand** to synced descriptions and metric cards are overwritten when the model changes; questions and dashboards built on them stay.
 
 ## Configuration

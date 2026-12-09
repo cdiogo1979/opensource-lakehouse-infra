@@ -9,8 +9,11 @@ Exit code with --once: 0 ok, 1 partial or failed.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import sys
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
 from . import config
 from .cycle import ModelCopies, run_cycle
@@ -23,6 +26,20 @@ def one_cycle(settings: config.Settings, copies: ModelCopies) -> dict:
     api = MetabaseApi(settings.metabase_url, config.read_secret(settings.api_key_file))
     keycloak = KeycloakGroups(settings.keycloak_url, settings.realm, settings.client_id, config.read_secret(settings.client_secret_file))
     return run_cycle(api, keycloak, data_products, settings.products_dir, copies, settings.state_file)
+
+
+@contextmanager
+def cycle_lock(state_dir: Path):
+    """One cycle at a time: the service's own, `--once` from metabase-status --sync-now (exec in the
+    same container) and start-metabase's first cycle (another container on the same volume) would
+    otherwise refresh the same model copies together, and git fails ("shallow file has changed")."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    with open(state_dir / "cycle.lock", "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def summary(result: dict) -> str:
@@ -43,7 +60,8 @@ def main(argv: list[str] | None = None) -> int:
     copies = ModelCopies(settings.cache_dir)
     while True:
         try:
-            result = one_cycle(settings, copies)
+            with cycle_lock(settings.state_dir):
+                result = one_cycle(settings, copies)
             print(summary(result), flush=True)
             for error in result["errors"][:10]:
                 print(f"  error: {error}", flush=True)
