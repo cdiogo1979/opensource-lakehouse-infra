@@ -54,11 +54,13 @@
 <!-- intent-lifecycle:start -->
 ```json
 {
+  "archive": "aidlc-docs/archive/20261210-release-changelog",
   "current_stage": "DEPLOY - Deploy handoff",
   "intent_id": "20261210-release-changelog",
   "name": "Release Change Log",
   "previous_intent": "aidlc-docs/archive/20261209-metabase-bi",
-  "status": "VERIFICATION_COMPLETE"
+  "status": "CLOSED",
+  "summary": "aidlc-docs/archive/20261210-release-changelog/intent-summary.md"
 }
 ```
 <!-- intent-lifecycle:end -->
