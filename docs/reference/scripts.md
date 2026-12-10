@@ -9,7 +9,7 @@ Reference: where the commands live. Back to the [README](../../README.md).
 | `scripts/setup/` | credentials, certificates, and preflight checks used by `start`; `lock-workload-python.sh` regenerates the workload lock; `prepare-librechat.py` writes the LibreChat secrets file (used by `start-librechat`); `prepare-metabase.py` creates the Metabase secrets and `metabase.env` (used by `start-metabase`) |
 | `infra/workload-python/` | the shared workload Python packages (`requirements.in`, `requirements.lock`) and `workload_python.py`, their checks and installer |
 | `scripts/bootstrap/` | realm users and Spark smoke steps used by the product bootstrap |
-| `scripts/operations/` | `create-data-product.sh`, `remove-data-product.sh`, `create-user.sh`, `migrate-users-to-ldap.py` (once, for older stacks), and the full reset |
+| `scripts/operations/` | `create-data-product.sh`, `remove-data-product.sh`, `create-user.sh`, `migrate-users-to-ldap.py` (once, for older stacks), `metabase-sync-status.py` (used by `metabase-status`), and the full reset |
 | `data-products/` | one configuration file per data product |
 | `infra/products/` | the product model, template, Jenkins renderer, and `product-cli.py` |
 | `scripts/clients/` | `starrocks-login.sh` (username and password over TLS) |
@@ -20,4 +20,4 @@ Documentation: `python3 scripts/verify/docs-links.py` checks every relative link
 
 Vulnerabilities: `python3 scripts/verify/list-images.py [--check]` lists the external images (and which aren't pinned by digest); `python3 scripts/verify/vulnerability-scan.py --dry-run --out DIR [--only NAME]` runs the Trivy scan of the [vulnerability workflow](vulnerability-alerts.md) locally without submitting.
 
-Tests: `python3 -m pytest -q tests` (`pytest.ini` adds the Hub modules' folder to the import path). The token broker's behavioral tests run inside its image (`scripts/verify/broker-unit-tests.sh`), the DAG factory's Airflow-side tests inside the Airflow image (`scripts/verify/dag-factory-tests.sh`), and the two MCP servers' tests inside their images (`scripts/verify/semantic-models-mcp-tests.sh`, `scripts/verify/starrocks-mcp-tests.sh`).
+Tests: `python3 -m pytest -q tests` (`pytest.ini` adds the Hub modules' folder to the import path). The token broker's behavioral tests run inside its image (`scripts/verify/broker-unit-tests.sh`), the DAG factory's Airflow-side tests inside the Airflow image (`scripts/verify/dag-factory-tests.sh`), the two MCP servers' tests inside their images (`scripts/verify/semantic-models-mcp-tests.sh`, `scripts/verify/starrocks-mcp-tests.sh`), and the Metabase sync's tests inside its image (`scripts/verify/metabase-sync-tests.sh`).

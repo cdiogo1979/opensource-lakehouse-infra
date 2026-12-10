@@ -75,7 +75,7 @@ Details: [Identity](reference/identity.md).
 - **Airflow audit data is sensitive**: run arguments (`dag_run.conf`) are exposed exactly as triggered, and Airflow masks only the secrets it knows of in its audit log; only the audit product's owners, developers and writer can read them ([Airflow](reference/airflow.md#audit-exposure)). Don't pass secrets as run arguments.
 - **Polaris audit data is sensitive**: its events name every principal and table, and scan reports may carry filter values; only the audit product's owners, developers and writer can read it ([Polaris](reference/polaris.md#audit-capture)).
 - **Loopback only**: every published port binds to `127.0.0.1`; LDAP, the Polaris management port, and the internal service ports are not published.
-- **Separate networks**: `core`, `data-access` (Spark to Polaris and RustFS), `jupyter-user` (user servers and the Hub broker), `airflow-internal`, `airflow-spark`, `starrocks`, `rustfs-identity` (RustFS to Keycloak only), and the data agent's `librechat` (internal), `librechat-identity` (LibreChat to Keycloak), `librechat-egress` (LibreChat to the model provider) and `starrocks-agent` (the StarRocks MCP server to the FE), and Metabase's `metabase` (internal), `metabase-identity` (Metabase to LDAP, the sync to Keycloak), `metabase-egress` (the sync to GitHub), `metabase-web` (only Metabase's published port, no outbound NAT) and `starrocks-bi` (Metabase to the FE) keep each container on the networks it needs.
+- **Separate networks**: `core`, `data-access` (Spark to Polaris and RustFS), `jupyter-user` (user servers and the Hub broker), `airflow-internal`, `airflow-spark`, `starrocks`, `rustfs-identity` (RustFS to Keycloak only), `polaris-audit` (Polaris's database to the StarRocks FE and BE, for the audit export) and `airflow-audit` (Airflow's database to the StarRocks FE and BE), and the data agent's `librechat` (internal), `librechat-identity` (LibreChat to Keycloak), `librechat-egress` (LibreChat to the model provider) and `starrocks-agent` (the StarRocks MCP server to the FE), and Metabase's `metabase` (internal), `metabase-identity` (Metabase to LDAP, the sync to Keycloak), `metabase-egress` (the sync to GitHub), `metabase-web` (only Metabase's published port, no outbound NAT) and `starrocks-bi` (Metabase to the FE) keep each container on the networks it needs.
 
 ## 6. Secrets
 
@@ -124,7 +124,7 @@ An assessment of running the stack on a cloud provider with its published ports 
 **Assumptions**:
 - Every connection uses HTTPS or TLS, with certificates from a trusted certificate provider (no self-signed certificates, no plain HTTP sign-ins).
 - Every user and service account has its own strong password; the published default password is not used.
-- The stack is otherwise as built here: one machine, the same ports published (Keycloak, Airflow, JupyterHub, Jenkins, Polaris, RustFS, StarRocks), the same images.
+- The stack is otherwise as built here: one machine, the same ports published (Keycloak, Airflow, JupyterHub, Jenkins, Polaris, RustFS, StarRocks, and the optional LibreChat and Metabase), the same images.
 
 **Overall risk: medium.** Strong passwords and TLS remove the easiest attacks (guessed passwords, credentials read on the network). What remains comes from about ten public services, admin interfaces included, single-factor logins, and the known vulnerabilities of the images that become internet-facing. The Spark and Jupyter jar findings stay low: those containers are not reachable from outside.
 

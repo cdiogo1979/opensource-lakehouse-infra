@@ -20,6 +20,7 @@ Always create `aidlc-docs/current/deploy/pr_request.md`. Use the exact filename 
 - **Verification**: build/test results, what was not run, and any accepted verification waiver. A waiver is never presented as a pass.
 - **Deployment**: whether ordered deployment steps are required and link to `deploy_instructions.md` when it exists.
 - **Risks and limitations**: known compatibility, data, security, or operational concerns and required follow-up.
+- **Change log**: when the repository has a `CHANGELOG.md`, the lines this change adds under "Unreleased" (and its upgrade steps, if any). Add them to `CHANGELOG.md` in the same change. Follow-ups the change delivers are removed from the repository's follow-up list.
 
 Write it as a proposed PR description. Do not claim a PR was created, merged, or approved. Avoid secrets and sensitive environment values.
 

@@ -52,7 +52,7 @@ The reset deletes all local platform state, so the next start begins from nothin
 | Deleted | Kept |
 |---|---|
 | All `lakehouse-local` containers, including Jupyter user servers and Airflow Spark runs | Docker images |
-| All platform volumes: realm and users, catalogs, buckets and objects, JupyterHub state and user homes, Jenkins home, Airflow metadata, and StarRocks metadata and storage | Other projects' containers, volumes, and networks |
+| All platform volumes: realm and users, catalogs, buckets and objects, JupyterHub state and user homes, Jenkins home, Airflow metadata and task logs, StarRocks metadata and storage, LibreChat conversations and model copies, and Metabase's database, model copies and sync state | Other projects' containers, volumes, and networks |
 | The `lakehouse-local` networks | Tracked files in this repository |
 | `.runtime/credentials`, `.runtime/container-mounts`, `.runtime/airflow-dag-bundles`, `.runtime/state` (secrets, certificates, bundles, applied product names); the LDAP directory (`ldap-data`) | Other `.runtime` entries, such as `.runtime/backups`, and the product files in `data-products/` |
 
@@ -79,6 +79,8 @@ The reset deletes all local platform state, so the next start begins from nothin
   `infra/keycloak/bootstrap-realm.py` refuses to continue while the file and Keycloak disagree.
 - **Checkpoint keys**: `./scripts/lakehouse.sh rotate-checkpoint-keys [--product FILE]` (see [Streaming checkpoints](streaming-checkpoints.md)).
 - **Lineage keys**: `./scripts/lakehouse.sh rotate-lineage-keys [--product FILE]` (see [Spark lineage](spark-lineage.md)).
+- **LibreChat data agent**: replace `.runtime/credentials/anthropic-api-key` (one line, `0600`), then run `./scripts/lakehouse.sh start-librechat`, which rewrites the container's secrets file ([LibreChat data agent](librechat-agent.md#configuration)).
+- **Metabase**: rotate a BI user's password as described in [Metabase BI](metabase.md#configuration); its other secrets are listed there.
 - **StarRocks catalog secret**: `python3 infra/starrocks/bootstrap-starrocks.py --recreate-catalogs` (see [StarRocks](starrocks.md#users)).
 - **JupyterHub broker trust**: see [JupyterHub](jupyterhub.md). **Auth-state key**: do not regenerate it while Hub sessions must stay readable.
 - **LDAP**:

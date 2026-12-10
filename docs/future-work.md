@@ -101,15 +101,20 @@ Suggested path: option 1 first, then toward option 3 in steps, lowest risk and h
 
 ## Platform improvements already identified
 
-Recorded as follow-ups during earlier intents:
+This is the platform's one list of follow-ups: smaller improvements recorded by earlier intents, each checked against the code on 2026-12-10. An intent that delivers one removes it here and names it in the [Changelog](../CHANGELOG.md).
 
-| Improvement | Why |
-|---|---|
-| A per-workflow parallelism limit and per-job Spark memory | A run's tasks share one Spark container; too many at once run it out of memory |
-| A higher Jupyter memory limit | Each Spark notebook holds 1 to 1.5 GiB of a server's 2 GiB |
-| Verify storage-credential refresh for long writes | A single Iceberg write over about 50 minutes is not verified |
-| A least-privilege identity for the reconcilers | They use the Keycloak administrator today |
-| Restart JupyterHub when the product model changes | The Hub keeps the model it started with |
-| Metabase Models from the semantic models: one per dataset, plus joined Models for composite relationships | Metabase gets table metadata and metric cards only, so Browse → Models is empty and composite relationships are skipped (decided 2026-12-09, intent `20261209-metabase-bi`) |
-
-Current status of the follow-ups: `aidlc-docs/current/aidlc-state.md`.
+| Improvement | Why | Recorded by |
+|---|---|---|
+| A per-workflow parallelism limit and per-job Spark memory | A run's tasks share one Spark container; too many at once run it out of memory | Documentation restructure, 2026-11-11 (from earlier intents) |
+| A higher Jupyter memory limit | Each Spark notebook holds 1 to 1.5 GiB of a server's 2 GiB | Documentation restructure, 2026-11-11 (from earlier intents) |
+| Verify storage-credential refresh for long writes | A single Iceberg write over about 50 minutes is not verified | Documentation restructure, 2026-11-11 (from earlier intents) |
+| A least-privilege identity for the reconcilers | They sign in to Keycloak as its administrator (`admin-cli`) | Documentation restructure, 2026-11-11; again by Metabase BI, 2026-12-09 |
+| Restart JupyterHub when the product model changes | The Hub keeps the product model it started with | Shared workload requirements, 2026-11-10 |
+| Metabase Models from the semantic models: one per dataset, plus joined Models for composite relationships | Metabase gets table metadata and metric cards only, so Browse → Models is empty and composite relationships are skipped | Metabase BI, 2026-12-09 |
+| Delete the volume `starrocks-fe-plugins` in `reset` | `scripts/operations/reset-lakehouse.py` doesn't list it, so a reset leaves the old AuditLoader package behind | Release change log review, 2026-12-10 |
+| Refuse a non-ASCII-digit StarRocks port cleanly in `lakehouse_starrocks` | A port such as `¹` passes `str.isdigit()` and then fails with a ValueError instead of a clear refusal | Airflow audit exposure, 2026-11-30 |
+| Add `api_key` to the Spark redaction pattern | `REDACTION_REGEX` in `lakehouse_spark.py` hides secrets, passwords, tokens, access keys and credentials, but not API keys | Airflow run hygiene, 2026-11-30 |
+| Make `test_workflow_spec` pass on case-insensitive file systems | One property test fails on macOS (two workflow names differing only in case) | Airflow run hygiene, 2026-11-30 |
+| Run the Spark runtime image as a non-root user | It runs as root today | Spark base image, 2026-11-12 |
+| Adopt the first RustFS release that bundles console v0.1.38 or later | The console's bucket list reloads in a loop for Keycloak users ([rustfs/console#271](https://github.com/rustfs/console/issues/271)) | RustFS Keycloak OIDC |
+| Propose upstream that Iceberg write `offsets/0` through the checkpoint's file system | It would make the dedicated `s3ckpt://` scheme unnecessary | Spark S3 checkpoints, 2026-11-11 |
