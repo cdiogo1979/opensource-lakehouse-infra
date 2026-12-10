@@ -38,6 +38,7 @@ cp .env.example .env                    # first time only
 ./scripts/lakehouse.sh start            # 1. start core and the enabled modules
 ./scripts/bootstrap-default-product.sh  # 2. create realm, users, and every data product
 ./scripts/lakehouse.sh start-airflow    # optional: Airflow
+./scripts/lakehouse.sh start-librechat  # optional: the LibreChat data agent (needs an Anthropic API key)
 ./scripts/lakehouse.sh start-metabase   # optional: Metabase BI
 ```
 
@@ -48,7 +49,7 @@ cp .env.example .env                    # first time only
   - Polaris catalogs, namespaces, and grants
   - Spark smoke tables
   - StarRocks catalogs, roles, and users
-- Both steps are safe to rerun, and existing data is preserved. Requirements: an arm64 machine (Apple silicon; [why](../reference/limitations.md)), Docker with Compose V2, Python 3, and OpenSSL; StarRocks needs about 6 GB of memory. To turn modules off, see [Compose modules](../components.md#compose-modules).
+- Both steps are safe to rerun, and existing data is preserved. Requirements: an arm64 machine (Apple silicon; [why](../reference/limitations.md)), Docker with Compose V2, Python 3, and OpenSSL; StarRocks needs about 7 GiB of memory (FE 3 GiB, BE 4 GiB). To turn modules off, see [Compose modules](../components.md#compose-modules).
 - Each bootstrap step can also run on its own: [Running bootstrap steps individually](../reference/operations.md#running-bootstrap-steps-individually).
 
 ## 2. Sign in and administer the realm
@@ -120,7 +121,9 @@ The file format and access levels: [Data products](../reference/data-products.md
 | Secrets and rotation (client secrets, LDAP, checkpoint keys) | [Operations — secrets](../reference/operations.md#secrets-and-rotation) |
 | Change the workload Python packages | [Workload Python environment](../reference/workload-python.md#changing-it) |
 | Moving an older stack to LDAP | [Identity — migration](../reference/identity.md#moving-an-existing-stack-to-ldap) |
+| LibreChat data agent: start, status, the Anthropic key | [LibreChat data agent](../reference/librechat-agent.md) |
 | Metabase: start, status, sync now, rotate a BI password | [Metabase BI](../reference/metabase.md) |
+| Upgrade to a new release | [Changelog](../../CHANGELOG.md): each release's upgrade steps |
 | Change the platform itself (code, configuration, components) | [AI-DLC: the change workflow](../reference/aidlc.md) |
 
 ## 6. Troubleshoot
