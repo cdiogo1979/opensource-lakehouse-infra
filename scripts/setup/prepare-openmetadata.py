@@ -7,6 +7,7 @@ Creates once, in .runtime/credentials (mode 0600):
   openmetadata-sync-client-secret          Keycloak client openmetadata-sync (the access sync reads groups)
   starrocks-openmetadata-password          StarRocks user srv-openmetadata (metadata, profiler, samples)
   starrocks-openmetadata-lineage-password  StarRocks user srv-openmetadata-lineage (the two gold tables)
+  starrocks-openmetadata-grants-password   StarRocks user srv-openmetadata-grants (the sys grant views)
   openmetadata-airflow-password            Airflow Viewer openmetadata-ingest
   openmetadata-jwt-private.der, openmetadata-jwt-public.der, openmetadata-jwt-key-id
                                            the server's token signing key (RSA 2048, PKCS#8 DER);
@@ -45,6 +46,7 @@ GENERATED = {
     "openmetadata-sync-client-secret": 32,
     "starrocks-openmetadata-password": 24,
     "starrocks-openmetadata-lineage-password": 24,
+    "starrocks-openmetadata-grants-password": 24,
     "openmetadata-airflow-password": 24,
 }
 PRIVATE_KEY = "openmetadata-jwt-private.der"
@@ -55,6 +57,7 @@ STAGED = {
     "openmetadata-db-password": "db-password",
     "starrocks-openmetadata-password": "starrocks-password",
     "starrocks-openmetadata-lineage-password": "starrocks-lineage-password",
+    "starrocks-openmetadata-grants-password": "starrocks-grants-password",
     "openmetadata-airflow-password": "airflow-password",
     "openmetadata-sync-client-secret": "keycloak-sync-secret",
     PRIVATE_KEY: "jwt-private.der",

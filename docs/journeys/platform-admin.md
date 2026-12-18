@@ -125,7 +125,7 @@ The file format and access levels: [Data products](../reference/data-products.md
 | Moving an older stack to LDAP | [Identity — migration](../reference/identity.md#moving-an-existing-stack-to-ldap) |
 | LibreChat data agent: start, status, the Anthropic key | [LibreChat data agent](../reference/librechat-agent.md) |
 | Metabase: start, status, sync now, rotate a BI password | [Metabase BI](../reference/metabase.md) |
-| OpenMetadata: start, status, sync now, break-glass admin token | [OpenMetadata catalog](../reference/openmetadata.md) |
+| OpenMetadata: start, status, sync now, break-glass admin token; StarRocks grants made by hand (`manual` rows of the Access grants property) | [OpenMetadata catalog](../reference/openmetadata.md), [Access grants](../reference/openmetadata.md#access-grants) |
 | Upgrade to a new release | [Changelog](../../CHANGELOG.md): each release's upgrade steps |
 | Change the platform itself (code, configuration, components) | [AI-DLC: the change workflow](../reference/aidlc.md) |
 

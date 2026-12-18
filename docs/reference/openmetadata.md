@@ -65,9 +65,10 @@ flowchart LR
     MP --> LN["lineage"]
     MU --> LN
     AF --> LN
+    AC --> GR["grants"]
 ```
 
-Text alternative: the StarRocks metadata tasks (prod, uat) and the Airflow task run first. The Metabase task runs after the StarRocks metadata. The access task runs after all of them, unless one failed. Each environment's view lineage task runs after its metadata task. Each environment's sample task runs only after the access task succeeded, and its profiler task after the sample task succeeded or was skipped. The lineage task runs after the StarRocks metadata and Airflow tasks.
+Text alternative: the StarRocks metadata tasks (prod, uat) and the Airflow task run first. The Metabase task runs after the StarRocks metadata. The access task runs after all of them, unless one failed. Each environment's view lineage task runs after its metadata task. Each environment's sample task runs only after the access task succeeded, and its profiler task after the sample task succeeded or was skipped. The lineage task runs after the StarRocks metadata and Airflow tasks. The grants task runs after the access task, unless it failed.
 
 | Task | Does | As |
 |---|---|---|
@@ -79,6 +80,7 @@ Text alternative: the StarRocks metadata tasks (prod, uat) and the Airflow task 
 | `starrocks_samples_<env>` | 20 sample rows per changed table (below; no auto-classification). | `srv-openmetadata` |
 | `starrocks_profiler_<env>` | Table and column statistics, per changed table, on a 10% sample: counts, nulls, distinct, min, max, mean, sum, standard deviation, lengths. No median, quartiles or histograms (they fail on StarRocks external catalogs). | `srv-openmetadata` |
 | `lineage` | The latest lineage (below). | StarRocks `srv-openmetadata-lineage`, `lakehouse-sync-bot` |
+| `grants` | The live StarRocks access grants on the products' prod and uat schemas, tables and MVs (below). | StarRocks `srv-openmetadata-grants`, `lakehouse-sync-bot` |
 
 **Changed tables.** The sample and profiler tasks read only tables written since their latest profile (newest Iceberg snapshot, or the MV's last refresh), tables never profiled, and tables last profiled more than 7 days ago. MVs refresh hourly, so they are read every run. A task with nothing to read is skipped. The metadata tasks always read every table.
 
@@ -95,6 +97,24 @@ Only one task runs at a time. Each container gets only its own secret files, rea
 - **Tables are fully readable by everyone** (role `lakehouse-table-read`): OpenMetadata's schema pages ask for fields that need its full read. A deny rule in the same policy keeps sample rows and profiles to the users whose value role matches the table (bots excepted, for the profiler and sampler).
 - **Changes by people are kept**: owners you set yourself, and tags of other classifications, are left alone. The platform sets owners only when there are none or when only platform teams own the asset.
 - **What the platform manages** carries `Managed by the lakehouse platform` at the start of its description. The sync removes only such entities, and never removes users.
+
+## Access grants
+
+Each product schema, table, view and MV of `starrocks_prod` and `starrocks_uat` has a custom property **Access grants**: who can do what in StarRocks, read from StarRocks itself each day by the `grants` task, so grants made by hand appear too. Everyone signed in can read it; only the platform writes it.
+
+| Column | Holds |
+|---|---|
+| Grantee | The StarRocks role (`role_default_analyst`), or `user '<name>'` for privileges given to a user directly, or `<role> via <role>` when a role was granted to another role. People holding a role are not listed. |
+| Group or team | For a product role, its Keycloak group and OpenMetadata team (`role-default-analyst / default-analyst`; writers have no team); `Metabase <product> <env>` for a Metabase connection's role; `role-platform-admin`. |
+| Privileges | On a table or MV: the privileges the grantee holds on it (`SELECT`, `INSERT`, ...). On a schema: privileges on the catalog (`USAGE (catalog lakehouse)`) and on the schema (`CREATE TABLE`, ...), and the grantee's table and MV privileges with how many of the schema's objects they cover (`SELECT (all 18 tables)`, `INSERT (1 of 18 tables)`). |
+| Origin | `product`: given by the product files. `platform`: a platform role or service user (the platform admin role, the OpenMetadata and Metabase service users, the audit loader, StarRocks' built-in roles). `manual`: neither, such as a grant made by hand or a role the platform doesn't manage. When a product role holds more than its file gives, the extra privileges are a separate `manual` row. |
+| Grantable | Whether the grantee may grant the privileges on. |
+
+- **Scope is not shown**: StarRocks reports a grant on a whole schema or catalog as one grant per existing table, so a table shows what each grantee holds on it, not how it was granted. Reading the grants' original form would need the `GRANT` privilege on the whole system.
+- **When**: daily, and with `openmetadata-status --sync-now`. The product scripts don't refresh it, so a product change shows the next day. Only changed objects are written.
+- **The reader** `srv-openmetadata-grants` (role `openmetadata_grants`) may only read StarRocks' grant views (`sys.grants_to_roles`, `sys.grants_to_users`, `sys.role_edges`).
+- **If StarRocks can't be read**, the task fails and the stored values stay. Grant rows of a form the task doesn't know are left out and counted in its log.
+- `openmetadata-status` shows how many schemas and tables hold the property and how many `manual` rows there are.
 
 ## Domains and data products
 
@@ -126,9 +146,9 @@ The `lineage` task reads the audit product's prod gold tables `lineage_table_lat
 | Port and subnet | `.env`: `OPENMETADATA_HOST_PORT` (8585), `OPENMETADATA_INGEST_SUBNET` (`10.250.252.0/24`; a /8, /16 or /24 that overlaps `STARROCKS_AGENT_SUBNET`, `STARROCKS_BI_SUBNET` and no other network) |
 | Memory | `OPENMETADATA_MEMORY_LIMIT` 2560m with `OPENMETADATA_HEAP` 1G; `OPENMETADATA_SEARCH_MEMORY_LIMIT` 2g with `OPENMETADATA_SEARCH_HEAP` 768m; `OPENMETADATA_DB_MEMORY_LIMIT` 512m; one ingestion container `LAKEHOUSE_OPENMETADATA_TASK_MEMORY` 1536m (Airflow scheduler environment). Lower limits were OOM-killed in testing. |
 | Disk | OpenSearch uses absolute disk watermarks (low 3 GB, high 2 GB, flood 1 GB free). Its default percentages blocked index creation on a Docker disk at 92%. The ingestion image is 6.8 GB. |
-| Secrets | `.runtime/credentials/` (0600): `openmetadata-db-password`, `openmetadata-oidc-client-secret`, `openmetadata-sync-client-secret`, `starrocks-openmetadata-password`, `starrocks-openmetadata-lineage-password`, `openmetadata-airflow-password`, `openmetadata-metabase-api-key` (made by the Metabase bootstrap), `openmetadata-jwt-private.der`, `openmetadata-jwt-public.der` and `openmetadata-jwt-key-id` (the server's token signing key), `openmetadata-ingestion-bot-token`, `openmetadata-sync-bot-token`. Containers mount read-only copies from `.runtime/container-mounts/openmetadata/`; the server's environment values are in `.runtime/container-mounts/openmetadata.env` (0600). Never printed. |
+| Secrets | `.runtime/credentials/` (0600): `openmetadata-db-password`, `openmetadata-oidc-client-secret`, `openmetadata-sync-client-secret`, `starrocks-openmetadata-password`, `starrocks-openmetadata-lineage-password`, `starrocks-openmetadata-grants-password`, `openmetadata-airflow-password`, `openmetadata-metabase-api-key` (made by the Metabase bootstrap), `openmetadata-jwt-private.der`, `openmetadata-jwt-public.der` and `openmetadata-jwt-key-id` (the server's token signing key), `openmetadata-ingestion-bot-token`, `openmetadata-sync-bot-token`. Containers mount read-only copies from `.runtime/container-mounts/openmetadata/`; the server's environment values are in `.runtime/container-mounts/openmetadata.env` (0600). Never printed. |
 | Images | `docker.getcollate.io/openmetadata/server:2.1.1` and `.../ingestion:2.1.1`, `opensearchproject/opensearch:3.4.0`, `postgres:17.11-alpine3.24`, all pinned by digest and in the vulnerability scan |
-| StarRocks | `'srv-openmetadata'@'<subnet pattern>'`, role `openmetadata_reader`: read on every product's prod and uat namespaces and MV databases. `'srv-openmetadata-lineage'@'<subnet pattern>'`, role `openmetadata_lineage`: read on the two gold tables only. |
+| StarRocks | `'srv-openmetadata'@'<subnet pattern>'`, role `openmetadata_reader`: read on every product's prod and uat namespaces and MV databases. `'srv-openmetadata-lineage'@'<subnet pattern>'`, role `openmetadata_lineage`: read on the two gold tables only. `'srv-openmetadata-grants'@'<subnet pattern>'`, role `openmetadata_grants`: read on the three grant views only. |
 
 **Break-glass admin**: there is no password sign-in. To get a 10-minute admin token for the API:
 

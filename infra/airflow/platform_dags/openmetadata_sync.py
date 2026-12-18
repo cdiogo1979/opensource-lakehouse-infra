@@ -47,6 +47,7 @@ TASK_SECRETS = {
     "airflow": ("ingestion-bot-token", "airflow-password"),
     "access": ("sync-bot-token", "keycloak-sync-secret"),
     "lineage": ("sync-bot-token", "starrocks-lineage-password"),
+    "grants": ("sync-bot-token", "starrocks-grants-password"),
 }
 LOGGER = logging.getLogger(__name__)
 
@@ -70,8 +71,11 @@ def mounts(task: str, host_root: Path) -> dict[str, dict[str, str]]:
         str(host_root / "infra/products/data_products.py"): {"bind": "/opt/lakehouse/openmetadata/data_products.py", "mode": "ro"},
         str(host_root / "data-products"): {"bind": "/opt/lakehouse/data-products", "mode": "ro"},
     }
-    if task.startswith("starrocks_") or task == "lineage":
+    if task.startswith("starrocks_") or task in ("lineage", "grants"):
         volumes[str(staging / "starrocks-ca.crt")] = {"bind": "/run/lakehouse/openmetadata/starrocks-ca.crt", "mode": "ro"}
+    if task == "grants":  # the product files' grants come from the StarRocks bootstrap's model (BR-G5.1)
+        volumes[str(host_root / "infra/starrocks")] = {"bind": "/opt/lakehouse/infra/starrocks", "mode": "ro"}
+        volumes[str(host_root / "infra/products/data_products.py")] = {"bind": "/opt/lakehouse/infra/products/data_products.py", "mode": "ro"}
     for name in TASK_SECRETS[task]:
         volumes[str(staging / "openmetadata" / name)] = {"bind": f"/run/secrets/openmetadata/{name}", "mode": "ro"}
     return volumes
@@ -162,7 +166,7 @@ def _task(dag: DAG, task: str, environment: str | None = None, trigger_rule: str
 
 with DAG(
     dag_id=DAG_ID,
-    description="OpenMetadata: StarRocks, Metabase and Airflow metadata, access, data values and latest lineage.",
+    description="OpenMetadata: StarRocks, Metabase and Airflow metadata, access, data values, latest lineage and StarRocks access grants.",
     schedule="0 3 * * *",
     start_date=datetime(2026, 12, 1, tzinfo=timezone.utc),
     catchup=False,
@@ -178,6 +182,7 @@ with DAG(
     access = _task(dag, "access", trigger_rule=TriggerRule.NONE_FAILED)
     view_lineage = [_task(dag, "starrocks_lineage", env) for env in ("prod", "uat")]
     lineage = _task(dag, "lineage")
+    access_grants = _task(dag, "grants", trigger_rule=TriggerRule.NONE_FAILED)
 
     metadata >> metabase
     [*metadata, airflow_task, metabase] >> access
@@ -190,3 +195,5 @@ with DAG(
         samples = _task(dag, "starrocks_samples", env)
         access >> samples >> _task(dag, "starrocks_profiler", env, trigger_rule=TriggerRule.NONE_FAILED)
     [*metadata, airflow_task] >> lineage
+    # Live StarRocks grants on the product schemas and tables, once the catalog holds them (BR-G6.5).
+    access >> access_grants

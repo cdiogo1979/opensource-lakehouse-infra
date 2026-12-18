@@ -26,7 +26,7 @@ from .workflows import describe, run_workflows
 EXIT_DONE, EXIT_FAILED, EXIT_SKIP = 0, 1, 3
 SECRETS_DIR = Path(os.environ.get("LAKEHOUSE_OM_SECRETS", "/run/secrets/openmetadata"))
 PRODUCTS_DIR = Path(os.environ.get("LAKEHOUSE_DATA_PRODUCTS_DIR", "/opt/lakehouse/data-products"))
-TASKS = ("starrocks_metadata", "starrocks_lineage", "starrocks_profiler", "starrocks_samples", "metabase", "airflow", "access", "lineage")
+TASKS = ("starrocks_metadata", "starrocks_lineage", "starrocks_profiler", "starrocks_samples", "metabase", "airflow", "access", "lineage", "grants")
 ENVIRONMENT_TASKS = {"starrocks_metadata", "starrocks_lineage", "starrocks_profiler", "starrocks_samples"}
 VALUE_MODES = {"profiler", "samples"}
 LOGGER = logging.getLogger("lakehouse_openmetadata")
@@ -139,6 +139,19 @@ def main(argv: list[str] | None = None) -> int:
             tables, columns = lineage.read_gold(products, host, int(port), secret("starrocks-lineage-password"), endpoints.starrocks_ca)
             report = lineage.publish(OpenMetadata(endpoints.openmetadata, secret("sync-bot-token")), products, tables, columns)
             LOGGER.info("Lineage publish: %s", json.dumps(report, sort_keys=True))
+        elif args.task == "grants":
+            from . import grants
+            from .om_client import OpenMetadata
+
+            host, _, port = endpoints.starrocks.partition(":")
+            password = secret("starrocks-grants-password")
+            desired, grantees = grants.platform_model(products)
+            sync = grants.GrantsSync(OpenMetadata(endpoints.openmetadata, secret("sync-bot-token")), products,
+                                     lambda: grants.read_grants(host, int(port), password, endpoints.starrocks_ca), desired, grantees)
+            report = sync.run()
+            LOGGER.info("Access grants: %s", json.dumps(report, sort_keys=True))
+            if report["failed"]:
+                raise RuntimeError(f"{len(report['failed'])} object(s) could not be written")
     except Skip as reason:
         LOGGER.info("SKIP: %s", reason)
         return EXIT_SKIP

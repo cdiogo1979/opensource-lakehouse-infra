@@ -254,6 +254,7 @@ def test_dag_order_limits_and_names():
         assert profiler.upstream == {samples.task_id} and profiler.trigger_rule == "none_failed"
         assert tasks[f"starrocks_lineage_{env}"].upstream == {f"starrocks_metadata_{env}"}
     assert tasks["lineage"].upstream == {"starrocks_metadata_prod", "starrocks_metadata_uat", "airflow"}
+    assert tasks["grants"].upstream == {"access"} and tasks["grants"].trigger_rule == "none_failed"
     name = module.container_name("starrocks_metadata", "prod", "manual__2026")
     assert name.startswith("lakehouse-om-starrocks-metadata-prod-") and len(name.rsplit("-", 1)[1]) == 12
 
@@ -265,7 +266,9 @@ def test_each_task_mounts_only_its_secrets(task):
     secrets = sorted(v["bind"].rsplit("/", 1)[1] for v in volumes.values() if v["bind"].startswith("/run/secrets/"))
     assert secrets == sorted(module.TASK_SECRETS[task])
     assert all(v["mode"] == "ro" for v in volumes.values())
-    assert ("sync-bot-token" in secrets) == (task in ("access", "lineage"))  # only these act as the admin bot
+    assert ("sync-bot-token" in secrets) == (task in ("access", "lineage", "grants"))  # only these act as the admin bot
+    starrocks_code = {v["bind"] for v in volumes.values() if v["bind"].startswith("/opt/lakehouse/infra/")}
+    assert starrocks_code == ({"/opt/lakehouse/infra/starrocks", "/opt/lakehouse/infra/products/data_products.py"} if task == "grants" else set())
     assert module.networks(task) == ([module.INGEST_NETWORK, module.IDENTITY_NETWORK] if task == "access" else [module.INGEST_NETWORK])
 
 
@@ -313,8 +316,12 @@ def test_openmetadata_roles_read_exactly_prod_uat_and_the_gold_tables():
     assert lineage_role == {bootstrap.Grant(sr.OPENMETADATA_LINEAGE_ROLE, "USAGE", "lakehouse", "CATALOG"),
                             bootstrap.Grant(sr.OPENMETADATA_LINEAGE_ROLE, "SELECT", "lakehouse", "TABLE audit_lh.lineage_table_latest"),
                             bootstrap.Grant(sr.OPENMETADATA_LINEAGE_ROLE, "SELECT", "lakehouse", "TABLE audit_lh.lineage_column_latest")}
-    assert [u.name for u in model.openmetadata_users] == ["srv-openmetadata", "srv-openmetadata-lineage"]
-    assert [u.password_file for u in model.openmetadata_users] == ["starrocks-openmetadata-password", "starrocks-openmetadata-lineage-password"]
+    assert [u.name for u in model.openmetadata_users] == ["srv-openmetadata", "srv-openmetadata-lineage", "srv-openmetadata-grants"]
+    assert [u.password_file for u in model.openmetadata_users] == ["starrocks-openmetadata-password", "starrocks-openmetadata-lineage-password",
+                                                                   "starrocks-openmetadata-grants-password"]
+    grants_role = {g for g in grants if g.role == sr.OPENMETADATA_GRANTS_ROLE}
+    assert grants_role == {bootstrap.Grant(sr.OPENMETADATA_GRANTS_ROLE, "USAGE", "default_catalog", "CATALOG")} | {
+        bootstrap.Grant(sr.OPENMETADATA_GRANTS_ROLE, "SELECT", "default_catalog", f"TABLE {view}") for view in sr.GRANT_VIEWS}
 
 
 @given(products)

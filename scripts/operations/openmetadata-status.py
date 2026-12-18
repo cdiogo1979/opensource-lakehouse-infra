@@ -65,8 +65,10 @@ def catalog_counts() -> list[str]:
         om = bootstrap.OpenMetadata(f"http://127.0.0.1:{os.environ.get('OPENMETADATA_HOST_PORT', '8585')}/api", bootstrap.admin_token(), timeout=20)
         lines = ["Catalog:"]
         unassigned = 0
+        with_grants: list[dict] = []
         for environment in ("prod", "uat"):
-            tables = om.list_all("/v1/tables", service=f"starrocks_{environment}", fields="domains")
+            tables = om.list_all("/v1/tables", service=f"starrocks_{environment}", fields="domains,extension")
+            with_grants += tables + om.list_all("/v1/databaseSchemas", service=f"starrocks_{environment}", fields="extension")
             unassigned += sum(1 for t in tables if not t.get("domains"))
             lines.append(f"  StarRocks {environment}: {len(tables)} tables and views")
         dashboards = om.list_all("/v1/dashboards", service="metabase", fields="domains")
@@ -75,10 +77,21 @@ def catalog_counts() -> list[str]:
         lines.append(f"  Metabase: {len(dashboards)} dashboards")
         lines.append(f"  Airflow: {len(pipelines)} pipelines ({sum(1 for p in pipelines if not p.get('domains'))} without a product, platform DAGs included)")
         lines.append(f"  Tables and dashboards without a product domain: {unassigned}")
+        lines.append(access_grants_line(with_grants))
         lines += data_product_lines(om)
         return lines
     except Exception as error:  # noqa: BLE001 - a safe message only
         return [f"Catalog: not readable ({type(error).__name__}); is OpenMetadata running?"]
+
+
+def access_grants_line(entities: list[dict]) -> str:
+    """BR-G9: schemas and tables holding the Access grants property, and its manual rows."""
+    values = [(e.get("extension") or {}).get("accessGrants") for e in entities]
+    held = [v for v in values if isinstance(v, dict)]
+    manual = sum(1 for v in held for row in v.get("rows") or [] if isinstance(row, dict) and row.get("Origin") == "manual")
+    if not held:
+        return "  Access grants: not written yet (task grants)"
+    return f"  Access grants: on {len(held)} schemas and tables; {manual} manual row(s) (grants not made by the platform)"
 
 
 def data_product_lines(om) -> list[str]:
