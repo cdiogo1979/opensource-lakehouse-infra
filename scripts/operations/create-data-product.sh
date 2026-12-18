@@ -9,7 +9,8 @@
 # is missing and converges grants to it in every component: Keycloak (as the given
 # platform administrator), RustFS, Polaris, StarRocks, Jenkins (the product's
 # folder, its permissions, and, with a repo, the <name>_ci and <name>_cd jobs),
-# and Airflow.
+# Airflow, and, when the module runs, OpenMetadata (the product's domain and data
+# product; skipped with a notice when OpenMetadata is not running).
 # Rerunning after an edit applies the change, revokes included. Names are locked
 # once applied. The admin password comes from --admin-password-file, then
 # LAKEHOUSE_ADMIN_PASSWORD, then a hidden prompt; it is never an argument.
@@ -77,6 +78,8 @@ apply_jenkins "$dry_run" "$no_restart"
 if [[ "$dry_run" == true ]]; then
   step "Airflow: bundles and writers"
   apply_airflow true "$no_restart"
+  step "OpenMetadata: domain and data product"
+  python3 scripts/operations/openmetadata-product-sync.py --dry-run
   echo
   echo "Dry run of $name completed; nothing was changed."
   exit 0
@@ -84,6 +87,8 @@ fi
 python3 infra/products/product-cli.py record "$file"
 step "Airflow: bundles and writers"
 apply_airflow false "$no_restart"
+step "OpenMetadata: domain and data product"
+python3 scripts/operations/openmetadata-product-sync.py
 echo
 echo "Data product $name applied. JupyterHub and Airflow pick up its groups at the next sign-in."
 echo "Next: add people to its groups in the Keycloak admin console (http://keycloak.localhost:8080/admin/lakehouse/console/)."

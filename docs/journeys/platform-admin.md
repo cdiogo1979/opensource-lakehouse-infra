@@ -18,7 +18,8 @@ flowchart LR
         SR["StarRocks roles<br/>and MV databases"]
         JK["Jenkins folder<br/>and pipelines"]
         AF["Airflow bundles<br/>and writer"]
-        File --> KC & Store & Pol & SR & JK & AF
+        OM["OpenMetadata domain<br/>and data product, if running"]
+        File --> KC & Store & Pol & SR & JK & AF & OM
     end
     Users(["create-user.sh<br/>then add to groups"])
     Rec["Reconciler, every 5 minutes<br/>Polaris principals, StarRocks users"]
@@ -29,7 +30,7 @@ flowchart LR
     Rec --> Ops
 ```
 
-Text alternative: start the containers, then run the product bootstrap, which creates the realm, the users and every product. Each product file, applied with `create-data-product.sh`, creates or updates the product's Keycloak groups and writer user, RustFS buckets, policies and checkpoint keys, Polaris namespaces and grants, StarRocks roles and MV databases, Jenkins folder and pipelines, and Airflow bundles. New users are created and added to groups; the reconciler carries group changes to Polaris and StarRocks. Then you operate the platform: status, backup, rotation and reset.
+Text alternative: start the containers, then run the product bootstrap, which creates the realm, the users and every product. Each product file, applied with `create-data-product.sh`, creates or updates the product's Keycloak groups and writer user, RustFS buckets, policies and checkpoint keys, Polaris namespaces and grants, StarRocks roles and MV databases, Jenkins folder and pipelines, Airflow bundles, and, when OpenMetadata runs, its domain and data product in the catalog. New users are created and added to groups; the reconciler carries group changes to Polaris and StarRocks. Then you operate the platform: status, backup, rotation and reset.
 
 ## 1. Start the platform
 

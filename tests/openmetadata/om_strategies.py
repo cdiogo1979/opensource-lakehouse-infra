@@ -59,7 +59,7 @@ MV_LEVELS = ("none", "read", "author", "manage")
 ROLES = ("owner", "developer", "analyst", "writer")
 
 
-def product(name: str, access: dict, mvs: dict):
+def product(name: str, access: dict, mvs: dict, domain: str | None = None):
     """A product shaped like data_products.Product, with only what the module reads."""
     environments = tuple(
         SimpleNamespace(key=key, catalog={"prod": "lakehouse", "uat": "lakehouse_uat", "dev": "lakehouse_dev"}[key],
@@ -67,7 +67,8 @@ def product(name: str, access: dict, mvs: dict):
         for key in ("prod", "uat", "dev")
     )
     return SimpleNamespace(name=name, environments=environments, groups={role: f"role-{name}-{role}" for role in ROLES},
-                           access=access, materialized_views=mvs)
+                           access=access, materialized_views=mvs, description=f"The {name} data product",
+                           domain=SimpleNamespace(display=domain or name, name=dp.domain_slug(domain or name)))
 
 
 def _levels(values):

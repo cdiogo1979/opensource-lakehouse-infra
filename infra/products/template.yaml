@@ -5,6 +5,10 @@
 apiVersion: lakehouse.local/v1
 name: "{name}"            # quoted: YAML reads bare no, on, off, yes, true, false, null as booleans or null
 description: The {name} data product
+# OpenMetadata domain, shown as written (letters, digits, space, - & '). Several products
+# may share one domain; write it the same way in each. Changeable: reapplying moves the
+# product's data product and assets in the catalog.
+domain: "{name}"
 # Every environment uses its shared Polaris catalog; the product owns the
 # namespace, the bucket, and the StarRocks materialized-view database.
 environments:

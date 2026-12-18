@@ -3,7 +3,8 @@
 
 Shows the sync DAG (paused or not, its last run and each task's state) through the Airflow CLI in
 the scheduler container, and counts from OpenMetadata's API (tables per environment, dashboards,
-pipelines, assets without a domain) with a 10-minute admin token signed with the module's key.
+pipelines, assets without a domain, data products per domain) with a 10-minute admin token signed
+with the module's key.
 Prints no secret; a part that can't be read says so and the rest still shows.
 """
 
@@ -74,9 +75,29 @@ def catalog_counts() -> list[str]:
         lines.append(f"  Metabase: {len(dashboards)} dashboards")
         lines.append(f"  Airflow: {len(pipelines)} pipelines ({sum(1 for p in pipelines if not p.get('domains'))} without a product, platform DAGs included)")
         lines.append(f"  Tables and dashboards without a product domain: {unassigned}")
+        lines += data_product_lines(om)
         return lines
     except Exception as error:  # noqa: BLE001 - a safe message only
         return [f"Catalog: not readable ({type(error).__name__}); is OpenMetadata running?"]
+
+
+def data_product_lines(om) -> list[str]:
+    """Data products per domain; hand-made domains and data products are marked (BR-D6)."""
+    managed = "Managed by the lakehouse platform"
+    domains = {d["name"]: d for d in om.list_all("/v1/domains")}
+    products = om.list_all("/v1/dataProducts", fields="domains")
+    by_domain: dict[str, list[str]] = {}
+    for product in products:
+        domain = ((product.get("domains") or [{}])[0]).get("name", "(no domain)")
+        mark = "" if (product.get("description") or "").startswith(managed) else " (hand-made)"
+        by_domain.setdefault(domain, []).append(product["name"] + mark)
+    lines = ["Domains and data products:"]
+    for name in sorted(set(domains) | set(by_domain)):
+        domain = domains.get(name, {})
+        label = domain.get("displayName") or name
+        mark = "" if (domain.get("description") or "").startswith(managed) else " (hand-made)"
+        lines.append(f"  {label}{mark}: {', '.join(sorted(by_domain.get(name, []))) or 'no data products'}")
+    return lines
 
 
 def main() -> int:

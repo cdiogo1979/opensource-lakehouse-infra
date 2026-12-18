@@ -27,6 +27,7 @@ Each data product, `default` included, is one YAML file in `data-products/` that
 apiVersion: lakehouse.local/v1
 name: sales
 description: The sales data product
+domain: Sales & Supply Chain  # optional: the OpenMetadata domain, shown as written
 environments:              # catalogs are the shared ones; the rest is the product's
   prod: {catalog: lakehouse, namespace: sales_lh, bucket: bucket-sales, mv_database: sales_lh}
   uat: {catalog: lakehouse_uat, namespace: sales_lhuat, bucket: bucket-sales-uat, mv_database: sales_lhuat}
@@ -60,6 +61,8 @@ repo:                      # optional: the product's DAG and CI repository (read
   prod_branch: main
   uat_branch: uat
 ```
+
+**The `domain` field** (optional) names the product's domain in the [OpenMetadata catalog](openmetadata.md), where the product appears as a data product. It is written as it should be shown: 2 to 64 characters, letters (any script, accents included), digits, space, `-`, `&` and `'`, starting with a letter. Its name in OpenMetadata is derived from it: accents dropped, lowercase, other characters turned into hyphens (`Sales & Supply Chain` becomes `sales-supply-chain`). Several products may share a domain, but they must write it the same way, or validation fails and names both files. Without the field, the domain is the product name; `--init` writes `domain: "<name>"`. Unlike the names below, it may change at any time: reapplying the file moves the data product and its assets to the new domain (a new spelling of the same domain name only changes the file: OpenMetadata keeps the display name it was created with). `default` is in `Sales & Supply Chain` (it holds the TPC-H model) and `audit` in `observability`.
 
 **The `repo` block** (optional) gives the product its own Airflow DAG bundles: `<name>-main` tracks `prod_branch` and `<name>-uat` tracks `uat_branch`. The URL must be credential-free `https`; the repository is read without credentials. Several products may share one repository. `default` uses `opensource-lakehouse-sample-dp` (`main` and `uat`). There is no writer field: runs from a product's bundles always write as that product's `writer_user` (see [Airflow](airflow.md)). The same block gives the product its Jenkins jobs `<name>_ci` and `<name>_cd` (see [Jenkins](jenkins.md)).
 

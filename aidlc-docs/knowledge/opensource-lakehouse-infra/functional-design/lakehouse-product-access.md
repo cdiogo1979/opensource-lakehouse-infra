@@ -14,9 +14,10 @@ Each product is one file, `data-products/<name>.yaml`, validated by `infra/produ
 | `materialized_views[role][env]` | `none`, `read`, `author`, `manage` (StarRocks MV databases) |
 | `apps` | `jupyterhub`: admitted roles; `airflow`: role → `Admin`, `User`, `Viewer`; `jenkins`: role (`developer`, `analyst`, `writer`; not `owner`) → folder permissions (no `Overall/*`) |
 | `writer_user` | `srv-...` username; password file under `.runtime/credentials/` |
+| `domain` (optional) | The OpenMetadata domain as shown: 2-64 characters, letters (any script), digits, space, `-`, `&`, `'`, starting with a letter; slug (accents dropped, lowercase, other runs -> `-`) must be `^[a-z][a-z0-9-]{1,63}$`. Absent: the product name. Not locked. `default`: `Sales & Supply Chain`; `audit`: `observability` (since 2026-12-18) |
 | `repo` (optional) | `url`: `https`, host and path, no user, password, port, query, or fragment, at most 300 characters; `prod_branch`, `uat_branch`: `^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$` without `..`, `//`, `@{`, or a trailing `/`, `.`, `.lock`. Gives the Airflow bundles `<name>-main` and `<name>-uat`. Several products may share a repository |
 
-- **Across files**: no shared bucket, namespace, MV database, group token, or writer user. Unknown keys are refused.
+- **Across files**: no shared bucket, namespace, MV database, group token, or writer user; one domain slug is written the same way in every file that uses it. Unknown keys are refused.
 - **Locked names**: buckets, namespaces, MV databases, groups, and the writer username are locked once applied (`.runtime/state/data-products/<name>.json`). Access levels and app mappings may change at any time.
 
 ## Product roles (`default`, as in `data-products/default.yaml`)
@@ -137,7 +138,7 @@ Optional product-file block granting a product's roles read access to platform-w
 - **Create or apply**: `scripts/operations/create-data-product.sh` (`--init <name>`, or apply `<file>` with `[--dry-run] [--no-restart]`).
   - Keycloak (`infra/keycloak/keycloak_products.py`): groups, Polaris client roles, the platform-admin owner mapping, and `srv-starrocks` in the writer group.
   - **Writer user**: created once, with the default password and its password file. The password is never reset. Bootstrap users (such as `srv-default-writer`) are left to `bootstrap-users.json`.
-  - Then RustFS (buckets, policies, then checkpoint keys), Polaris, the Polaris sync, StarRocks, the StarRocks sync, Jenkins (folder, permissions, and jobs; restarted when changed), the applied state, and Airflow (recreated when its bundles or writers changed and it is running).
+  - Then RustFS (buckets, policies, then checkpoint keys), Polaris, the Polaris sync, StarRocks, the StarRocks sync, Jenkins (folder, permissions, and jobs; restarted when changed), the applied state, Airflow (recreated when its bundles or writers changed and it is running), and OpenMetadata (`openmetadata-product-sync.py`: the access sync from the host, so the product's domain, data product and access groups exist at once; a notice and exit 0 when OpenMetadata is not running; `--dry-run` prints its plan).
 - **Remove**: `scripts/operations/remove-data-product.sh <name> [--purge-data] [--yes] [--dry-run]`.
   - It refuses `default`. It lists Polaris tables and views, StarRocks MV-database objects, and bucket object versions, and the members who lose access (FD-Q2). It stops while any data exists unless `--purge-data`.
   - It asks for the typed name (or `--yes`) and backs up the file and state.
@@ -150,6 +151,7 @@ Optional product-file block granting a product's roles read access to platform-w
     6. the Keycloak writer user and password file, groups, and client roles
     7. both syncs, then deleting the file and state
     8. Airflow (its bundles and writer go; recreated when running)
+    9. OpenMetadata, when it runs: the access sync without the product deletes its data product and, if no other product uses it, its domain (notice and exit 0 when OpenMetadata is not running)
   - **Users stay.** Every step treats missing objects as removed, so a failed run resumes with the same command.
 - **Create user**: `scripts/operations/create-user.sh <username> [--email] [--first-name] [--last-name] [--password-file]` (`infra/keycloak/create-user.py`).
   - **Username**: `^[a-z0-9][a-z0-9._-]{1,62}$`; not `srv-*`, `service-account-*`, `admin`, or `jenkins-break-glass`. An existing username is refused (exit 1).

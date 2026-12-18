@@ -16,9 +16,15 @@ Changes are grouped as Added, Changed, Fixed, Security and Removed. Each release
   - domains, teams, admins, owners and who sees data values follow the product files and Keycloak groups.
 
   ([OpenMetadata](aidlc-docs/archive/20261217-openmetadata/intent-summary.md))
+- **Data products in the catalog**: each product is an OpenMetadata data product, in the domain named by a new optional `domain` field of its product file (a display name such as `Sales & Supply Chain`; several products may share it; the product name when absent). `create-data-product.sh` and `remove-data-product.sh` update the catalog as their last step (`scripts/operations/openmetadata-product-sync.py`), and skip it with a notice when OpenMetadata is not running; the daily sync keeps it converged. `default` is in `Sales & Supply Chain` and `audit` in `observability`. A domain keeps the display name it was created with: OpenMetadata 2.1.1 ignores later respellings, which the sync reports as a note. ([OpenMetadata data products](aidlc-docs/archive/20261218-openmetadata-data-products/intent-summary.md))
 - **Platform DAG bundle**: a local bundle `platform` (`infra/airflow/platform_dags/`), always first in Airflow's bundle list, for DAGs the platform itself runs.
 
+### Changed
+- **OpenMetadata teams are access groups only**: `<product>-owner`, `-developer` and `-analyst` sit under Organization with no domain, and the per-product Department teams are gone. Which team works on which data products is kept outside the platform. ([OpenMetadata data products](aidlc-docs/archive/20261218-openmetadata-data-products/intent-summary.md))
+
 ### Upgrade
+- Restart the Airflow scheduler and API server, the Polaris group reconciler and JupyterHub (if running) after updating a running platform, so they read the new `infra/products/data_products.py` (a single-file mount keeps the old copy).
+- The first OpenMetadata sync after the upgrade moves `default` and `audit` into their new domains, deletes the domains `default` and `audit`, and replaces the Department teams; nothing to do by hand.
 - Copy the new `OPENMETADATA_HOST_PORT` and `OPENMETADATA_INGEST_SUBNET` lines from `.env.example` into `.env` if you need other values (the defaults apply otherwise).
 - `start-airflow` (and `start-openmetadata`) recreates the Airflow scheduler and DAG processor once, for the platform bundle's mount.
 - The first `start-openmetadata` recreates Keycloak, the StarRocks FE, Airflow's API server and Metabase once, so they join the `openmetadata-ingest` and `openmetadata-identity` networks; sign-ins, queries and runs pause for about a minute.

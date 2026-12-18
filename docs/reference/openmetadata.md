@@ -35,7 +35,7 @@ It is a separate module: `start` never starts it. At rest it uses about 2.8 GiB 
 
 2. **Use it.** Open <http://localhost:8585> (the sign-in callback is registered for `localhost` and `127.0.0.1`) and sign in with Keycloak. Your account is created at your first sign-in.
    - **Explore**: services `starrocks_prod` and `starrocks_uat` hold databases named after the StarRocks catalogs (`lakehouse`, `lakehouse_uat`, `default_catalog` for the MVs), and in them each product's namespace or MV database. `metabase` holds the dashboards and charts of the product collections. `airflow` holds every DAG with its tasks and last 10 runs.
-   - **Domains**: one per product. Its assets carry the tags `LakehouseProduct.<product>` and `LakehouseEnvironment.<env>`; MVs also carry `LakehouseAssetKind.MaterializedView`.
+   - **Domains and data products**: each product is a data product, in the domain its product file names (`domain`; the product name when absent). Several products may share a domain. The data product holds the product's prod and uat tables, views and MVs, its Metabase dashboards and charts, and its Airflow DAGs; it is owned by `<product>-owner`. Its assets carry the tags `LakehouseProduct.<product>` and `LakehouseEnvironment.<env>`; MVs also carry `LakehouseAssetKind.MaterializedView`. See [Domains and data products](#domains-and-data-products).
    - **Lineage**: table-to-table edges with column lineage and the DAG that last wrote the table. Metabase charts and dashboards are linked to the tables they read.
 
 3. **Stop it**:
@@ -74,7 +74,7 @@ Text alternative: the StarRocks metadata tasks (prod, uat) and the Airflow task 
 | `starrocks_metadata_<env>` | Tables, views and MVs of the products' `<env>` namespaces and MV databases, with columns; removed tables are marked deleted. | StarRocks `srv-openmetadata` |
 | `airflow` | Every DAG, its tasks and last 10 runs (REST API v2). | Airflow Viewer `openmetadata-ingest` |
 | `metabase` | Dashboards, charts and their lineage to tables in the collections `<product>` and below. It is skipped (not failed) when Metabase isn't running. | Metabase API key `openmetadata-ingest` |
-| `access` | Domains, teams, users, admin flags, value roles, tags and asset ownership (below). | Keycloak `openmetadata-sync`, OpenMetadata `lakehouse-sync-bot` |
+| `access` | Access groups, users, admin flags, value roles, tags, domains, data products and asset ownership (below). | Keycloak `openmetadata-sync`, OpenMetadata `lakehouse-sync-bot` |
 | `starrocks_lineage_<env>` | Lineage of views and MVs: table and column edges from each definition into the view or MV (source `ViewLineage`). Only new or changed definitions are parsed. Its log shows an expected ERROR about the StarRocks audit log, which `srv-openmetadata` may not read. | `srv-openmetadata` |
 | `starrocks_samples_<env>` | 20 sample rows per changed table (below; no auto-classification). | `srv-openmetadata` |
 | `starrocks_profiler_<env>` | Table and column statistics, per changed table, on a 10% sample: counts, nulls, distinct, min, max, mean, sum, standard deviation, lengths. No median, quartiles or histograms (they fail on StarRocks external catalogs). | `srv-openmetadata` |
@@ -87,13 +87,24 @@ Only one task runs at a time. Each container gets only its own secret files, rea
 ## How access works
 
 - **Sign-in**: Keycloak (`custom-oidc`, confidential client `openmetadata`). The browser and the server both use the issuer `http://keycloak.localhost:8080/realms/lakehouse`.
-- **Teams**: per product, a team `<product>` with the role teams `<product>-owner`, `-developer` and `-analyst`. Their members are the enabled members of the product's Keycloak groups. People in a role team are created in OpenMetadata from Keycloak (name, email); people without an email are skipped and reported. Writers get no team.
+- **Access groups**: per product, the teams `<product>-owner`, `-developer` and `-analyst` (type Group, directly under Organization, with no domain). Their members are the enabled members of the product's Keycloak groups. They only carry access: ownership, editing and data values. Which team of people works on which data products is kept outside the platform: teams you create yourself, and their links to domains or data products, are never touched. People in an access group are created in OpenMetadata from Keycloak (name, email); people without an email are skipped and reported. Writers get no team.
 - **Admins**: members of `role-platform-admin` get the admin flag; leaving the group clears it.
 - **Everyone signed in reads all metadata**: names, columns, descriptions, tags, owners, lineage, DAGs, dashboards.
-- **Owners and developers edit** their product's assets: descriptions, tags, owners and glossary terms. The owner team owns the assets (OpenMetadata 2.1 allows one owning team); developers edit through the role `<product>-editor`. Nobody else edits anything (OpenMetadata's default lets every user edit descriptions and tags; the platform narrows it).
+- **Owners and developers edit** their product's assets: descriptions, tags, owners and glossary terms. The owner group owns the data product and its assets (OpenMetadata 2.1 allows one owning team); developers edit through the role `<product>-editor`. Nobody else edits anything (OpenMetadata's default lets every user edit descriptions and tags; the platform narrows it).
 - **Data values** (sample rows and profiles) of an environment are visible to admins and to the role teams whose role reads that environment in the product file. Tables and views follow `access`; MVs follow `materialized_views`. Everyone else sees none. The mechanism: a role `<product>-values-<env>` whose policy matches the asset's tags (the product, the environment and, for MVs, the kind).
 - **Changes by people are kept**: owners you set yourself, and tags of other classifications, are left alone. The platform sets owners only when there are none or when only platform teams own the asset.
 - **What the platform manages** carries `Managed by the lakehouse platform` at the start of its description. The sync removes only such entities, and never removes users.
+
+## Domains and data products
+
+- **Where they come from**: the product files. One data product per product, named after it; one domain per distinct `domain` value, with the display name as written and a name derived from it (`Sales & Supply Chain` -> `sales-supply-chain`). The platform makes domains of type Source-aligned, owned by the platform admins (the members of `role-platform-admin`), with a description listing their data products.
+- **When**: the product scripts update the catalog as their last step (`create-data-product.sh` and `remove-data-product.sh`, through `scripts/operations/openmetadata-product-sync.py`, which runs the `access` task's code from the host in a few seconds). If OpenMetadata is not running, the step says so and the script still succeeds; the next daily sync, or `openmetadata-status --sync-now`, catches up. The daily `access` task keeps everything converged.
+- **Moving a product** to another domain: change `domain` and reapply. The data product moves and its assets follow; the old domain is deleted once no product uses it.
+- **Respelling a domain** (the same name, such as `Bt-Probe` for `BT Probe`) does not change its display name: OpenMetadata 2.1.1 ignores display name changes on domains. The domain keeps the spelling it was created with, and the sync reports the difference as a note.
+- **Removing a product** deletes its data product, and its domain if no other product uses it.
+- **Domains or data products you create yourself** are left alone. If a product names a domain that someone created by hand, its data product goes into that domain, which the platform never edits or deletes. A hand-made data product with a product's name is reported (`openmetadata-status`, the script output) and left alone.
+- **OpenMetadata's rules** the sync works with: an asset can only be in a data product of its own domain, and deleting a domain deletes the data products in it. So the sync moves data products before it places assets, and deletes a domain only once no data product is left in it.
+- `openmetadata-status` lists the data products per domain and marks the hand-made ones.
 
 ## The latest lineage
 

@@ -12,9 +12,9 @@ def test_todays_product_files():
     members = {"role-default-owner": [P("olga", "olga@example.test")], "role-default-analyst": [P("ana", "ana@example.test"), P("nomail", None)],
                am.PLATFORM_ADMIN_GROUP: [P("admin1", "admin1@example.test")]}
     model = am.desired_access(items, members)
-    assert {"default", "audit"} <= model.domains
+    assert {"default", "audit"} <= model.products
     assert model.teams["default-owner"] == {"olga"} and model.teams["default-analyst"] == {"ana"}
-    assert model.parents["default-analyst"] == "default" and "default-writer" not in model.teams
+    assert model.team_products["default-analyst"] == "default" and "default-writer" not in model.teams
     assert model.owner_teams["default"] == {"default-owner"}  # one owning team (OpenMetadata's ownership rule)
     assert am.editor_teams("default") == {"default-developer"}
     assert am.editor_condition("default") == "matchAnyTag('LakehouseProduct.default')"
@@ -45,6 +45,6 @@ def test_plan_converges_and_is_idempotent(case):
     desired = am.desired_access(items, now)
     current = am.desired_access(items[:1], before)
     after = am.apply_plan(current, am.plan_access(desired, current), desired)
-    assert after.teams == desired.teams and after.domains == desired.domains and after.admins == desired.admins
+    assert after.teams == desired.teams and after.products == desired.products and after.admins == desired.admins
     assert set(desired.users) <= set(after.users)
     assert am.plan_access(desired, after) == []

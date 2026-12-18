@@ -1,8 +1,9 @@
 """Access model, pure part (BR-3, BR-4): product files and Keycloak groups -> OpenMetadata.
 
-Per product: a domain and a team ``<product>`` (Department) with role teams
-``<product>-owner``, ``-developer`` and ``-analyst`` (Groups). Writers are service identities
-and get no team. Owners and developers edit their product's assets; a role team sees data
+Per product: access groups ``<product>-owner``, ``-developer`` and ``-analyst`` (Group teams
+under Organization, no domain: which team works on which product stays outside the platform),
+and a data product in the domain the product file names (intent 20261218-openmetadata-data-
+products). Writers are service identities and get no team. Owners and developers edit their product's assets; a role team sees data
 values (sample rows and profiles) of an environment only when the product file gives that
 role access there (tables and views by ``access``, MVs by ``materialized_views``). Nothing
 else widens it (PBT-03).
@@ -12,7 +13,7 @@ Nothing here does I/O; ``access.py`` reads Keycloak and OpenMetadata and applies
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 ENVIRONMENTS = ("prod", "uat")
 PERSON_ROLES = ("owner", "developer", "analyst")
@@ -69,9 +70,9 @@ class ValueGrant:
 
 @dataclass(frozen=True)
 class AccessModel:
-    domains: frozenset[str]
-    teams: dict[str, frozenset[str]]          # role team -> usernames
-    parents: dict[str, str]                   # role team -> product team
+    products: frozenset[str]
+    teams: dict[str, frozenset[str]]          # role team (access group) -> usernames
+    team_products: dict[str, str]             # role team -> its product
     owner_teams: dict[str, frozenset[str]]    # product -> the team that owns its assets (one: OpenMetadata's rule)
     value_grants: tuple[ValueGrant, ...]
     admins: frozenset[str]
@@ -93,7 +94,7 @@ def desired_access(products, members: dict[str, list[Person]]) -> AccessModel:
     ``members`` maps a Keycloak group name to its enabled members.
     """
     teams: dict[str, frozenset[str]] = {}
-    parents: dict[str, str] = {}
+    team_products: dict[str, str] = {}
     owners: dict[str, frozenset[str]] = {}
     grants: list[ValueGrant] = []
     users: dict[str, Person] = {}
@@ -111,7 +112,7 @@ def desired_access(products, members: dict[str, list[Person]]) -> AccessModel:
             name = team_name(product.name, role)
             people = [p for p in members.get(product.groups[role], []) if keep(p)]
             teams[name] = frozenset(p.username for p in people)
-            parents[name] = product.name
+            team_products[name] = product.name
         owners[product.name] = frozenset({team_name(product.name, OWNER_ROLE)})
         for env in ENVIRONMENTS:
             table_teams = {team_name(product.name, r) for r in PERSON_ROLES if _reads(product.access[r][env])}
@@ -123,7 +124,7 @@ def desired_access(products, members: dict[str, list[Person]]) -> AccessModel:
                     grants.append(ValueGrant(product.name, env, tables, mvs, frozenset(chosen)))
     admins = frozenset(p.username for p in members.get(PLATFORM_ADMIN_GROUP, []) if keep(p))
     merged = _merge(grants)
-    return AccessModel(frozenset(p.name for p in products), teams, parents, owners, merged, admins, users, tuple(sorted(skipped)))
+    return AccessModel(frozenset(p.name for p in products), teams, team_products, owners, merged, admins, users, tuple(sorted(skipped)))
 
 
 def _merge(grants: list[ValueGrant]) -> tuple[ValueGrant, ...]:
@@ -241,7 +242,7 @@ def asset_patch(current: dict, target: AssetTarget, domain_id: str, owner_ids: d
 @dataclass(frozen=True)
 class Change:
     action: str   # create, add, remove, delete
-    kind: str     # user, domain, team, member, admin
+    kind: str     # user, team, member, admin
     name: str
     detail: str = ""
 
@@ -249,17 +250,15 @@ class Change:
 def plan_access(desired: AccessModel, current: AccessModel) -> list[Change]:
     """Changes that make ``current`` (platform-managed entities only) equal to ``desired``.
 
-    Order: users, domains, teams, members, admins; then removals in reverse. Users are never
-    deleted (BR-3.5). Value grants and owner teams are applied by ``access.py`` from
+    Order: users, teams, members, admins; then removals. Users are never deleted (BR-3.5).
+    Domains and data products are planned by ``plan_catalog``. Value grants and owner teams are applied by ``access.py`` from
     ``desired`` directly (they are derived, not edited by people).
     """
     changes: list[Change] = []
     for name in sorted(set(desired.users) - set(current.users)):
         changes.append(Change("create", "user", name))
-    for name in sorted(desired.domains - current.domains):
-        changes.append(Change("create", "domain", name))
     for team in sorted(set(desired.teams) - set(current.teams)):
-        changes.append(Change("create", "team", team, desired.parents[team]))
+        changes.append(Change("create", "team", team, desired.team_products[team]))
     for team in sorted(desired.teams):
         have = current.teams.get(team, frozenset())
         for user in sorted(desired.teams[team] - have):
@@ -272,32 +271,183 @@ def plan_access(desired: AccessModel, current: AccessModel) -> list[Change]:
         changes.append(Change("remove", "admin", user))
     for team in sorted(set(current.teams) - set(desired.teams)):
         changes.append(Change("delete", "team", team))
-    for name in sorted(current.domains - desired.domains):
-        changes.append(Change("delete", "domain", name))
     return changes
 
 
 def apply_plan(current: AccessModel, changes: list[Change], desired: AccessModel) -> AccessModel:
     """The model after ``changes`` (pure; used to check that a plan converges)."""
     users = dict(current.users)
-    domains = set(current.domains)
     teams = {name: set(members) for name, members in current.teams.items()}
-    parents = dict(current.parents)
+    team_products = dict(current.team_products)
     admins = set(current.admins)
     for change in changes:
         if change.kind == "user" and change.action == "create":
             users[change.name] = desired.users[change.name]
-        elif change.kind == "domain":
-            (domains.add if change.action == "create" else domains.discard)(change.name)
         elif change.kind == "team" and change.action == "create":
             teams.setdefault(change.name, set())
-            parents[change.name] = change.detail
+            team_products[change.name] = change.detail
         elif change.kind == "team" and change.action == "delete":
             teams.pop(change.name, None)
-            parents.pop(change.name, None)
+            team_products.pop(change.name, None)
         elif change.kind == "member":
             (teams[change.name].add if change.action == "add" else teams[change.name].discard)(change.detail)
         elif change.kind == "admin":
             (admins.add if change.action == "add" else admins.discard)(change.name)
-    return AccessModel(frozenset(domains), {k: frozenset(v) for k, v in teams.items()}, parents,
+    return AccessModel(desired.products, {k: frozenset(v) for k, v in teams.items()}, team_products,
                        current.owner_teams, current.value_grants, frozenset(admins), users)
+
+
+# Domains and data products (intent 20261218-openmetadata-data-products, BR-D2 to BR-D6) ----------
+@dataclass(frozen=True)
+class DomainSpec:
+    """A managed domain: one per distinct domain slug of the product files (BR-D2)."""
+
+    name: str                       # the slug
+    display: str
+    description: str
+    owners: frozenset[str]          # usernames of the platform admins
+
+
+def domain_description(products: list[str]) -> str:
+    return f"{MANAGED}: domain of the data products {', '.join(sorted(products))}."
+
+
+@dataclass(frozen=True)
+class DataProductSpec:
+    """A managed data product: one per product file (BR-D3)."""
+
+    name: str
+    domain: str
+    description: str
+    owner_team: str
+
+
+@dataclass(frozen=True)
+class Catalog:
+    """Domains and data products, desired or as OpenMetadata holds them.
+
+    For the current catalog, ``managed`` names the entities the platform made (BR-D6); the
+    others are only read, so their names are known and never reused.
+    """
+
+    domains: dict[str, DomainSpec]
+    data_products: dict[str, DataProductSpec]
+    managed_domains: frozenset[str] = frozenset()
+    managed_data_products: frozenset[str] = frozenset()
+
+
+def data_product_description(product) -> str:
+    return f"{MANAGED}: {product.description}"
+
+
+def desired_catalog(products, admins: frozenset[str]) -> Catalog:
+    """The domains and data products the product files describe; all of them managed."""
+    grouped: dict[str, list] = {}
+    for product in products:
+        grouped.setdefault(product.domain.name, []).append(product)
+    domains = {name: DomainSpec(name, items[0].domain.display, domain_description([p.name for p in items]), frozenset(admins))
+               for name, items in grouped.items()}
+    data_products = {p.name: DataProductSpec(p.name, p.domain.name, data_product_description(p), team_name(p.name, OWNER_ROLE))
+                     for p in products}
+    return Catalog(domains, data_products, frozenset(domains), frozenset(data_products))
+
+
+@dataclass(frozen=True)
+class CatalogChange:
+    action: str   # writes: create, update, move, delete; notes: use, conflict, keep, display
+    kind: str     # domain, data_product
+    name: str
+    detail: str = ""
+
+
+CATALOG_WRITES = ("create", "update", "move", "delete")
+
+
+def plan_catalog(desired: Catalog, current: Catalog) -> list[CatalogChange]:
+    """Changes that make OpenMetadata's managed domains and data products match ``desired``.
+
+    Order (BR-D5): domains (create, update; ``use`` a hand-made one), data products (create,
+    move, update; ``conflict`` with a hand-made one), then deletes of data products, then of
+    domains. A managed domain is deleted only when no data product will be left in it: in 2.1.1
+    deleting a domain deletes its data products (trial T-3); one holding a hand-made data
+    product is kept (``keep``). Nothing hand-made is ever created over, changed or deleted.
+    A managed domain's display name is set at creation; 2.1.1 ignores later changes, so a new
+    spelling of the same slug is a ``display`` note, not an update.
+    """
+    changes: list[CatalogChange] = []
+    for name in sorted(desired.domains):
+        want = desired.domains[name]
+        if name not in current.domains:
+            changes.append(CatalogChange("create", "domain", name))
+        elif name not in current.managed_domains:
+            changes.append(CatalogChange("use", "domain", name))
+        else:
+            have = current.domains[name]
+            if (have.description, have.owners) != (want.description, want.owners):
+                changes.append(CatalogChange("update", "domain", name))
+            if have.display != want.display:
+                # 2.1.1 ignores displayName changes on domains, by PUT and by PATCH (Build and Test).
+                changes.append(CatalogChange("display", "domain", name, f"{have.display} -> {want.display}"))
+    for name in sorted(desired.data_products):
+        want = desired.data_products[name]
+        have = current.data_products.get(name)
+        if have is None:
+            changes.append(CatalogChange("create", "data_product", name, want.domain))
+        elif name not in current.managed_data_products:
+            changes.append(CatalogChange("conflict", "data_product", name, have.domain))
+        else:
+            if have.domain != want.domain:
+                changes.append(CatalogChange("move", "data_product", name, want.domain))
+            if (have.description, have.owner_team) != (want.description, want.owner_team):
+                changes.append(CatalogChange("update", "data_product", name))
+    for name in sorted(current.managed_data_products - set(desired.data_products)):
+        changes.append(CatalogChange("delete", "data_product", name))
+    # Where every data product will be once the changes above are applied.
+    after = {name: spec.domain for name, spec in current.data_products.items() if name not in current.managed_data_products}
+    after.update({name: spec.domain for name, spec in desired.data_products.items() if name not in after})
+    for name in sorted(current.managed_domains - set(desired.domains)):
+        holders = sorted(dp for dp, domain in after.items() if domain == name)
+        if holders:
+            changes.append(CatalogChange("keep", "domain", name, ", ".join(holders)))
+        else:
+            changes.append(CatalogChange("delete", "domain", name))
+    return changes
+
+
+def apply_catalog(current: Catalog, changes: list[CatalogChange], desired: Catalog) -> Catalog:
+    """The catalog after ``changes`` (pure; used to check that a plan converges)."""
+    domains = dict(current.domains)
+    data_products = dict(current.data_products)
+    managed_domains = set(current.managed_domains)
+    managed_data_products = set(current.managed_data_products)
+    for change in changes:
+        if change.kind == "domain":
+            if change.action == "create":
+                domains[change.name] = desired.domains[change.name]
+                managed_domains.add(change.name)
+            elif change.action == "update":
+                domains[change.name] = replace(desired.domains[change.name], display=domains[change.name].display)
+                managed_domains.add(change.name)
+            elif change.action == "delete":
+                if change.name in managed_domains:
+                    domains.pop(change.name, None)
+                    managed_domains.discard(change.name)
+                    # 2.1.1 deletes the domain's data products with it (trial T-3).
+                    for name in [n for n, spec in data_products.items() if spec.domain == change.name]:
+                        data_products.pop(name)
+                        managed_data_products.discard(name)
+        elif change.kind == "data_product":
+            if change.action in ("create", "update", "move"):
+                if change.action == "create" or change.name in managed_data_products:
+                    data_products[change.name] = desired.data_products[change.name] if change.action != "move" else \
+                        DataProductSpec(change.name, change.detail, data_products[change.name].description, data_products[change.name].owner_team)
+                    managed_data_products.add(change.name)
+            elif change.action == "delete" and change.name in managed_data_products:
+                data_products.pop(change.name, None)
+                managed_data_products.discard(change.name)
+    return Catalog(domains, data_products, frozenset(managed_domains), frozenset(managed_data_products))
+
+
+def data_product_asset_changes(current: set[str], wanted: set[str]) -> tuple[list[str], list[str]]:
+    """Asset ids to add to and to remove from a managed data product, so it holds ``wanted`` (BR-D3.4)."""
+    return sorted(wanted - current), sorted(current - wanted)
