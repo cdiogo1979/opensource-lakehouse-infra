@@ -374,7 +374,7 @@ def test_each_domain_gets_a_glossary_its_owners_manage():
     assert sales["description"] == am.glossary_description("Sales & Supply Chain")
     rules = om.find("policies", am.GLOSSARY_OWNER)["rules"]
     assert {r["resources"][0]: (r["operations"], r["condition"]) for r in rules} == {
-        "glossary": (["EditAll"], "isOwner()"), "glossaryTerm": (["Create", "EditAll", "Delete"], "isOwner()")}
+        "glossary": (["Create", "EditAll"], "isOwner()"), "glossaryTerm": (["Create", "EditAll", "Delete"], "isOwner()")}
     assert AccessSync(om, products(), GLOSSARY_MEMBERS).run()["glossary_changes"] == 0
     quiet = AccessSync(om, products(), GLOSSARY_MEMBERS, dry_run=True).run()
     assert quiet["glossary_changes"] == [] and quiet["glossary_role_missing"] is False

@@ -71,7 +71,7 @@ The DAG task `access` applies BR-D2 to BR-D6 on every run, with the same plan co
 ## BR-D11 Domain glossaries (post-deployment, 2026-12-18; glossary-questions.md Q1 = A; trials G-1, G-2)
 1. One managed glossary per domain the product files use: name the domain slug, display name the domain's display text (set at creation), domain the domain, description `Managed by the lakehouse platform: glossary of the domain <display>.`
 2. Owners: the users in the `<product>-owner` access groups of the domain's products (users, not teams: OpenMetadata allows only one owning team). Replaced each run.
-3. Owners edit the glossary and create, edit and delete its terms: policy and role `lakehouse-glossary-owner` (`EditAll` on `glossary`, `Create`, `EditAll`, `Delete` on `glossaryTerm`, both `isOwner()`), a default role of Organization. They cannot delete the glossary. Everyone reads it (`lakehouse-read-all`).
+3. Owners edit the glossary and create, edit and delete its terms: policy and role `lakehouse-glossary-owner` (`Create`, `EditAll` on `glossary`, the `Create` because the UI shows "Add term" only with Create on the glossary itself; `Create`, `EditAll`, `Delete` on `glossaryTerm`, both `isOwner()`), a default role of Organization. They cannot delete the glossary. Everyone reads it (`lakehouse-read-all`).
 4. A glossary with the slug that the platform did not make is reported (`glossary <slug>: exists and is not managed (left alone)`) and never changed.
 5. When no product uses the domain any more, the managed glossary is deleted if it has no terms; with terms it is kept and reported (`glossary <slug>: kept, it has <n> terms`). Deleting a domain does not delete its glossary (G-1), so glossaries are handled after the domain steps.
 

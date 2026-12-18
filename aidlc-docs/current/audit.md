@@ -232,3 +232,24 @@ The complete audit history through intent `20261217-openmetadata` is preserved a
 **AI Response**: The daily sync from main (old code) would delete audit-values-prod-mvs and give audit analysts audit-values-prod again, which the table-read deny rule treats as unlocking prod raw tables. Removed lakehouse-table-read from Organization's default roles until the branch is merged and synced (schema table lists empty for non-admins meanwhile). The new value roles (-mvs) stay; developers keep audit prod raw-table values as audit.yaml grants until tonight's old-code run restores the old shared role.
 
 ---
+
+## Post-deployment changes: commit, push, PR update
+**Timestamp**: 2026-12-18T17:55:32Z
+**User Input**: "yes, commit, push and update the PR"
+**AI Response**: Commit 3a77aee on dp-openmetadata-glossaries (schemas, table read, value role fix; .runtime and .env excluded), pushed. PR #29 retitled "OpenMetadata: domain glossaries, schemas in data products, table read with value deny"; description covers all four changes, the R-2 exposure and the interim safeguard. The background watch on PR #29 is still running. After the merge: fast-forward pull of main in the main checkout and one sync (puts lakehouse-table-read back on Organization).
+
+---
+
+## Glossary terms could not be created
+**Timestamp**: 2026-12-18T18:01:54Z
+**User Input**: "dont seem to be able to create glossary terms"
+**AI Response**: No create request reached the server (maria-owner signed in). The 2.1.1 UI shows "Add term" only with Create on the glossary itself, or Create on glossaryTerm in the general permission list, where it treats conditionalAllow as no (resourceLevelConditionalAllow "strict", found in the UI bundle). Added Create to the glossary rule of lakehouse-glossary-owner (isOwner()), patched live: maria-owner Create allow on sales-supply-chain, notAllow on platform-observability; joe-developer none. Code, test, BR-D11.3, trial G-3 and docs updated on dp-openmetadata-glossaries. Not committed. To confirm in the UI: adding a term; whether an owner can now also create a new glossary.
+
+---
+
+## Glossary term creation confirmed
+**Timestamp**: 2026-12-18T18:08:56Z
+**User Input**: "1 works , 2 i dont see any option to create a glossary"
+**AI Response**: maria-owner adds terms to sales-supply-chain; the UI offers no glossary creation. Trial G-3 updated. Not tested: a direct API create of a glossary naming the caller as owner.
+
+---

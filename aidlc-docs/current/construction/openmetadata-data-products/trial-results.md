@@ -54,3 +54,9 @@ Run on the platform with OpenMetadata 2.1.1, as `lakehouse-sync-bot`.
 |---|---|---|---|
 | R-1 | Policy with allow `ViewAll` on `table` and deny `ViewSampleData`, `ViewDataProfile` on `table` with `!isBotUser() && !(value condition && hasAnyRole(role) || ...)` built from the live value policies; role on Organization; rights of four users on five tables, then the same without the role | `ViewAll` allow for everyone; sample and profile identical to the baseline (allow stays allow, notAllow becomes deny); `hasAnyRole` sees roles inherited from teams; bots allowed. Trial entities removed. | BR-D13.1-2. |
 | R-2 | The same rule built from the product files' grants and applied live | audit's prod raw table opened to the audit analyst: two grants shared the role name `audit-values-prod` (tables-and-MVs for owners and developers, MVs only for analysts). Role removed from Organization at once. | BR-D13.3: one role per grant kind; regression test on the real product files. Reapplied: the analyst is denied raw tables; developers now see them as the product file says. |
+
+## Glossary term creation (2026-12-18)
+
+| # | Finding | Effect on the design |
+|---|---|---|
+| G-3 | The owner (`maria-owner`) saw no "Add term" button: no create request reached the server. The 2.1.1 UI shows it when the user has `Create` on the glossary itself, or `Create` on `glossaryTerm` in the general permission list; it treats that list's `conditionalAllow` as no (`resourceLevelConditionalAllow: "strict"`, a constant in the UI bundle). | `Create` added to the `glossary` rule (`isOwner()`): the owner has `Create` on her glossary, not on others; non-owners have none. Confirmed in the UI by `maria-owner`: adding a term works; the UI offers no way to create a glossary (the type-level `Create` on `glossary` is notAllow, and a type-level conditionalAllow counts as no). Not tested: a direct API call creating a glossary that names the caller as owner. |

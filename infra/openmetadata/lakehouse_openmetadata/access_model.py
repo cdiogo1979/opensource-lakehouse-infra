@@ -498,8 +498,11 @@ def data_product_asset_changes(current: set[str], wanted: set[str]) -> tuple[lis
 # Domain glossaries (BR-D11) -----------------------------------------------------------------------
 GLOSSARY_OWNER = "lakehouse-glossary-owner"
 # Owners edit their glossary and manage its terms; they cannot delete the glossary (trial G-2).
+# ``Create`` on the glossary: the UI shows "Add term" only with Create on the glossary itself, as
+# it treats a type-level conditionalAllow on glossaryTerm as no (resourceLevelConditionalAllow
+# "strict" in the 2.1.1 UI; found when an owner could not add a term).
 GLOSSARY_OWNER_RULES = (
-    {"name": "glossary", "effect": "allow", "operations": ["EditAll"], "resources": ["glossary"], "condition": "isOwner()"},
+    {"name": "glossary", "effect": "allow", "operations": ["Create", "EditAll"], "resources": ["glossary"], "condition": "isOwner()"},
     {"name": "terms", "effect": "allow", "operations": ["Create", "EditAll", "Delete"], "resources": ["glossaryTerm"], "condition": "isOwner()"},
 )
 
