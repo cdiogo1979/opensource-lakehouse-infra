@@ -621,7 +621,7 @@ start_openmetadata() {
   python3 infra/keycloak/bootstrap-realm.py \
     --openmetadata-secret-file .runtime/credentials/openmetadata-oidc-client-secret \
     --openmetadata-sync-secret-file .runtime/credentials/openmetadata-sync-client-secret
-  # The roles openmetadata_reader and openmetadata_lineage, then the users from their password files.
+  # The roles openmetadata_reader, openmetadata_lineage and openmetadata_grants, then the users from their password files.
   python3 infra/starrocks/bootstrap-starrocks.py --skip-smoke
   python3 infra/starrocks/reconcile-starrocks-users.py --create-openmetadata
   # Airflow: the platform bundle, the host root and the network (recreated only when changed),

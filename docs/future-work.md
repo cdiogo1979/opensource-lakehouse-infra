@@ -6,7 +6,7 @@ For everyone: components and improvements under consideration. These are **propo
 
 ### Governance on OpenMetadata
 
-What exists today ([OpenMetadata catalog](reference/openmetadata.md)): an optional module with a catalog of the products' StarRocks tables, Metabase dashboards and Airflow DAGs, profiles and sample rows, the latest table and column lineage from Spark, and domains with their data products and one glossary each, teams, owners and value access from the product files and Keycloak groups. What it would add next:
+What exists today ([OpenMetadata catalog](reference/openmetadata.md)): an optional module with a catalog of the products' StarRocks tables, Metabase dashboards and Airflow DAGs, profiles and sample rows, the latest table and column lineage from Spark, and domains with their data products and one glossary each, teams, owners and value access from the product files and Keycloak groups, and the live StarRocks access grants on each product schema and table. What it would add next:
 
 | What it would add | How it would fit |
 |---|---|
@@ -16,7 +16,6 @@ What exists today ([OpenMetadata catalog](reference/openmetadata.md)): an option
 | Classifications such as personal data | Auto-classification is off today (it reads data values); turn it on per product once value access is settled |
 | The Iceberg tables as Polaris sees them, including dev | A Polaris (Iceberg REST) ingestion, once the catalog can read it without a root credential |
 | The LibreChat data agent in the catalog (**next intent**, agreed 2026-12-18): its two MCP servers with their tools, resources and prompts, and the agent as an AI application with its model | An `mcp` sync task with OpenMetadata's MCP connector (streamable HTTP; skipped when LibreChat isn't running; needs a network path to the MCP servers and `tools/list` without a person on the StarRocks server), and a push of `aiApplication` and `llmModel` entities from `librechat.yaml`, in the platform domain. Agent and MCP runs stay out: they would hold people's questions and SQL |
-| StarRocks access grants on each database, schema and table (**next intent**, agreed 2026-12-18): the actual grants, including ones made by hand, not the product files' intended state | A read-only StarRocks user (`srv-openmetadata-grants`, created by the reconciler) with `SELECT` on `sys.grants_to_roles`, `sys.grants_to_users` and `sys.role_edges` instead of `user_admin` (to verify on 4.1.7, with external-catalog grants); the sync writes an "Access grants" table property (grantee, Keycloak group or team, privileges, grantable). StarRocks only |
 | OpenMetadata's MCP server for the LibreChat data agent | So the agent can search the catalog, glossary and lineage; it needs a per-person token, like the StarRocks one |
 | Lineage history, not only the latest write | Today an edge shows only each table's latest write |
 

@@ -120,6 +120,11 @@ OPENMETADATA_READER_ROLE = "openmetadata_reader"
 OPENMETADATA_LINEAGE_ROLE = "openmetadata_lineage"
 OPENMETADATA_USER = "srv-openmetadata"
 OPENMETADATA_LINEAGE_USER = "srv-openmetadata-lineage"
+# Live access grants for the catalog (intent 20261218-openmetadata-starrocks-grants, BR-G1): read
+# only the grant views, nothing else.
+OPENMETADATA_GRANTS_ROLE = "openmetadata_grants"
+OPENMETADATA_GRANTS_USER = "srv-openmetadata-grants"
+GRANT_VIEWS = ("sys.grants_to_roles", "sys.grants_to_users", "sys.role_edges")
 OPENMETADATA_ENVIRONMENTS = ("prod", "uat")
 AUDIT_PRODUCT = "audit"
 LINEAGE_GOLD_TABLES = ("lineage_table_latest", "lineage_column_latest")
@@ -129,6 +134,7 @@ def openmetadata_users_of(products: list) -> tuple[BiUser, ...]:
     users = [BiUser(OPENMETADATA_USER, "openmetadata", "prod", OPENMETADATA_READER_ROLE, "", "")]
     if any(product.name == AUDIT_PRODUCT for product in products):
         users.append(BiUser(OPENMETADATA_LINEAGE_USER, "openmetadata", "prod", OPENMETADATA_LINEAGE_ROLE, "", ""))
+    users.append(BiUser(OPENMETADATA_GRANTS_USER, "openmetadata", "prod", OPENMETADATA_GRANTS_ROLE, "", ""))
     return tuple(users)
 
 
@@ -216,7 +222,10 @@ def build_model(products: list) -> Model:
         catalog_readers=catalog_readers,
         bi_users=bi_users,
         openmetadata_users=openmetadata_users,
-        table_readers={OPENMETADATA_LINEAGE_ROLE: lineage_tables} if lineage_tables else {},
+        table_readers={
+            **({OPENMETADATA_LINEAGE_ROLE: lineage_tables} if lineage_tables else {}),
+            OPENMETADATA_GRANTS_ROLE: tuple((INTERNAL_CATALOG, view) for view in GRANT_VIEWS),
+        },
     )
 
 
