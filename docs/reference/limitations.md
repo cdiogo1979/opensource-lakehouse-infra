@@ -53,4 +53,11 @@ For everyone. Back to the [README](../../README.md). How to investigate the oper
   - Metrics with functions other than the aggregates, `CASE`, arithmetic and `NULLIF` are skipped, and so are computed fields and composite keys (`metabase-status` lists them).
   - The sync creates no Metabase Models (Browse → Models is empty): the semantic models reach Metabase as table and column metadata and metric cards. Models are a [follow-up](../future-work.md#platform-improvements-already-identified).
   - It needs StarRocks, and about 2.2 GiB while running. Its first start after an upgrade recreates LDAP, Keycloak and the StarRocks FE once.
+- **OpenMetadata catalog** ([OpenMetadata catalog](openmetadata.md)):
+  - The catalog is refreshed once a day (or with `openmetadata-status --sync-now`), so new tables, dashboards and owners appear late.
+  - Lineage shows only each table's latest write; older edges are removed. Lineage of dev tables isn't published.
+  - Profiles use a 10% sample and skip median, quartiles and histograms, which fail on StarRocks external catalogs.
+  - Every signed-in person reads all products' metadata and lineage; only data values (sample rows, profiles) follow the product roles.
+  - Open it at `localhost` or `127.0.0.1` only (the registered sign-in callbacks).
+  - It needs StarRocks and Airflow, about 2.8 GiB at rest plus 1.5 GiB while syncing, and about 8 GB of images. Its first start after an upgrade recreates Keycloak, the StarRocks FE and Airflow once.
 - **Public repositories only**: product repositories are read anonymously by Airflow and Jenkins, so they must be public (or reachable without credentials).

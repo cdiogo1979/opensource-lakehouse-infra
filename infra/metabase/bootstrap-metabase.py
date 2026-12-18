@@ -10,6 +10,10 @@ StarRocks connections, and "All Users" closed. Run from the host by start-metaba
    schema inclusion filter of the product's database.
 5. "All Users" may not query the managed connections and has no access to the root
    collection (Metabase grants both by default).
+6. When the OpenMetadata module is enabled (its secrets exist, intent 20261217-openmetadata):
+   the group "OpenMetadata ingestion", reading the products' collections and their
+   sub-collections and no query creation, and its API key "openmetadata-ingest", written to
+   .runtime/credentials/openmetadata-metabase-api-key (0600) and staged for the ingestion task.
 
 Idempotent: a second run changes nothing. Connections of removed products are reported,
 not deleted. Secrets are read from files and never printed; errors name the operation
@@ -237,18 +241,60 @@ def group_ids(api: MetabaseApi) -> dict[str, int]:
     return {group["name"]: group["id"] for group in api.request("GET", "/api/permissions/group", operation="list groups") or []}
 
 
-def ensure_api_key(api: MetabaseApi, credentials: Path, administrators: int) -> str:
-    path = credentials / API_KEY_FILE
+OPENMETADATA_GROUP = "OpenMetadata ingestion"
+OPENMETADATA_KEY_NAME = "openmetadata-ingest"
+OPENMETADATA_KEY_FILE = "openmetadata-metabase-api-key"
+OPENMETADATA_MARKER = "openmetadata-db-password"  # written by prepare-openmetadata.py: the module is enabled
+
+
+def product_collection_ids(collections: list[dict], products: list[str]) -> list[int]:
+    """The top-level collection of each product and every collection below it (BR-1.3)."""
+    tops = {c["id"]: c["name"] for c in collections
+            if isinstance(c.get("id"), int) and c.get("location") == "/" and c.get("name") in products and not c.get("personal_owner_id")}
+    found = set(tops)
+    for collection in collections:
+        location = collection.get("location") or ""
+        if isinstance(collection.get("id"), int) and any(location.startswith(f"/{top}/") for top in tops):
+            found.add(collection["id"])
+    return sorted(found)
+
+
+def ensure_openmetadata_access(api: MetabaseApi, credentials: Path, database_ids: list[int]) -> str:
+    groups = group_ids(api)
+    if OPENMETADATA_GROUP not in groups:
+        created = api.request("POST", "/api/permissions/group", {"name": OPENMETADATA_GROUP}, operation="create the OpenMetadata group")
+        groups[OPENMETADATA_GROUP] = created["id"]
+    group = groups[OPENMETADATA_GROUP]
+    collections = api.request("GET", "/api/collection", operation="list collections") or []
+    wanted = product_collection_ids(collections, [p.name for p in sr.PRODUCTS])
+    graph = api.request("GET", "/api/collection/graph", operation="read collection permissions")
+    current = (graph.get("groups") or {}).get(str(group)) or {}
+    patch = {str(cid): "read" for cid in wanted if current.get(str(cid)) != "read"}
+    if patch:
+        api.request("PUT", "/api/collection/graph", {"revision": graph["revision"], "groups": {str(group): patch}},
+                    operation="let OpenMetadata read the product collections")
+    data = api.request("GET", "/api/permissions/graph", operation="read data permissions")
+    entries = (data.get("groups") or {}).get(str(group)) or {}
+    data_patch = {str(d): {"view-data": "unrestricted", "create-queries": "no"} for d in database_ids
+                  if (entries.get(str(d)) or {}).get("view-data") != "unrestricted"}
+    if data_patch:
+        api.request("PUT", "/api/permissions/graph", {"revision": data["revision"], "groups": {str(group): data_patch}},
+                    operation="let OpenMetadata read connection metadata")
+    return ensure_api_key(api, credentials, group, OPENMETADATA_KEY_NAME, OPENMETADATA_KEY_FILE)
+
+
+def ensure_api_key(api: MetabaseApi, credentials: Path, administrators: int, name: str = API_KEY_NAME, file: str = API_KEY_FILE) -> str:
+    path = credentials / file
     if path.is_file() and not path.is_symlink():
         key = path.read_text(encoding="utf-8").strip()
         if key and api.status("GET", "/api/user/current", api_key=key) == 200:
             return "unchanged"
     keys = api.request("GET", "/api/api-key", operation="list API keys") or []
-    existing = next((item for item in keys if item.get("name") == API_KEY_NAME), None)
+    existing = next((item for item in keys if item.get("name") == name), None)
     if existing:
-        result = api.request("PUT", f"/api/api-key/{existing['id']}/regenerate", operation="regenerate the sync's API key")
+        result = api.request("PUT", f"/api/api-key/{existing['id']}/regenerate", operation=f"regenerate the API key {name}")
     else:
-        result = api.request("POST", "/api/api-key", {"name": API_KEY_NAME, "group_id": administrators}, operation="create the sync's API key")
+        result = api.request("POST", "/api/api-key", {"name": name, "group_id": administrators}, operation=f"create the API key {name}")
     key = (result or {}).get("unmasked_key")
     if not key:
         raise BootstrapError("Metabase returned no API key")
@@ -341,6 +387,14 @@ def close_all_users(api: MetabaseApi, all_users: int, database_ids: list[int]) -
     return changed
 
 
+def stage_openmetadata_key(credentials: Path) -> None:
+    """A container-readable copy for the DAG's metabase task (.runtime/container-mounts/openmetadata)."""
+    target = ROOT / ".runtime" / "container-mounts" / "openmetadata" / "metabase-api-key"
+    data = (credentials / OPENMETADATA_KEY_FILE).read_text(encoding="utf-8")
+    write_private(target, data)
+    target.chmod(0o644)
+
+
 def stage_api_key() -> None:
     spec = importlib.util.spec_from_file_location("prepare_runtime", ROOT / "scripts/setup/prepare-runtime.py")
     runtime = importlib.util.module_from_spec(spec)
@@ -378,6 +432,10 @@ def main(argv: list[str] | None = None) -> int:
         removed = remove_sample_content(api)
         ids, connections = ensure_connections(api, desired_connections(sr.BI_USERS, passwords), args.rotate_bi)
         closed = close_all_users(api, groups[ALL_USERS], sorted(ids.values()))
+        openmetadata = "not enabled"
+        if (args.credentials_dir / OPENMETADATA_MARKER).is_file():
+            openmetadata = "key " + ensure_openmetadata_access(api, args.credentials_dir, sorted(ids.values()))
+            stage_openmetadata_key(args.credentials_dir)
     except (BootstrapError, sr.StarRocksError, RuntimeError) as error:
         print(f"ERROR: Metabase bootstrap failed: {error}. Run it again after fixing the cause; completed steps are kept.", file=sys.stderr)
         return 1
@@ -387,13 +445,13 @@ def main(argv: list[str] | None = None) -> int:
     for name in connections["unmanaged"]:
         print(f"WARNING: connection {name!r} matches no data product; left in place (its saved questions would be lost).")
     unchanged = setup == "already-set-up" and ldap == "unchanged" and key == "unchanged" and not connections["created"] \
-        and not connections["updated"] and not closed and not removed
+        and not connections["updated"] and not closed and not removed and openmetadata in ("not enabled", "key unchanged")
     if unchanged:
         print(f"Metabase bootstrap: unchanged ({len(ids)} connections).")
     else:
         print(f"Metabase bootstrap: setup {setup}; LDAP {ldap}; API key {key}; connections created {connections['created']}, "
               f"updated {connections['updated']}, unchanged {len(connections['unchanged'])}; All Users closed: {closed or 'unchanged'}; "
-              f"removed: {removed or 'nothing'}.")
+              f"removed: {removed or 'nothing'}; OpenMetadata ingestion: {openmetadata}.")
     return 0
 
 

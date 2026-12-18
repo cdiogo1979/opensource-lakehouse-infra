@@ -14,6 +14,7 @@ For everyone: how the platform's parts fit together and which Compose modules ru
 | SQL and BI | **StarRocks** | SQL over the same Iceberg tables, with each user's own permissions, and materialized views that accelerate queries; its audit log is captured into a staging table for the audit data product; see [StarRocks](reference/starrocks.md) |
 | Data agent (optional module) | **LibreChat** with two MCP servers | A chat agent that writes SQL from the products' semantic models and runs it in StarRocks as the signed-in person, read only; started on demand; see [LibreChat data agent](reference/librechat-agent.md) |
 | BI (optional module) | **Metabase** OSS with a sync service | Dashboards and questions on the products' StarRocks tables; groups, permissions and the semantic models' metrics and field metadata are synced from the product files and Keycloak; started on demand; see [Metabase BI](reference/metabase.md) |
+| Catalog (optional module) | **OpenMetadata** with a daily platform DAG | A searchable catalog of the products' StarRocks tables, Metabase dashboards and Airflow DAGs, with the latest lineage; domains, teams, owners and who sees data values follow the product files and Keycloak; started on demand; see [OpenMetadata catalog](reference/openmetadata.md) |
 | Platform records | **StarRocks audit loader**, **Polaris** events, **Airflow** audit views, **Spark lineage** | What the platform records about itself (statements, catalog events, runs, lineage), loaded into tables by the audit data product; see [Observability](reference/observability.md) |
 | CI | **Jenkins** | One folder per product, building its repository's prod and UAT branches and its pull requests; see [Jenkins](reference/jenkins.md) |
 | Change workflow | **AI-DLC** | Every change to the platform is an intent: planned, approved stage by stage, recorded, and closed into the canonical design; see [AI-DLC](reference/aidlc.md) |
@@ -34,6 +35,7 @@ The stack is one Compose project, `lakehouse-local`, split into module files. `s
 | `compose.airflow.yml` | Airflow | Airflow and its writer token broker | through `start-airflow`, `airflow-status`, and `stop-airflow` |
 | `compose.librechat.yml` | LibreChat data agent | LibreChat, its MongoDB, the semantic-models MCP server and the StarRocks MCP server | through `start-librechat`, `librechat-status`, and `stop-librechat`; needs StarRocks |
 | `compose.metabase.yml` | Metabase BI | Metabase, its Postgres and the Metabase sync | through `start-metabase`, `metabase-status`, and `stop-metabase`; needs StarRocks |
+| `compose.openmetadata.yml` | OpenMetadata catalog | OpenMetadata, its Postgres, OpenSearch and the schema migration; the sync runs as the platform DAG `platform-openmetadata_sync` | through `start-openmetadata`, `openmetadata-status`, and `stop-openmetadata`; needs StarRocks and Airflow |
 
 - **Opt-outs**: set the flags in `.env`. A disabled module is not started, shown in `status`, or stopped, and its volumes are kept.
 - **Core dependency**: every module needs core. When you run Compose yourself, always pass `compose.core.yml` first:

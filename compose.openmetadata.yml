@@ -1,0 +1,173 @@
+# OpenMetadata module (intent 20261217-openmetadata): a metadata catalog of the data products'
+# StarRocks tables, Metabase dashboards, Airflow DAGs and their latest lineage. Started and
+# stopped on its own with `scripts/lakehouse.sh start-openmetadata` / `stop-openmetadata`,
+# always with compose.core.yml (Keycloak) and compose.starrocks.yml. Every service is in
+# profile openmetadata, so `start` never starts it.
+#   openmetadata          the server (UI and API) on loopback only; sign-in with Keycloak
+#   openmetadata-migrate  the database migration, run before each start of the server
+#   openmetadata-db       the server's own database
+#   openmetadata-search   OpenSearch, the server's search index
+# Ingestion runs as one-off containers of the pinned ingestion image, started by the platform
+# DAG platform-openmetadata_sync (infra/airflow/platform_dags/openmetadata_sync.py).
+# Reference: docs/reference/openmetadata.md.
+x-openmetadata-server: &openmetadata-server
+  image: docker.getcollate.io/openmetadata/server:2.1.1@sha256:ea4869d6f36129ede1d33f2090c011bd436181718d70e8bbc061c075dd61d0bc
+  profiles: [openmetadata]
+  # OIDC_CLIENT_SECRET, DB_USER_PASSWORD and JWT_KEY_ID (the image reads them only from its
+  # environment), written by scripts/setup/prepare-openmetadata.py with mode 0600. Optional to
+  # Compose so stop and status work before the first start-openmetadata.
+  env_file:
+    - path: ./.runtime/container-mounts/openmetadata.env
+      required: false
+  environment: &openmetadata-environment
+    SERVER_PORT: "8585"
+    SERVER_ADMIN_PORT: "8586"
+    LOG_LEVEL: INFO
+    OPENMETADATA_CLUSTER_NAME: lakehouse
+    DB_DRIVER_CLASS: org.postgresql.Driver
+    DB_SCHEME: postgresql
+    DB_HOST: openmetadata-db
+    DB_PORT: "5432"
+    DB_USER: openmetadata
+    OM_DATABASE: openmetadata
+    DB_PARAMS: allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=UTC
+    SEARCH_TYPE: opensearch
+    ELASTICSEARCH_HOST: openmetadata-search
+    ELASTICSEARCH_PORT: "9200"
+    ELASTICSEARCH_SCHEME: http
+    ELASTICSEARCH_CLUSTER_ALIAS: ""
+    # Sign-in with Keycloak (trial T-3). The issuer host keycloak.localhost reaches Keycloak through
+    # network openmetadata-identity (an alias there) and from the browser on loopback.
+    AUTHENTICATION_PROVIDER: custom-oidc
+    CUSTOM_OIDC_AUTHENTICATION_PROVIDER_NAME: Keycloak
+    AUTHENTICATION_CLIENT_TYPE: confidential
+    AUTHENTICATION_RESPONSE_TYPE: code
+    AUTHENTICATION_AUTHORITY: http://keycloak.localhost:8080/realms/lakehouse
+    AUTHENTICATION_CLIENT_ID: openmetadata
+    AUTHENTICATION_CALLBACK_URL: http://localhost:${OPENMETADATA_HOST_PORT:-8585}/callback
+    AUTHENTICATION_PUBLIC_KEYS: "[http://openmetadata:8585/api/v1/system/config/jwks,http://keycloak.localhost:8080/realms/lakehouse/protocol/openid-connect/certs]"
+    AUTHENTICATION_JWT_PRINCIPAL_CLAIMS: "[preferred_username,email,sub]"
+    AUTHENTICATION_ENABLE_SELF_SIGNUP: "true"
+    OIDC_TYPE: custom
+    OIDC_CLIENT_ID: openmetadata
+    # Unused by Keycloak, but an empty tenant makes the configuration invalid and the server
+    # silently keeps basic sign-in (trial T-3).
+    OIDC_TENANT: lakehouse
+    OIDC_DISCOVERY_URI: http://keycloak.localhost:8080/realms/lakehouse/.well-known/openid-configuration
+    OIDC_CALLBACK: http://localhost:${OPENMETADATA_HOST_PORT:-8585}/callback
+    OIDC_SERVER_URL: http://localhost:${OPENMETADATA_HOST_PORT:-8585}
+    OIDC_SCOPE: openid email profile
+    OIDC_CLIENT_AUTH_METHOD: client_secret_post
+    # Only the initial admin; people get the admin flag from role-platform-admin (access sync).
+    AUTHORIZER_ADMIN_PRINCIPALS: "[admin]"
+    AUTHORIZER_PRINCIPAL_DOMAIN: lakehouse.local
+    AUTHORIZER_ALLOWED_REGISTRATION_DOMAIN: '["all"]'
+    AUTHORIZER_INGESTION_PRINCIPALS: "[ingestion-bot]"
+    # The platform's own signing key (the bootstrap signs its short-lived admin token with it).
+    RSA_PUBLIC_KEY_FILE_PATH: /run/secrets/openmetadata/jwt-public.der
+    RSA_PRIVATE_KEY_FILE_PATH: /run/secrets/openmetadata/jwt-private.der
+    JWT_ISSUER: open-metadata.org
+    # Ingestion is driven by the platform DAG, not by OpenMetadata's pipeline service.
+    PIPELINE_SERVICE_CLIENT_ENABLED: "false"
+    SERVER_HOST_API_URL: http://openmetadata:8585/api
+    OPENMETADATA_HEAP_OPTS: -Xmx${OPENMETADATA_HEAP:-1G} -Xms${OPENMETADATA_HEAP:-1G}
+  volumes:
+    - ./.runtime/container-mounts/openmetadata/jwt-public.der:/run/secrets/openmetadata/jwt-public.der:ro
+    - ./.runtime/container-mounts/openmetadata/jwt-private.der:/run/secrets/openmetadata/jwt-private.der:ro
+
+services:
+  openmetadata-migrate:
+    <<: *openmetadata-server
+    command: ./bootstrap/openmetadata-ops.sh migrate
+    networks: [openmetadata]
+    depends_on:
+      openmetadata-db:
+        condition: service_healthy
+      openmetadata-search:
+        condition: service_healthy
+    mem_limit: ${OPENMETADATA_MEMORY_LIMIT:-2560m}
+    restart: "no"
+
+  openmetadata:
+    <<: *openmetadata-server
+    ports:
+      - 127.0.0.1:${OPENMETADATA_HOST_PORT:-8585}:8585
+    # openmetadata: database and search. openmetadata-identity: Keycloak (discovery, keys, token
+    # exchange). openmetadata-ingest: the ingestion containers reach the API here.
+    # openmetadata-web: only for the published port; no outbound NAT.
+    networks: [openmetadata, openmetadata-identity, openmetadata-ingest, openmetadata-web]
+    depends_on:
+      openmetadata-migrate:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
+    # Trial T-9: 1 GiB heap uses ~1.2 GiB; 2 GiB limits were OOM-killed.
+    mem_limit: ${OPENMETADATA_MEMORY_LIMIT:-2560m}
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:8586/healthcheck]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 180s
+    restart: on-failure:3
+
+  openmetadata-db:
+    image: postgres:17.11-alpine3.24@sha256:1bcc18d81671b02906296aad470ec9778a6b71016ce953092024b680bad007b0
+    profiles: [openmetadata]
+    environment:
+      POSTGRES_DB: openmetadata
+      POSTGRES_USER: openmetadata
+      POSTGRES_PASSWORD_FILE: /run/secrets/openmetadata/db-password
+    volumes:
+      - openmetadata-db-data:/var/lib/postgresql/data
+      - ./.runtime/container-mounts/openmetadata/db-password:/run/secrets/openmetadata/db-password:ro
+    networks: [openmetadata]
+    mem_limit: ${OPENMETADATA_DB_MEMORY_LIMIT:-512m}
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U openmetadata -d openmetadata]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: on-failure:3
+
+  openmetadata-search:
+    image: opensearchproject/opensearch:3.4.0@sha256:1647ce2e07371f1ac8bbad28890a64ef77c5a694a61f656120f0ace09e66bf48
+    profiles: [openmetadata]
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms${OPENMETADATA_SEARCH_HEAP:-768m} -Xmx${OPENMETADATA_SEARCH_HEAP:-768m}
+      # Absolute watermarks: on a shared Docker disk the default percentages (85/90/95%) block
+      # index creation long before space runs out (trial, disk at 92%).
+      cluster.routing.allocation.disk.watermark.low: 3gb
+      cluster.routing.allocation.disk.watermark.high: 2gb
+      cluster.routing.allocation.disk.watermark.flood_stage: 1gb
+    volumes:
+      - openmetadata-search-data:/usr/share/opensearch/data
+    networks: [openmetadata]
+    mem_limit: ${OPENMETADATA_SEARCH_MEMORY_LIMIT:-2g}
+    healthcheck:
+      test: [CMD-SHELL, "curl -fsS http://127.0.0.1:9200/_cluster/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    restart: on-failure:3
+
+networks:
+  openmetadata:
+    name: lakehouse-local_openmetadata
+    driver: bridge
+    internal: true
+  openmetadata-web:
+    name: lakehouse-local_openmetadata-web
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+
+volumes:
+  openmetadata-db-data:
+    name: lakehouse-local_openmetadata-db-data
+  openmetadata-search-data:
+    name: lakehouse-local_openmetadata-search-data

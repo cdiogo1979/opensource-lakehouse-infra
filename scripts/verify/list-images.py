@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """List the container images the platform runs or builds from, for pinning checks and vulnerability scanning.
 
-``images()`` reads ``image:`` lines of the ``compose.*.yml`` files and ``FROM`` lines of the
-current Dockerfiles (never ``aidlc-docs/``), skipping images built here (``local/...``) and
+``images()`` reads ``image:`` lines of the ``compose.*.yml`` files, pinned image strings of the
+platform DAGs (``infra/airflow/platform_dags``) and ``FROM`` lines of the current Dockerfiles (never ``aidlc-docs/``), skipping images built here (``local/...``) and
 build-stage aliases: every external image, checked for a digest pin.
 
 ``targets()`` is what runs, for scanning: the external images of the Compose files and the
@@ -29,6 +29,8 @@ ROOT = Path(__file__).resolve().parents[2]
 _IMAGE_LINE = re.compile(r"^\s*image:\s*(\S+)\s*$")
 _FROM_LINE = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?\s*$", re.IGNORECASE)
 _BUILD_KEY = re.compile(r"^\s+(context|dockerfile):\s*(\S+)\s*$")
+# Images a platform DAG runs (infra/airflow/platform_dags/*.py), pinned in a quoted string.
+_DAG_IMAGE = re.compile(r"[\"']([a-z0-9.-]+\.[a-z]+/[A-Za-z0-9._/-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64})[\"']")
 _SCRIPT_BUILD = re.compile(r"docker build -t (local/\S+)\s+-f (\S+) (\S+)")
 
 
@@ -44,6 +46,10 @@ def images(root: Path = ROOT) -> list[dict]:
             match = _IMAGE_LINE.match(line)
             if match and not _skip(match[1], set()):
                 found.setdefault(match[1], []).append(f"{compose.name}:{number}")
+    for dag in sorted((root / "infra/airflow/platform_dags").glob("*.py")):
+        for number, line in enumerate(dag.read_text().splitlines(), 1):
+            for match in _DAG_IMAGE.finditer(line):
+                found.setdefault(match[1], []).append(f"{dag.relative_to(root).as_posix()}:{number}")
     for dockerfile in sorted(root.rglob("Dockerfile")):
         relative = dockerfile.relative_to(root)
         if relative.parts[0] in ("aidlc-docs", ".git"):
@@ -100,6 +106,9 @@ def targets(root: Path = ROOT) -> list[dict]:
             match = _IMAGE_LINE.match(line)
             if match and not _skip(match[1], set()):
                 external.append((match[1], f"{compose.name}:{number}"))
+    for dag in sorted((root / "infra/airflow/platform_dags").glob("*.py")):
+        for number, line in enumerate(dag.read_text().splitlines(), 1):
+            external += [(match[1], f"{dag.relative_to(root).as_posix()}:{number}") for match in _DAG_IMAGE.finditer(line)]
     found: dict[str, list[str]] = {}
     for image, source in external:
         found.setdefault(image, []).append(source)

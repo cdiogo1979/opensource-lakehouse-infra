@@ -85,6 +85,12 @@ Current functional design of the platform component that turns data product repo
 - Run containers: `nano_cpus` from `LAKEHOUSE_SPARK_RUN_CPUS` (0.5 to 64, default 2; Spark's `local[*]` follows it) and `init=True` (reaps killed processes).
 - Each submit command's environment carries `LAKEHOUSE_JOB_NAME=<dag_id>.<task_id>` (see `spark-lineage-capture.md`).
 
+## Platform DAGs (since 2026-12-17)
+- **Bundle**: `platform`, a `LocalDagBundle` of `infra/airflow/platform_dags/` mounted read-only at `/opt/airflow/platform_dags` in the scheduler and DAG processor. It is always first in the bundle list (`data_products.PLATFORM_BUNDLE`, `airflow_bundle_list`); `validate-bundle-config.py` requires that, and no product may be named `platform`.
+- **DAGs**: platform-owned, IDs `platform-<name>`, not built by the factory and given no writer token (the broker refuses them: `platform` is not a product bundle). Today only `platform-openmetadata_sync` (see `openmetadata-catalog.md`): created paused; the module's start and stop unpause and pause it through `airflow-scheduler exec airflow dags pause|unpause`.
+- **Tasks**: each starts one container of a pinned image through the Docker SDK, with `LAKEHOUSE_HOST_ROOT` (the repository's host path, exported by `lakehouse.sh`) for its bind mounts, read-only secret files per task, redacted output (`lakehouse_dags.redact`), exit 3 as a skip, and removal at the end; `max_active_tasks=1` keeps one container at a time.
+- **Images**: `scripts/verify/list-images.py` reads `IMAGE = "..."` from `infra/airflow/platform_dags/*.py`, so the vulnerability scan covers those images.
+
 ## Failure behavior
 - **Invalid workflow**: an import error naming every problem; the bundle has no DAGs until it's fixed.
 - **Non-product bundle**: an import error.

@@ -52,7 +52,8 @@ services:
     # metabase-identity: LDAPS to ldap for sign-in.
     # metabase-web: only for the published port (Docker publishes no port of a container on
     # internal networks only); no outbound NAT, so Metabase still can't reach the internet.
-    networks: [metabase, starrocks-bi, metabase-identity, metabase-web]
+    # openmetadata-ingest: OpenMetadata's Metabase connector reads the product collections.
+    networks: [metabase, starrocks-bi, metabase-identity, metabase-web, openmetadata-ingest]
     depends_on:
       metabase-db:
         condition: service_healthy

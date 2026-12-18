@@ -182,5 +182,5 @@ def test_compose_bi_network_and_env_example():
     network = compose[compose.index("  starrocks-bi:\n"):]
     assert "name: lakehouse-local_starrocks-bi" in network and "internal: true" in network
     assert "- subnet: ${STARROCKS_BI_SUBNET:-10.250.251.0/24}" in network
-    assert "starrocks-agent, starrocks-bi]" in compose
+    assert "starrocks-agent, starrocks-bi, openmetadata-ingest]" in compose
     assert "STARROCKS_BI_SUBNET=10.250.251.0/24" in (ROOT / ".env.example").read_text()

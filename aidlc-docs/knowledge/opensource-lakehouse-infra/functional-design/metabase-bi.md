@@ -207,6 +207,8 @@ BI on the data products' StarRocks tables: Metabase OSS reads each product's env
 8. **Passwords**: a connection update sends Metabase's masked value, which keeps the stored password; `--rotate-bi` sends the passwords from the files (after `reconcile-starrocks-users.py --rotate-bi`). `--force-ldap` sends the LDAP settings and bind password again.
 9. **Idempotent**: a second run changes nothing and prints "unchanged". Settings at Metabase's default read as `value: null` with the default beside it, and the LDAP drift check compares the default; missing permission entries are read as the default (BR-8.3).
 
+10. **OpenMetadata ingestion account** (since 2026-12-17, only when `.runtime/credentials/openmetadata-db-password` exists, that is, after `prepare-openmetadata.py`): a group "OpenMetadata ingestion" with collection read on each product collection and its descendants and data access `view-data unrestricted`, `create-queries no` on the managed connections; an API key `openmetadata-ingest` in that group, written to `.runtime/credentials/openmetadata-metabase-api-key` (0600) and staged to `.runtime/container-mounts/openmetadata/metabase-api-key`. See `openmetadata-catalog.md`.
+
 ### BR-12 Secrets and logs
 1. Every secret comes from a file. None is printed, put in Compose values, or logged. Request logs redact `X-API-Key` and `Authorization`.
 2. Errors from Metabase or Keycloak are logged with status and path only, never with bodies that can echo credentials.

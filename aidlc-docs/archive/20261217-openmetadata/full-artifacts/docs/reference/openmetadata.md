@@ -1,0 +1,142 @@
+# OpenMetadata catalog
+
+Reference: a metadata catalog of the data products, with their StarRocks tables, views and materialized views, Metabase dashboards, Airflow DAGs and the latest lineage of every table. Back to the [README](../../README.md).
+
+The module is OpenMetadata 2.1.1 with its own Postgres database and OpenSearch index. A platform DAG fills it every day:
+
+| Service | What it does | Reaches |
+|---|---|---|
+| `openmetadata` | The catalog UI and API, on `localhost` only (network `openmetadata-web` carries the published port and has no outbound NAT). People sign in with Keycloak. | Its database and search, Keycloak (`openmetadata-identity`), the ingestion network |
+| `openmetadata-db` | The catalog's data: entities, descriptions, owners, tags, lineage, policies. | Nothing (internal network) |
+| `openmetadata-search` | OpenSearch, the catalog's search index. | Nothing (internal network) |
+| DAG `platform-openmetadata_sync` | Daily at 03:00 UTC, and on demand. Each task runs in a one-off container of the pinned ingestion image. | StarRocks, Airflow's API, Metabase, Keycloak, OpenMetadata (network `openmetadata-ingest`) |
+
+It is a separate module: `start` never starts it. At rest it uses about 2.8 GiB (server 1.2, OpenSearch 1.5, Postgres 0.1). While the sync runs, one more container uses up to 1.5 GiB. With the platform, Metabase and the audit product's hourly runs, give Docker at least 20 GiB.
+
+## Start, use, stop
+
+1. **Start it** on a running platform with StarRocks and Airflow:
+
+   ```sh
+   ./scripts/lakehouse.sh start-openmetadata    # pulls about 8 GB of images the first time
+   ./scripts/lakehouse.sh openmetadata-status   # services, the sync DAG's last run, catalog counts
+   ```
+
+   `start-openmetadata` does the following, in order:
+   - creates the module's secrets;
+   - creates the Keycloak clients `openmetadata` and `openmetadata-sync`;
+   - creates the StarRocks roles and users;
+   - updates Airflow (the platform DAG bundle, and the Viewer `openmetadata-ingest`);
+   - gives Metabase its ingestion key, if Metabase is running;
+   - starts the module and bootstraps it (`infra/openmetadata/bootstrap-openmetadata.py`);
+   - unpauses the sync DAG and triggers its first run.
+
+   The first start after an upgrade recreates Keycloak, the StarRocks FE and Airflow's API server, scheduler and DAG processor once, so they join the module's networks and mounts. Sign-ins, queries and DAG runs pause for about a minute while that happens.
+
+2. **Use it.** Open <http://localhost:8585> (the sign-in callback is registered for `localhost` and `127.0.0.1`) and sign in with Keycloak. Your account is created at your first sign-in.
+   - **Explore**: services `starrocks_prod` and `starrocks_uat` hold databases named after the StarRocks catalogs (`lakehouse`, `lakehouse_uat`, `default_catalog` for the MVs), and in them each product's namespace or MV database. `metabase` holds the dashboards and charts of the product collections. `airflow` holds every DAG with its tasks and last 10 runs.
+   - **Domains**: one per product. Its assets carry the tags `LakehouseProduct.<product>` and `LakehouseEnvironment.<env>`; MVs also carry `LakehouseAssetKind.MaterializedView`.
+   - **Lineage**: table-to-table edges with column lineage and the DAG that last wrote the table. Metabase charts and dashboards are linked to the tables they read.
+
+3. **Stop it**:
+
+   ```sh
+   ./scripts/lakehouse.sh stop-openmetadata     # pauses the sync DAG; database and index are kept
+   ```
+
+   `./scripts/lakehouse.sh stop` stops it too.
+
+To sync now, for example after adding a product: `./scripts/lakehouse.sh openmetadata-status --sync-now`.
+
+## The sync
+
+```mermaid
+flowchart LR
+    MP["starrocks_metadata_prod"] --> MB["metabase"]
+    MU["starrocks_metadata_uat"] --> MB
+    MP --> AC["access"]
+    MU --> AC
+    AF["airflow"] --> AC
+    MB --> AC
+    MP --> VLP["starrocks_lineage_prod"]
+    MU --> VLU["starrocks_lineage_uat"]
+    AC --> SP["starrocks_samples_prod"] --> PP["starrocks_profiler_prod"]
+    AC --> SU["starrocks_samples_uat"] --> PU["starrocks_profiler_uat"]
+    MP --> LN["lineage"]
+    MU --> LN
+    AF --> LN
+```
+
+Text alternative: the StarRocks metadata tasks (prod, uat) and the Airflow task run first. The Metabase task runs after the StarRocks metadata. The access task runs after all of them, unless one failed. Each environment's view lineage task runs after its metadata task. Each environment's sample task runs only after the access task succeeded, and its profiler task after the sample task succeeded or was skipped. The lineage task runs after the StarRocks metadata and Airflow tasks.
+
+| Task | Does | As |
+|---|---|---|
+| `starrocks_metadata_<env>` | Tables, views and MVs of the products' `<env>` namespaces and MV databases, with columns; removed tables are marked deleted. | StarRocks `srv-openmetadata` |
+| `airflow` | Every DAG, its tasks and last 10 runs (REST API v2). | Airflow Viewer `openmetadata-ingest` |
+| `metabase` | Dashboards, charts and their lineage to tables in the collections `<product>` and below. It is skipped (not failed) when Metabase isn't running. | Metabase API key `openmetadata-ingest` |
+| `access` | Domains, teams, users, admin flags, value roles, tags and asset ownership (below). | Keycloak `openmetadata-sync`, OpenMetadata `lakehouse-sync-bot` |
+| `starrocks_lineage_<env>` | Lineage of views and MVs: table and column edges from each definition into the view or MV (source `ViewLineage`). Only new or changed definitions are parsed. Its log shows an expected ERROR about the StarRocks audit log, which `srv-openmetadata` may not read. | `srv-openmetadata` |
+| `starrocks_samples_<env>` | 20 sample rows per changed table (below; no auto-classification). | `srv-openmetadata` |
+| `starrocks_profiler_<env>` | Table and column statistics, per changed table, on a 10% sample: counts, nulls, distinct, min, max, mean, sum, standard deviation, lengths. No median, quartiles or histograms (they fail on StarRocks external catalogs). | `srv-openmetadata` |
+| `lineage` | The latest lineage (below). | StarRocks `srv-openmetadata-lineage`, `lakehouse-sync-bot` |
+
+**Changed tables.** The sample and profiler tasks read only tables written since their latest profile (newest Iceberg snapshot, or the MV's last refresh), tables never profiled, and tables last profiled more than 7 days ago. MVs refresh hourly, so they are read every run. A task with nothing to read is skipped. The metadata tasks always read every table.
+
+Only one task runs at a time. Each container gets only its own secret files, read-only. Its logs are redacted before they reach Airflow, and sample rows never appear in them. A container is named `lakehouse-om-<task>[-<env>]-<run hash>`, and a retry replaces it.
+
+## How access works
+
+- **Sign-in**: Keycloak (`custom-oidc`, confidential client `openmetadata`). The browser and the server both use the issuer `http://keycloak.localhost:8080/realms/lakehouse`.
+- **Teams**: per product, a team `<product>` with the role teams `<product>-owner`, `-developer` and `-analyst`. Their members are the enabled members of the product's Keycloak groups. People in a role team are created in OpenMetadata from Keycloak (name, email); people without an email are skipped and reported. Writers get no team.
+- **Admins**: members of `role-platform-admin` get the admin flag; leaving the group clears it.
+- **Everyone signed in reads all metadata**: names, columns, descriptions, tags, owners, lineage, DAGs, dashboards.
+- **Owners and developers edit** their product's assets: descriptions, tags, owners and glossary terms. The owner team owns the assets (OpenMetadata 2.1 allows one owning team); developers edit through the role `<product>-editor`. Nobody else edits anything (OpenMetadata's default lets every user edit descriptions and tags; the platform narrows it).
+- **Data values** (sample rows and profiles) of an environment are visible to admins and to the role teams whose role reads that environment in the product file. Tables and views follow `access`; MVs follow `materialized_views`. Everyone else sees none. The mechanism: a role `<product>-values-<env>` whose policy matches the asset's tags (the product, the environment and, for MVs, the kind).
+- **Changes by people are kept**: owners you set yourself, and tags of other classifications, are left alone. The platform sets owners only when there are none or when only platform teams own the asset.
+- **What the platform manages** carries `Managed by the lakehouse platform` at the start of its description. The sync removes only such entities, and never removes users.
+
+## The latest lineage
+
+The `lineage` task reads the audit product's prod gold tables `lineage_table_latest` and `lineage_column_latest` (from Spark's OpenLineage events; see the audit product). It publishes, for every table, the edges of its latest write:
+- one edge per input table, with column lineage (input columns and their transformations) and the DAG that wrote it;
+- task, run and write time in the edge's description.
+
+- **Only the latest write**: an edge into a table whose latest write no longer reads that input is removed, and so are the edges into a table that left the gold rows.
+- **Only platform edges are removed**: those with source `SparkLineage` and a description starting with `lakehouse-latest-lineage`. Edges from view definitions, Metabase or people are never touched.
+- **Safety**: if the gold read fails or returns no rows, nothing changes and the task fails.
+- Inputs outside the products' prod and uat namespaces (for example dev) are skipped. Tables not yet in OpenMetadata are skipped and reported.
+
+## Configuration
+
+| What | Where |
+|---|---|
+| Port and subnet | `.env`: `OPENMETADATA_HOST_PORT` (8585), `OPENMETADATA_INGEST_SUBNET` (`10.250.252.0/24`; a /8, /16 or /24 that overlaps `STARROCKS_AGENT_SUBNET`, `STARROCKS_BI_SUBNET` and no other network) |
+| Memory | `OPENMETADATA_MEMORY_LIMIT` 2560m with `OPENMETADATA_HEAP` 1G; `OPENMETADATA_SEARCH_MEMORY_LIMIT` 2g with `OPENMETADATA_SEARCH_HEAP` 768m; `OPENMETADATA_DB_MEMORY_LIMIT` 512m; one ingestion container `LAKEHOUSE_OPENMETADATA_TASK_MEMORY` 1536m (Airflow scheduler environment). Lower limits were OOM-killed in testing. |
+| Disk | OpenSearch uses absolute disk watermarks (low 3 GB, high 2 GB, flood 1 GB free). Its default percentages blocked index creation on a Docker disk at 92%. The ingestion image is 6.8 GB. |
+| Secrets | `.runtime/credentials/` (0600): `openmetadata-db-password`, `openmetadata-oidc-client-secret`, `openmetadata-sync-client-secret`, `starrocks-openmetadata-password`, `starrocks-openmetadata-lineage-password`, `openmetadata-airflow-password`, `openmetadata-metabase-api-key` (made by the Metabase bootstrap), `openmetadata-jwt-private.der`, `openmetadata-jwt-public.der` and `openmetadata-jwt-key-id` (the server's token signing key), `openmetadata-ingestion-bot-token`, `openmetadata-sync-bot-token`. Containers mount read-only copies from `.runtime/container-mounts/openmetadata/`; the server's environment values are in `.runtime/container-mounts/openmetadata.env` (0600). Never printed. |
+| Images | `docker.getcollate.io/openmetadata/server:2.1.1` and `.../ingestion:2.1.1`, `opensearchproject/opensearch:3.4.0`, `postgres:17.11-alpine3.24`, all pinned by digest and in the vulnerability scan |
+| StarRocks | `'srv-openmetadata'@'<subnet pattern>'`, role `openmetadata_reader`: read on every product's prod and uat namespaces and MV databases. `'srv-openmetadata-lineage'@'<subnet pattern>'`, role `openmetadata_lineage`: read on the two gold tables only. |
+
+**Break-glass admin**: there is no password sign-in. To get a 10-minute admin token for the API:
+
+```sh
+python3 infra/openmetadata/bootstrap-openmetadata.py --admin-token-file .runtime/credentials/openmetadata-admin-token
+```
+
+The script signs the token with the server's key. Use it as `Authorization: Bearer <token>` and delete the file afterwards.
+
+**Data**: the catalog is in volumes `openmetadata-db-data` and `openmetadata-search-data`. `./scripts/lakehouse.sh reset` deletes them with the rest.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `start-openmetadata` says Airflow is not healthy | Start it first: `./scripts/lakehouse.sh start-airflow`. |
+| Sign-in loops back to the sign-in page | Use `http://localhost:<port>` or `http://127.0.0.1:<port>`; other host names aren't registered callbacks. |
+| The server shows basic sign-in instead of Keycloak | The OIDC settings didn't apply. Check `docker logs lakehouse-local-openmetadata-1` for "Invalid security configuration". |
+| Search shows nothing new; the server logs "Forbidden access" for search updates | The Docker disk is nearly full. Free space (for example `docker builder prune`); the watermarks release the block by themselves. |
+| A task fails with an OOM kill (exit 137) | Docker's memory is short: stop modules you don't need, or give Docker more memory. |
+| `metabase` is skipped | Metabase isn't running. Start it, then run `start-openmetadata` again once, so its ingestion key exists. |
+| `lineage` fails with "no rows" | The audit product's gold lineage tables are empty or unreadable. Nothing was changed; check the audit product's `lineage_audit` runs. |
+| You see no sample rows or profiles | Your role doesn't read that environment, or the profiler and sample tasks haven't run since the access task. |
+| Tests | `tests/openmetadata/` (configurations, access, lineage, runner, DAG, bootstrap token) and the module's contract tests. |

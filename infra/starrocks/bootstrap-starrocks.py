@@ -155,6 +155,9 @@ def role_grants(model: sr.Model | None = None) -> set[Grant]:
     for catalog, roles in (model or sr.MODEL).catalog_readers.items():
         for role in roles:
             grants |= _audit_catalog_grants(role, catalog)
+    for role, tables in (model or sr.MODEL).table_readers.items():
+        for catalog, table in tables:
+            grants |= {Grant(role, "USAGE", catalog, "CATALOG"), Grant(role, "SELECT", catalog, f"TABLE {table}")}
     for scope in (model or sr.MODEL).scopes:
         grants |= _catalog_grants(scope.role, scope.catalog, scope.level, scope.database)
         if scope.mv_database:

@@ -24,15 +24,16 @@ PROJECT = "lakehouse-local"
 VOLUMES = tuple(f"{PROJECT}_{name}" for name in (
     "keycloak-db-data", "polaris-db-data", "rustfs-data", "ldap-data", "jupyterhub-state", "jenkins-home", "airflow-postgres-data", "airflow-logs",
     "starrocks-fe-meta", "starrocks-be-storage", "librechat-mongodb", "semantic-models-cache",
-    "metabase-db-data", "metabase-models-cache",
+    "metabase-db-data", "metabase-models-cache", "openmetadata-db-data", "openmetadata-search-data",
 ))
 VOLUME_PREFIXES = ("lakehouse-jupyter-home-",)
 NETWORKS = tuple(f"{PROJECT}_{name}" for name in (
     "core", "jupyter-user", "data-access", "rustfs-identity", "airflow-internal", "airflow-spark", "starrocks", "polaris-audit", "airflow-audit",
     "librechat", "librechat-egress", "librechat-identity", "starrocks-agent",
     "metabase", "metabase-egress", "metabase-identity", "metabase-web", "starrocks-bi",
+    "openmetadata", "openmetadata-web", "openmetadata-identity", "openmetadata-ingest",
 ))
-RUNTIME_ROLES = ("jupyter-user-server", "airflow-spark-run")
+RUNTIME_ROLES = ("jupyter-user-server", "airflow-spark-run", "openmetadata-ingestion")
 # state: the data products' applied names, void once their objects are deleted.
 RUNTIME_DIRECTORIES = ("credentials", "container-mounts", "airflow-dag-bundles", "state")
 

@@ -40,6 +40,7 @@ cp .env.example .env                    # first time only
 ./scripts/lakehouse.sh start-airflow    # optional: Airflow
 ./scripts/lakehouse.sh start-librechat  # optional: the LibreChat data agent (needs an Anthropic API key)
 ./scripts/lakehouse.sh start-metabase   # optional: Metabase BI
+./scripts/lakehouse.sh start-openmetadata  # optional: OpenMetadata catalog (after Airflow)
 ```
 
 - **Step 1** creates missing credentials under `.runtime/credentials/` and starts the containers. It never changes realm, users, buckets, or catalogs.
@@ -123,6 +124,7 @@ The file format and access levels: [Data products](../reference/data-products.md
 | Moving an older stack to LDAP | [Identity — migration](../reference/identity.md#moving-an-existing-stack-to-ldap) |
 | LibreChat data agent: start, status, the Anthropic key | [LibreChat data agent](../reference/librechat-agent.md) |
 | Metabase: start, status, sync now, rotate a BI password | [Metabase BI](../reference/metabase.md) |
+| OpenMetadata: start, status, sync now, break-glass admin token | [OpenMetadata catalog](../reference/openmetadata.md) |
 | Upgrade to a new release | [Changelog](../../CHANGELOG.md): each release's upgrade steps |
 | Change the platform itself (code, configuration, components) | [AI-DLC: the change workflow](../reference/aidlc.md) |
 
@@ -140,6 +142,7 @@ The file format and access levels: [Data products](../reference/data-products.md
 | RustFS console bucket list keeps reloading | Upstream bug; open a bucket directly ([Known limitations](../reference/limitations.md)) |
 | The LibreChat data agent won't start or can't query | See [LibreChat data agent — troubleshooting](../reference/librechat-agent.md#troubleshooting) |
 | Metabase won't start, sign-in fails, or a metric is missing | See [Metabase BI — troubleshooting](../reference/metabase.md#troubleshooting) |
+| OpenMetadata sign-in loops, a sync task fails, or search shows nothing new | See [OpenMetadata catalog — troubleshooting](../reference/openmetadata.md#troubleshooting) |
 | Keycloak is down and you need Jenkins | Use `jenkins-break-glass` ([Jenkins](../reference/jenkins.md#configuration)) |
 | Runs much slower than usual, tasks retried with "shouldn't be running anymore", the Airflow UI unresponsive | Too many runs at once; see [Observability — slow, retried or killed runs](../reference/observability.md#slow-retried-or-killed-runs) |
 | Runs fail with `The provided token has expired` after the machine slept; `rustfs-auth` above 0 | Restart Polaris ([Observability — failures after the machine slept](../reference/observability.md#failures-after-the-machine-slept)) |

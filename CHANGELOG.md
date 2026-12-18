@@ -8,7 +8,21 @@ Changes are grouped as Added, Changed, Fixed, Security and Removed. Each release
 
 ## Unreleased
 
-Nothing yet.
+### Added
+- **OpenMetadata catalog**, an optional module (`compose.openmetadata.yml`; `start-openmetadata`, `stop-openmetadata`, `openmetadata-status [--sync-now]`):
+  - OpenMetadata 2.1.1 with its own Postgres and OpenSearch, on `localhost:8585`, with Keycloak sign-in;
+  - a daily platform DAG, `platform-openmetadata_sync`, ingests the products' StarRocks tables, views and MVs (prod and uat), Metabase dashboards and charts, and every Airflow DAG with its runs, plus profiles and sample rows of the tables that changed since their last profile (all of them weekly);
+  - it publishes the latest table and column lineage from the audit product's gold lineage tables, and the lineage of views and MVs from their definitions;
+  - domains, teams, admins, owners and who sees data values follow the product files and Keycloak groups.
+
+  ([OpenMetadata](aidlc-docs/archive/20261217-openmetadata/intent-summary.md))
+- **Platform DAG bundle**: a local bundle `platform` (`infra/airflow/platform_dags/`), always first in Airflow's bundle list, for DAGs the platform itself runs.
+
+### Upgrade
+- Copy the new `OPENMETADATA_HOST_PORT` and `OPENMETADATA_INGEST_SUBNET` lines from `.env.example` into `.env` if you need other values (the defaults apply otherwise).
+- `start-airflow` (and `start-openmetadata`) recreates the Airflow scheduler and DAG processor once, for the platform bundle's mount.
+- The first `start-openmetadata` recreates Keycloak, the StarRocks FE, Airflow's API server and Metabase once, so they join the `openmetadata-ingest` and `openmetadata-identity` networks; sign-ins, queries and runs pause for about a minute.
+- Give Docker at least 20 GiB of memory if you run OpenMetadata with the rest of the platform.
 
 ## 1.2: Semantic models, agents and BI (2026-12-10)
 

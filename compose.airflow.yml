@@ -23,6 +23,8 @@ x-airflow-common: &airflow-common
     AIRFLOW_ADMIN_USERNAME: ${AIRFLOW_ADMIN_USERNAME:-admin}
     LAKEHOUSE_BUNDLE_HOST_ROOT: ${LAKEHOUSE_BUNDLE_HOST_ROOT:?Set by scripts/lakehouse.sh}
     LAKEHOUSE_BUNDLE_CONTAINER_ROOT: ${LAKEHOUSE_BUNDLE_CONTAINER_ROOT:-/opt/airflow/dag_bundles}
+    # This repository's host path: the platform DAGs mount its files into their task containers.
+    LAKEHOUSE_HOST_ROOT: ${LAKEHOUSE_HOST_ROOT:?Set by scripts/lakehouse.sh}
     LAKEHOUSE_BROKER_URL: https://airflow-token-broker:8443
     LAKEHOUSE_BROKER_CA_FILE: /run/certs/airflow-token-broker-ca.crt
     LAKEHOUSE_BROKER_CA_HOST_PATH: ${LAKEHOUSE_BROKER_CA_HOST_PATH:?Set by scripts/lakehouse.sh}
@@ -139,7 +141,8 @@ services:
       - ./infra/products/data_products.py:/opt/airflow/data_products.py:ro
       - ./data-products:/opt/airflow/data-products:ro
       - airflow-logs:/opt/airflow/logs
-    networks: [airflow-internal, core]
+    # openmetadata-ingest: OpenMetadata's Airflow connector reads DAGs and runs (Viewer).
+    networks: [airflow-internal, core, openmetadata-ingest]
     command: [api-server]
     healthcheck:
       test: [CMD-SHELL, curl --connect-timeout 2 --max-time 4 -fsS http://127.0.0.1:8080/api/v2/version >/dev/null]
@@ -187,6 +190,8 @@ services:
       - ${LAKEHOUSE_LINEAGE_READER_KEYS_HOST_DIR:?Set by scripts/lakehouse.sh}:/run/secrets/lineage-reader-keys:ro
       # The platform DAG factory: builds product DAGs from workflows/*.json and runs their tasks.
       - ./infra/airflow/lakehouse_dags:/opt/lakehouse/python/lakehouse_dags:ro
+      # The platform's own DAGs (local bundle "platform", intent 20261217-openmetadata).
+      - ./infra/airflow/platform_dags:/opt/airflow/platform_dags:ro
       # Task logs survive recreation (intent 20261130-airflow-run-hygiene); the UI reads them here.
       - airflow-logs:/opt/airflow/logs
     networks: [airflow-internal, core]
@@ -207,6 +212,8 @@ services:
       - ${LAKEHOUSE_BUNDLE_HOST_ROOT:?Set by scripts/lakehouse.sh}:${LAKEHOUSE_BUNDLE_CONTAINER_ROOT:-/opt/airflow/dag_bundles}
       # The platform DAG factory, imported by each product bundle's dags/lakehouse.py stub.
       - ./infra/airflow/lakehouse_dags:/opt/lakehouse/python/lakehouse_dags:ro
+      # The platform's own DAGs (local bundle "platform", intent 20261217-openmetadata).
+      - ./infra/airflow/platform_dags:/opt/airflow/platform_dags:ro
       - airflow-logs:/opt/airflow/logs
     networks: [airflow-internal]
     command: [dag-processor]

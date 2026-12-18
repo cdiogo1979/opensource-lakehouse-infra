@@ -17,6 +17,8 @@ STARROCKS_SERVICES=(starrocks-fe starrocks-be)
 AIRFLOW_SERVICES=(airflow-postgres airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-token-broker airflow-log-cleanup)
 LIBRECHAT_SERVICES=(librechat-mongodb semantic-models-mcp starrocks-mcp librechat)
 METABASE_SERVICES=(metabase-db metabase metabase-sync)
+OPENMETADATA_SERVICES=(openmetadata-db openmetadata-search openmetadata)
+OPENMETADATA_DAG=platform-openmetadata_sync
 
 if [[ -f .env ]]; then
   while IFS='=' read -r key value; do
@@ -26,6 +28,7 @@ if [[ -f .env ]]; then
     if [[ "$key" == STARROCKS_ENABLED && -z "${STARROCKS_ENABLED:-}" ]]; then STARROCKS_ENABLED="$value"; fi
     if [[ "$key" == LIBRECHAT_HOST_PORT && -z "${LIBRECHAT_HOST_PORT:-}" ]]; then LIBRECHAT_HOST_PORT="$value"; fi
     if [[ "$key" == METABASE_HOST_PORT && -z "${METABASE_HOST_PORT:-}" ]]; then METABASE_HOST_PORT="$value"; fi
+    if [[ "$key" == OPENMETADATA_HOST_PORT && -z "${OPENMETADATA_HOST_PORT:-}" ]]; then OPENMETADATA_HOST_PORT="$value"; fi
   done < .env
 fi
 JUPYTERHUB_HOST_PORT="${JUPYTERHUB_HOST_PORT:-8000}"
@@ -47,12 +50,14 @@ AIRFLOW_COMPOSE=("${COMPOSE[@]}" -f compose.airflow.yml --profile airflow)
 LIBRECHAT_COMPOSE=("${COMPOSE[@]}" -f compose.librechat.yml --profile librechat)
 # Metabase BI needs StarRocks too: its file is only used with compose.starrocks.yml.
 METABASE_COMPOSE=("${COMPOSE[@]}" -f compose.metabase.yml --profile metabase)
+# OpenMetadata reads StarRocks, Airflow and (when running) Metabase: only used with compose.starrocks.yml.
+OPENMETADATA_COMPOSE=("${COMPOSE[@]}" -f compose.openmetadata.yml --profile openmetadata)
 # The scheduled reconciler (Keycloak groups to Polaris and StarRocks) is set up by the product
 # bootstrap; once it exists, start and stop manage it with the rest of the stack.
 RECONCILER_COMPOSE=(docker compose -f compose.core.yml --profile scheduled-reconciliation)
 reconciler_exists() { docker inspect lakehouse-local-polaris-group-reconciler-1 >/dev/null 2>&1; }
 
-usage() { echo "Usage: scripts/lakehouse.sh {start|status|stop|start-airflow|airflow-status|stop-airflow|start-librechat|librechat-status|stop-librechat|start-metabase|metabase-status [--sync-now]|stop-metabase|reconcile-starrocks [--dry-run]|rotate-checkpoint-keys [--product FILE]|rotate-lineage-keys [--product FILE]|reset [--yes|--dry-run]}" >&2; }
+usage() { echo "Usage: scripts/lakehouse.sh {start|status|stop|start-airflow|airflow-status|stop-airflow|start-librechat|librechat-status|stop-librechat|start-metabase|metabase-status [--sync-now]|stop-metabase|start-openmetadata|openmetadata-status [--sync-now]|stop-openmetadata|reconcile-starrocks [--dry-run]|rotate-checkpoint-keys [--product FILE]|rotate-lineage-keys [--product FILE]|reset [--yes|--dry-run]}" >&2; }
 
 # The staged checkpoint keys are bind-mounted into the Hub and the Airflow scheduler; create the
 # folder first so Docker never creates it, and say which buckets still lack a key.
@@ -249,6 +254,8 @@ prepare_airflow_environment() {
   LAKEHOUSE_LINEAGE_READER_KEYS_HOST_DIR="${ROOT_DIR}/.runtime/container-mounts/lineage-reader-keys"
   prepare_lineage_dirs
   LAKEHOUSE_BUNDLE_CONFIG_LIST="$(python3 scripts/setup/airflow-bundle-config.py)"
+  LAKEHOUSE_HOST_ROOT="$ROOT_DIR"
+  export LAKEHOUSE_HOST_ROOT
   AIRFLOW_HOST_PORT="${AIRFLOW_HOST_PORT:-8085}"
   export AIRFLOW_UID DOCKER_GID LAKEHOUSE_BUNDLE_HOST_ROOT
   export LAKEHOUSE_BUNDLE_CONTAINER_ROOT LAKEHOUSE_BROKER_CA_HOST_PATH LAKEHOUSE_STARROCKS_CA_HOST_PATH LAKEHOUSE_CHECKPOINT_KEYS_HOST_DIR LAKEHOUSE_BUNDLE_CONFIG_LIST AIRFLOW_HOST_PORT
@@ -536,6 +543,121 @@ stop_metabase() {
   "${METABASE_COMPOSE[@]}" stop metabase-sync metabase metabase-db
 }
 
+openmetadata_service_state() {
+  local service="$1" container
+  container="$("${OPENMETADATA_COMPOSE[@]}" ps -q "$service" 2>/dev/null)"
+  if [[ -z "$container" ]]; then echo stopped; return; fi
+  docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container" 2>/dev/null || echo unavailable
+}
+
+wait_for_openmetadata_services() {
+  local start=$SECONDS service all_ready
+  while true; do
+    all_ready=true
+    for service in "$@"; do
+      [[ "$(openmetadata_service_state "$service")" == healthy ]] || all_ready=false
+    done
+    [[ "$all_ready" == true ]] && return 0
+    if (( SECONDS - start >= TIMEOUT_SECONDS )); then
+      echo "ERROR: OpenMetadata readiness timed out after ${TIMEOUT_SECONDS}s." >&2
+      for service in "$@"; do printf '%-24s %s\n' "$service" "$(openmetadata_service_state "$service")" >&2; done
+      return 1
+    fi
+    sleep 5
+  done
+}
+
+# Pause or unpause the platform DAG (BR-8.6); the DAG processor may need a moment to register it.
+openmetadata_dag() {
+  local action="$1" start=$SECONDS
+  until "${AIRFLOW_COMPOSE[@]}" exec -T airflow-scheduler airflow dags "$action" "$OPENMETADATA_DAG" >/dev/null 2>&1; do
+    if (( SECONDS - start >= 180 )); then
+      echo "WARNING: could not $action $OPENMETADATA_DAG (is Airflow running?)." >&2
+      return 1
+    fi
+    sleep 10
+  done
+}
+
+show_openmetadata_status() {
+  local service
+  for service in keycloak starrocks-fe; do printf '%-24s %s\n' "$service" "$(service_state "$service")"; done
+  for service in "${OPENMETADATA_SERVICES[@]}"; do printf '%-24s %s\n' "$service" "$(openmetadata_service_state "$service")"; done
+  python3 scripts/operations/openmetadata-status.py || true
+}
+
+# OpenMetadata (intent 20261217-openmetadata): its own module, on top of a running platform with
+# StarRocks and Airflow (application design C1, C2, S1).
+start_openmetadata() {
+  require_tools
+  if ! [[ "$TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: STARTUP_TIMEOUT_SECONDS must be a positive integer." >&2
+    return 2
+  fi
+  if [[ "$STARROCKS_ENABLED" != true ]]; then
+    echo "ERROR: OpenMetadata catalogs StarRocks, which is disabled (STARROCKS_ENABLED=false)." >&2
+    return 2
+  fi
+  local state
+  for service in ldap keycloak starrocks-fe; do
+    state="$(service_state "$service")"
+    if [[ "$state" != healthy ]]; then
+      echo "ERROR: $service is $state; start the platform first (scripts/lakehouse.sh start)." >&2
+      return 2
+    fi
+  done
+  prepare_airflow_environment
+  state="$(airflow_service_state airflow-api-server)"
+  if [[ "$state" != healthy ]]; then
+    echo "ERROR: airflow-api-server is $state; OpenMetadata's sync runs in Airflow: run scripts/lakehouse.sh start-airflow first." >&2
+    return 2
+  fi
+  python3 scripts/setup/prepare-runtime.py
+  python3 scripts/setup/prepare-openmetadata.py || return 2
+  # Keycloak (alias on openmetadata-identity) and the FE (openmetadata-ingest) join the module's
+  # networks; Compose recreates them only when their configuration changed.
+  "${COMPOSE[@]}" up -d ldap keycloak starrocks-fe
+  wait_for_services ldap keycloak starrocks-fe
+  python3 infra/keycloak/bootstrap-realm.py \
+    --openmetadata-secret-file .runtime/credentials/openmetadata-oidc-client-secret \
+    --openmetadata-sync-secret-file .runtime/credentials/openmetadata-sync-client-secret
+  # The roles openmetadata_reader and openmetadata_lineage, then the users from their password files.
+  python3 infra/starrocks/bootstrap-starrocks.py --skip-smoke
+  python3 infra/starrocks/reconcile-starrocks-users.py --create-openmetadata
+  # Airflow: the platform bundle, the host root and the network (recreated only when changed),
+  # then the Viewer openmetadata-ingest.
+  "${AIRFLOW_COMPOSE[@]}" up -d --no-deps airflow-api-server airflow-scheduler airflow-dag-processor
+  wait_for_airflow_services airflow-api-server airflow-scheduler
+  "${AIRFLOW_COMPOSE[@]}" run --rm --no-deps \
+    -e AIRFLOW_BROKER_VIEWER_USERNAME=openmetadata-ingest \
+    -e AIRFLOW_BROKER_VIEWER_PASSWORD_FILE=/run/secrets/openmetadata-airflow-password \
+    -v "$ROOT_DIR/.runtime/container-mounts/openmetadata/airflow-password:/run/secrets/openmetadata-airflow-password:ro" \
+    airflow-init python /opt/airflow/scripts/ensure-broker-viewer.py
+  # Metabase, when running: the ingestion group and API key (bootstrap-metabase.py step 6).
+  if [[ "$(metabase_service_state metabase)" == healthy ]]; then
+    "${METABASE_COMPOSE[@]}" up -d --no-deps metabase
+    wait_for_metabase_services metabase
+    python3 infra/metabase/bootstrap-metabase.py
+  fi
+  "${OPENMETADATA_COMPOSE[@]}" up -d "${OPENMETADATA_SERVICES[@]}"
+  wait_for_openmetadata_services "${OPENMETADATA_SERVICES[@]}"
+  python3 infra/openmetadata/bootstrap-openmetadata.py
+  openmetadata_dag unpause
+  "${AIRFLOW_COMPOSE[@]}" exec -T airflow-scheduler airflow dags trigger "$OPENMETADATA_DAG" >/dev/null \
+    && echo "The first OpenMetadata sync was triggered; follow it with scripts/lakehouse.sh openmetadata-status."
+  echo "OpenMetadata is ready at http://localhost:${OPENMETADATA_HOST_PORT:-8585}: sign in with Keycloak."
+}
+
+stop_openmetadata() {
+  if [[ -n "$("${OPENMETADATA_COMPOSE[@]}" ps -q 2>/dev/null)" ]]; then
+    if [[ "$(airflow_service_state airflow-scheduler 2>/dev/null)" == healthy ]]; then openmetadata_dag pause || true; fi
+  fi
+  local runs
+  runs="$(docker ps -aq --filter label=lakehouse-local.role=openmetadata-ingestion)"
+  if [[ -n "$runs" ]]; then docker rm --force $runs >/dev/null; fi
+  "${OPENMETADATA_COMPOSE[@]}" stop "${OPENMETADATA_SERVICES[@]}" openmetadata-migrate
+}
+
 case "${1:-}" in
   start) start_stack ;;
   reset) require_tools; python3 scripts/operations/reset-lakehouse.py "${@:2}" ;;
@@ -566,6 +688,24 @@ case "${1:-}" in
     stop_metabase
     echo "Metabase and its sync stopped; its database (volume metabase-db-data) and model copies were preserved."
     ;;
+  start-openmetadata) start_openmetadata ;;
+  openmetadata-status)
+    require_tools
+    prepare_airflow_environment
+    if [[ "${2:-}" == --sync-now ]]; then
+      "${AIRFLOW_COMPOSE[@]}" exec -T airflow-scheduler airflow dags trigger "$OPENMETADATA_DAG" >/dev/null \
+        && echo "Triggered $OPENMETADATA_DAG."
+    elif [[ -n "${2:-}" ]]; then
+      usage; exit 2
+    fi
+    show_openmetadata_status
+    ;;
+  stop-openmetadata)
+    require_tools
+    prepare_airflow_environment
+    stop_openmetadata
+    echo "OpenMetadata stopped and its sync paused; its database and search index (volumes openmetadata-db-data, openmetadata-search-data) were preserved."
+    ;;
   airflow-status)
     require_tools
     prepare_airflow_environment
@@ -591,7 +731,7 @@ case "${1:-}" in
     # First, so it doesn't run its cycle against services that are stopping.
     if reconciler_exists; then "${RECONCILER_COMPOSE[@]}" stop polaris-group-reconciler; fi
     # The LibreChat and Metabase modules use StarRocks, Keycloak and LDAP: stop them before those.
-    if [[ "$STARROCKS_ENABLED" == true ]]; then stop_librechat; stop_metabase; fi
+    if [[ "$STARROCKS_ENABLED" == true ]]; then prepare_airflow_environment; stop_openmetadata; stop_librechat; stop_metabase; fi
     if [[ "$STARROCKS_ENABLED" == true ]]; then "${COMPOSE[@]}" stop starrocks-be starrocks-fe; fi
     if [[ "$JENKINS_ENABLED" == true ]]; then "${COMPOSE[@]}" stop jenkins; fi
     if [[ "$JUPYTER_ENABLED" == true ]]; then "${COMPOSE[@]}" stop jupyterhub; fi

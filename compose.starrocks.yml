@@ -49,7 +49,9 @@ services:
     # where each person has an OAuth2 login ('<name>'@'<subnet pattern>').
     # starrocks-bi: Metabase connects from this subnet with its service users
     # ('srv-<product>-bi[-uat]'@'<subnet pattern>').
-    networks: [core, data-access, starrocks, polaris-audit, airflow-audit, starrocks-agent, starrocks-bi]
+    # openmetadata-ingest: OpenMetadata's ingestion connects from this subnet
+    # ('srv-openmetadata[-lineage]'@'<subnet pattern>').
+    networks: [core, data-access, starrocks, polaris-audit, airflow-audit, starrocks-agent, starrocks-bi, openmetadata-ingest]
     mem_limit: ${STARROCKS_FE_MEMORY_LIMIT:-3g}
     healthcheck:
       <<: *starrocks-health

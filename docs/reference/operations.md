@@ -9,7 +9,7 @@ Reference for platform admins: status, reset, backup, secrets, and the bootstrap
 ./scripts/lakehouse.sh stop     # stops them; volumes and data are kept
 ```
 
-`stop` stops the scheduled reconciler first, then the modules and core; `start` starts the reconciler again last, once the product bootstrap has set it up. `stop` also removes running Jupyter user servers. Their home volumes are kept. Airflow has its own `start-airflow` and `stop-airflow`; the LibreChat data agent has `start-librechat`, `librechat-status` and `stop-librechat`, and `stop` stops it too ([LibreChat data agent](librechat-agent.md)); Metabase has `start-metabase`, `metabase-status` and `stop-metabase`, and `stop` stops it too, before StarRocks ([Metabase BI](metabase.md)). Avoid `docker compose ... down -v`: it deletes volumes. What each `status` line means, and how to investigate a problem: [Observability](observability.md).
+`stop` stops the scheduled reconciler first, then the modules and core; `start` starts the reconciler again last, once the product bootstrap has set it up. `stop` also removes running Jupyter user servers. Their home volumes are kept. Airflow has its own `start-airflow` and `stop-airflow`; the LibreChat data agent has `start-librechat`, `librechat-status` and `stop-librechat`, and `stop` stops it too ([LibreChat data agent](librechat-agent.md)); Metabase has `start-metabase`, `metabase-status` and `stop-metabase`, and `stop` stops it too, before StarRocks ([Metabase BI](metabase.md)); OpenMetadata has `start-openmetadata`, `openmetadata-status [--sync-now]` and `stop-openmetadata`, and `stop` stops it too and pauses its sync DAG ([OpenMetadata catalog](openmetadata.md)). Avoid `docker compose ... down -v`: it deletes volumes. What each `status` line means, and how to investigate a problem: [Observability](observability.md).
 
 ### Broker run slots
 
@@ -52,7 +52,7 @@ The reset deletes all local platform state, so the next start begins from nothin
 | Deleted | Kept |
 |---|---|
 | All `lakehouse-local` containers, including Jupyter user servers and Airflow Spark runs | Docker images |
-| All platform volumes: realm and users, catalogs, buckets and objects, JupyterHub state and user homes, Jenkins home, Airflow metadata and task logs, StarRocks metadata and storage, LibreChat conversations and model copies, and Metabase's database, model copies and sync state | Other projects' containers, volumes, and networks |
+| All platform volumes: realm and users, catalogs, buckets and objects, JupyterHub state and user homes, Jenkins home, Airflow metadata and task logs, StarRocks metadata and storage, LibreChat conversations and model copies, Metabase's database, model copies and sync state, and OpenMetadata's database and search index | Other projects' containers, volumes, and networks |
 | The `lakehouse-local` networks | Tracked files in this repository |
 | `.runtime/credentials`, `.runtime/container-mounts`, `.runtime/airflow-dag-bundles`, `.runtime/state` (secrets, certificates, bundles, applied product names); the LDAP directory (`ldap-data`) | Other `.runtime` entries, such as `.runtime/backups`, and the product files in `data-products/` |
 
@@ -81,6 +81,7 @@ The reset deletes all local platform state, so the next start begins from nothin
 - **Lineage keys**: `./scripts/lakehouse.sh rotate-lineage-keys [--product FILE]` (see [Spark lineage](spark-lineage.md)).
 - **LibreChat data agent**: replace `.runtime/credentials/anthropic-api-key` (one line, `0600`), then run `./scripts/lakehouse.sh start-librechat`, which rewrites the container's secrets file ([LibreChat data agent](librechat-agent.md#configuration)).
 - **Metabase**: rotate a BI user's password as described in [Metabase BI](metabase.md#configuration); its other secrets are listed there.
+- **OpenMetadata**: its secrets are listed in [OpenMetadata catalog](openmetadata.md#configuration); `start-openmetadata` creates only missing ones. To rotate one, delete it from `.runtime/credentials/` and run `start-openmetadata` again (deleting the token key pair also replaces the bot tokens).
 - **StarRocks catalog secret**: `python3 infra/starrocks/bootstrap-starrocks.py --recreate-catalogs` (see [StarRocks](starrocks.md#users)).
 - **JupyterHub broker trust**: see [JupyterHub](jupyterhub.md). **Auth-state key**: do not regenerate it while Hub sessions must stay readable.
 - **LDAP**:

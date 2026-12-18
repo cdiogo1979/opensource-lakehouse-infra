@@ -73,7 +73,8 @@ def test_only_metabase_is_published_and_only_on_loopback():
 def test_networks_keep_each_service_to_what_it_needs():
     networks = {name: set(service["networks"]) for name, service in SERVICES.items()}
     assert networks == {
-        "metabase": {"metabase", "starrocks-bi", "metabase-identity", "metabase-web"},
+        # openmetadata-ingest (core): OpenMetadata's connector reads the product collections.
+        "metabase": {"metabase", "starrocks-bi", "metabase-identity", "metabase-web", "openmetadata-ingest"},
         "metabase-db": {"metabase"},
         "metabase-sync": {"metabase", "metabase-identity", "metabase-egress"},
     }

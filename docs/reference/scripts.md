@@ -4,12 +4,12 @@ Reference: where the commands live. Back to the [README](../../README.md).
 
 | Path | Purpose |
 |---|---|
-| `scripts/lakehouse.sh` | `start`, `status`, `stop`, `reset`, `reconcile-starrocks`, `rotate-checkpoint-keys`, `rotate-lineage-keys`, the Airflow commands, and `start-librechat`, `stop-librechat`, `librechat-status` ([LibreChat data agent](librechat-agent.md)), and `start-metabase`, `stop-metabase`, `metabase-status [--sync-now]` ([Metabase BI](metabase.md)) |
+| `scripts/lakehouse.sh` | `start`, `status`, `stop`, `reset`, `reconcile-starrocks`, `rotate-checkpoint-keys`, `rotate-lineage-keys`, the Airflow commands, and `start-librechat`, `stop-librechat`, `librechat-status` ([LibreChat data agent](librechat-agent.md)), and `start-metabase`, `stop-metabase`, `metabase-status [--sync-now]` ([Metabase BI](metabase.md)), and `start-openmetadata`, `stop-openmetadata`, `openmetadata-status [--sync-now]` ([OpenMetadata catalog](openmetadata.md)) |
 | `scripts/bootstrap-default-product.sh` | the product bootstrap (Quick start step 2) |
-| `scripts/setup/` | credentials, certificates, and preflight checks used by `start`; `lock-workload-python.sh` regenerates the workload lock; `prepare-librechat.py` writes the LibreChat secrets file (used by `start-librechat`); `prepare-metabase.py` creates the Metabase secrets and `metabase.env` (used by `start-metabase`) |
+| `scripts/setup/` | credentials, certificates, and preflight checks used by `start`; `lock-workload-python.sh` regenerates the workload lock; `prepare-librechat.py` writes the LibreChat secrets file (used by `start-librechat`); `prepare-metabase.py` creates the Metabase secrets and `metabase.env` (used by `start-metabase`); `prepare-openmetadata.py` creates the OpenMetadata secrets, token key pair and `openmetadata.env` (used by `start-openmetadata`) |
 | `infra/workload-python/` | the shared workload Python packages (`requirements.in`, `requirements.lock`) and `workload_python.py`, their checks and installer |
 | `scripts/bootstrap/` | realm users and Spark smoke steps used by the product bootstrap |
-| `scripts/operations/` | `create-data-product.sh`, `remove-data-product.sh`, `create-user.sh`, `migrate-users-to-ldap.py` (once, for older stacks), `metabase-sync-status.py` (used by `metabase-status`), and the full reset |
+| `scripts/operations/` | `create-data-product.sh`, `remove-data-product.sh`, `create-user.sh`, `migrate-users-to-ldap.py` (once, for older stacks), `metabase-sync-status.py` (used by `metabase-status`), `openmetadata-status.py` (used by `openmetadata-status`), and the full reset |
 | `data-products/` | one configuration file per data product |
 | `infra/products/` | the product model, template, Jenkins renderer, and `product-cli.py` |
 | `scripts/clients/` | `starrocks-login.sh` (username and password over TLS) |
