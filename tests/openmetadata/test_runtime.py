@@ -268,7 +268,9 @@ def test_each_task_mounts_only_its_secrets(task):
     assert all(v["mode"] == "ro" for v in volumes.values())
     assert ("sync-bot-token" in secrets) == (task in ("access", "lineage", "grants"))  # only these act as the admin bot
     starrocks_code = {v["bind"] for v in volumes.values() if v["bind"].startswith("/opt/lakehouse/infra/")}
-    assert starrocks_code == ({"/opt/lakehouse/infra/starrocks", "/opt/lakehouse/infra/products/data_products.py"} if task == "grants" else set())
+    assert starrocks_code == ({"/opt/lakehouse/infra/starrocks", "/opt/lakehouse/infra/products"} if task == "grants" else set())
+    # Every task imports the product model next to the package (a duplicate host key once dropped it).
+    assert "/opt/lakehouse/openmetadata/data_products.py" in {v["bind"] for v in volumes.values()}
     assert module.networks(task) == ([module.INGEST_NETWORK, module.IDENTITY_NETWORK] if task == "access" else [module.INGEST_NETWORK])
 
 
