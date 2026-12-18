@@ -93,6 +93,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.dry_run:
         changes = report["catalog_changes"] + report["access_changes"] + [f"remove Department team {n}" for n in report["department_teams_to_remove"]]
+        if report.get("read_all_missing"):
+            changes.append("let everyone read all metadata (role lakehouse-read-all on Organization)")
         print("Would change in OpenMetadata:" if changes else "Nothing to change in OpenMetadata.")
         for line in changes:
             print(f"  {line}")

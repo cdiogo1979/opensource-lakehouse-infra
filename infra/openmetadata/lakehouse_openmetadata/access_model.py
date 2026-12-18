@@ -41,6 +41,27 @@ DEFAULT_RULES = {
     ("OrganizationPolicy", "OrganizationPolicy-Owner-Rule"): VIEW_OPERATIONS + OWNER_EDIT_OPERATIONS,
     ("DataConsumerPolicy", "DataConsumerPolicy-EditRule"): VIEW_OPERATIONS,
 }
+# Everyone reads all metadata (role READ_ALL, a default role of Organization): ViewAll on every
+# resource except those that hold data values (any resource with a VALUE_OPERATIONS operation,
+# such as table) and the ones below: values in other shapes, people's conversations, and admin
+# entities that may carry connection details. New resource types are readable by default.
+READ_ALL = "lakehouse-read-all"
+READ_ALL_EXCLUDED = frozenset({
+    "all", "entityProfile", "testCaseResult", "testCaseDimensionResult", "query", "queryCostRecord",
+    "auditLog", "auditReport", "conversation", "contextMemory", "agentExecution", "mcpExecution",
+    "bot", "user", "role", "policy", "app", "appMarketPlaceDefinition", "ingestionPipeline",
+    "eventsubscription", "testConnectionDefinition", "webAnalyticEvent", "entityReportData",
+    "notificationTemplate", "workflow", "workflowDefinition", "workflowInstance", "workflowInstanceState",
+})
+
+
+def read_all_resources(resources: list[dict]) -> list[str]:
+    """Resource types everyone may ViewAll, from OpenMetadata's ``/v1/policies/resources`` list."""
+    return sorted(r["name"] for r in resources
+                  if r["name"] not in READ_ALL_EXCLUDED and not r["name"].endswith("Service")
+                  and not set(VALUE_OPERATIONS) & set(r.get("operations") or []))
+
+
 # Every entity the platform manages carries this at the start of its description, so the
 # sync never removes something a person created (BR-3.5).
 MANAGED = "Managed by the lakehouse platform"

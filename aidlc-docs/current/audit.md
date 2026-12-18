@@ -153,3 +153,23 @@ The complete audit history through intent `20261217-openmetadata` is preserved a
 **AI Response**: Not run: nothing is committed on dp-openmetadata and the main checkout is at 2dc0edb (origin/main), so the pull has nothing to bring and the restarts would reload the unchanged file. The catalog sync already ran from the worktree in Build and Test; a dry run now reports "Nothing to change" (observability: audit; Sales & Supply Chain: default). Asked whether to commit, push and open the PR.
 
 ---
+
+## Deploy handoff: commit, push, PR
+**Timestamp**: 2026-12-18T17:07:02Z
+**User Input**: "yes, commit, push and open the PR"
+**AI Response**: Commit 29eb3a2 on dp-openmetadata (45 files; .runtime and .env links excluded), pushed, PR #27 opened (https://github.com/cdiogo1979/opensource-lakehouse-infra/pull/27). Deployment steps (pull main, restart containers mounting data_products.py, sync) wait for the user's merge.
+
+---
+
+## Deployment executed
+**Timestamp**: 2026-12-18T17:13:49Z
+**AI Response**: PR #27 merged by the user (2026-12-18T17:08:52Z, 7e268d9). Waited for audit-main-lineage_audit run to finish (17:11). Main checkout: fast-forward pull to 7e268d9 at 17:13. Restarted lakehouse-local-airflow-scheduler-1, -airflow-api-server-1, -polaris-group-reconciler-1 (jupyterhub not running); all three read the new data_products.py (scheduler at /opt/lakehouse/python/data_products.py; the deploy instructions' scheduler path is wrong, fix at closure); api-server healthy; 37 DAGs, no import errors. Sync from the main checkout: 0 changes; dry run "Nothing to change"; status: observability: audit; Sales & Supply Chain: default.
+
+---
+
+## Post-deployment fix: read access and audit domain
+**Timestamp**: 2026-12-18T17:19:37Z
+**User Input**: "seems the product owner from default has no access to see the data products in OM" / "also the domain should be \"Platform Observability\"" / "genericaly all users should be able to \"read\" all content in OM"
+**AI Response**: Cause: data product and domain pages request fields needing ViewAll (403 for maria-owner on GET dataProducts/name/default with assets, experts...); the narrowed default rules grant only ViewBasic and other views. Fix on branch dp-openmetadata-catalog-view: policy and role lakehouse-read-all (ViewAll on every resource without ViewSampleData/ViewDataProfile, minus profiles, test results, queries, audit logs, conversations, admin entities and services), a default role of Organization; dry run lists it. Data values stay with the value roles (interpretation of "read all content": metadata, not sample rows or profiles). audit.yaml domain: Platform Observability. Tests 1303 passed, 7 skipped. Applied live from the branch: domain platform-observability created, audit moved (104 assets), observability deleted, role added; dry run quiet; maria-owner ViewAll allow on dataProduct and domain, notAllow on tables and bots; ViewSampleData still allow on default prod tables via default-values-prod.
+
+---

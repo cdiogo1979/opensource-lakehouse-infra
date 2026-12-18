@@ -33,3 +33,10 @@ Run on the platform with OpenMetadata 2.1.1, as `lakehouse-sync-bot`.
 |---|---|---|
 | B-1 | `PUT /v1/domains` and `PUT /v1/dataProducts` keep an existing non-empty description. Found when a second product joined `observability`: every run planned `update domain observability` again. | After each PUT the sync patches `/description` when it differs (`_settle_description`). BR-D2.2. |
 | B-2 | Display name changes on domains and data products are ignored by PUT and by PATCH (`add` and `replace`), which answer 200. Teams accept them. | The planner compares description and owners only; a different display name is a `display` note, not an update (BR-D2.1). Dry runs list notes separately, so "Nothing to change" holds while notes remain. |
+
+## After deployment (2026-12-18)
+
+| # | Finding | Effect on the design |
+|---|---|---|
+| B-3 | A data product's page (and a domain's) requests fields such as `assets`, `experts`, `followers` that need `ViewAll`; the platform's narrowed defaults grant only `ViewBasic` and the other views, so the default owner got 403. | Role `lakehouse-read-all` on Organization: `ViewAll` on every resource without data-value operations, minus the excluded ones (BR-4.3 in the knowledge). The user asked that everyone can read all content; data values stay with the value roles. |
+| B-4 | The audit product's domain is renamed `Platform Observability` (user request). | `data-products/audit.yaml`; the sync moves the data product to `platform-observability` and deletes `observability`. |
