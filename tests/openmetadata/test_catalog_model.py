@@ -176,3 +176,56 @@ def test_asset_changes_give_exactly_the_wanted_assets(current, wanted):
     add, remove = am.data_product_asset_changes(current, wanted)
     assert (current | set(add)) - set(remove) == wanted
     assert not set(add) & set(remove)
+
+
+def test_desired_glossaries_one_per_domain_owned_by_its_products_owners():
+    products = items(("default", "Sales & Supply Chain"), ("orders", "Sales & Supply Chain"), ("audit", "observability"))
+    teams = {"default-owner": frozenset({"olga"}), "orders-owner": frozenset({"ana"}), "audit-owner": frozenset()}
+    glossaries = am.desired_glossaries(products, teams)
+    assert glossaries["sales-supply-chain"] == am.GlossarySpec(
+        "sales-supply-chain", "Sales & Supply Chain", am.glossary_description("Sales & Supply Chain"), frozenset({"olga", "ana"}))
+    assert glossaries["observability"].owners == frozenset()
+
+
+def test_plan_glossaries_never_loses_terms_or_touches_hand_made_ones():
+    desired = {"a": am.GlossarySpec("a", "A", "d", frozenset({"x"})), "b": am.GlossarySpec("b", "B", "d", frozenset())}
+    current = {"b": am.GlossarySpec("b", "B", "made by a person", frozenset()), "c": am.GlossarySpec("c", "C", "d", frozenset()),
+               "e": am.GlossarySpec("e", "E", "d", frozenset())}
+    plan = am.plan_glossaries(desired, current, frozenset({"c", "e"}), {"c": 3})
+    assert plan == [am.CatalogChange("create", "glossary", "a"), am.CatalogChange("conflict", "glossary", "b"),
+                    am.CatalogChange("keep", "glossary", "c", "3 terms"), am.CatalogChange("delete", "glossary", "e")]
+
+
+glossary_names = st.sets(st.sampled_from("abcdef"), max_size=6)
+
+
+@given(glossary_names, glossary_names, glossary_names, st.dictionaries(st.sampled_from("abcdef"), st.integers(0, 3)))
+def test_glossary_plan_keeps_terms_and_hand_made_glossaries(wanted, existing, managed, terms):
+    desired = {n: am.GlossarySpec(n, n, "d", frozenset()) for n in wanted}
+    current = {n: am.GlossarySpec(n, n, "other", frozenset()) for n in existing}
+    managed = frozenset(managed & existing)
+    for change in am.plan_glossaries(desired, current, managed, terms):
+        assert change.name in managed or change.action in ("create", "conflict")
+        if change.action == "delete":
+            assert not terms.get(change.name) and change.name not in desired
+        if change.action == "create":
+            assert change.name not in current
+
+
+def test_table_read_denies_values_unless_the_table_matches_a_held_value_role():
+    grants = (am.ValueGrant("orders", "prod", True, False, frozenset()), am.ValueGrant("orders", "uat", True, True, frozenset()))
+    allow, deny = am.table_read_rules(grants)
+    assert allow == {"name": "tables", "effect": "allow", "operations": ["ViewAll"], "resources": ["table"]}
+    assert deny["condition"] == (
+        "!isBotUser() && !("
+        "(matchAllTags('LakehouseEnvironment.prod', 'LakehouseProduct.orders') && !matchAnyTag('LakehouseAssetKind.MaterializedView')"
+        " && hasAnyRole('orders-values-prod-tables')) || "
+        "(matchAllTags('LakehouseEnvironment.uat', 'LakehouseProduct.orders') && hasAnyRole('orders-values-uat')))")
+    assert am.table_read_rules(())[1]["condition"] == "!isBotUser()"
+
+
+@given(product_sets)
+def test_each_value_grant_has_its_own_role(products):
+    """Two grants sharing a role name would merge into one policy (the 2026-12-18 audit bug)."""
+    grants = am.desired_access(products, {}).value_grants
+    assert len({g.name for g in grants}) == len(grants)

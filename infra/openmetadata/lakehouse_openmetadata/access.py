@@ -14,6 +14,7 @@ import json
 import logging
 import urllib.parse
 import urllib.request
+from dataclasses import replace
 
 from . import access_model as model
 from .om_client import OpenMetadata, OpenMetadataError, quote_fqn
@@ -74,7 +75,7 @@ class Keycloak:
 
 # OpenMetadata state ---------------------------------------------------------------------------
 ORGANIZATION = "Organization"
-ASSET_TYPES = {"tables": "table", "dashboards": "dashboard", "charts": "chart", "pipelines": "pipeline"}
+ASSET_TYPES = {"tables": "table", "databaseSchemas": "databaseSchema", "dashboards": "dashboard", "charts": "chart", "pipelines": "pipeline"}
 ASSET_BATCH = 100
 
 
@@ -133,13 +134,16 @@ class AccessSync:
         self.ensure_classifications()
         self.narrow_default_rules()
         self.ensure_read_all()
+        self.ensure_glossary_owner_role()
         current, users, teams = current_access(self.om)
         changes = model.plan_access(self.desired, current)
         self.apply(changes, users, teams)
         team_ids = self.ensure_teams_and_roles()
+        self.ensure_table_read()  # after the value roles it names
         catalog_changes = self.apply_catalog(team_ids)
         self.report["assets"] = self.assign_assets(team_ids)
         self.delete_catalog(catalog_changes)
+        self.apply_glossaries()
         self.report["changes"] = len(changes)
         self.report["skipped_people"] = list(self.desired.skipped)
         return self.report
@@ -150,6 +154,8 @@ class AccessSync:
         changes = model.plan_access(self.desired, current)
         catalog, _, _ = current_catalog(self.om)
         catalog_changes = model.plan_catalog(self.catalog, catalog)
+        glossary_changes = self.plan_glossaries()
+        organization_roles = {r["name"] for r in self.om.get(f"/v1/teams/name/{ORGANIZATION}", fields="defaultRoles").get("defaultRoles") or []}  # type: ignore[union-attr]
         def line(c: model.CatalogChange) -> str:
             return f"{c.action} {c.kind.replace('_', ' ')} {c.name}" + (f" ({c.detail})" if c.detail else "")
         return {
@@ -157,7 +163,11 @@ class AccessSync:
             "catalog_changes": [line(c) for c in catalog_changes if c.action in model.CATALOG_WRITES],
             "catalog_notes": [line(c) for c in catalog_changes if c.action not in model.CATALOG_WRITES],
             "department_teams_to_remove": sorted(n for n, t in teams.items() if t.get("teamType") == "Department"),
-            "read_all_missing": model.READ_ALL not in {r["name"] for r in self.om.get(f"/v1/teams/name/{ORGANIZATION}", fields="defaultRoles").get("defaultRoles") or []},  # type: ignore[union-attr]
+            "glossary_changes": [line(c) for c in glossary_changes if c.action in model.CATALOG_WRITES],
+            "glossary_notes": [line(c) for c in glossary_changes if c.action not in model.CATALOG_WRITES],
+            "read_all_missing": model.READ_ALL not in organization_roles,
+            "glossary_role_missing": model.GLOSSARY_OWNER not in organization_roles,
+            "table_read_missing": model.TABLE_READ not in organization_roles,
         }
 
     # Tags -----------------------------------------------------------------------------------
@@ -188,14 +198,30 @@ class AccessSync:
                 self.om.patch(f"/v1/policies/{policy['id']}", [{"op": "replace", "path": f"/rules/{index}/operations", "value": list(operations)}])  # type: ignore[index]
 
     def ensure_read_all(self) -> None:
-        """Everyone reads all metadata, not data values: role READ_ALL on Organization (BR-4.4)."""
+        """Everyone reads all metadata, not data values: role READ_ALL on Organization (BR-4.3)."""
         resources = model.read_all_resources(self.om.get("/v1/policies/resources")["data"])  # type: ignore[index]
-        rules = [{"name": "read-all", "effect": "allow", "operations": ["ViewAll"], "resources": resources}]
-        description = f"{model.MANAGED}: everyone reads all metadata; data values stay with the value roles."
-        policy = self.om.put("/v1/policies", {"name": model.READ_ALL, "description": description, "rules": rules})
-        if [(r.get("operations"), sorted(r.get("resources") or [])) for r in policy.get("rules") or []] != [(["ViewAll"], resources)]:  # type: ignore[union-attr]
+        self._organization_role(model.READ_ALL, f"{model.MANAGED}: everyone reads all metadata; data values stay with the value roles.",
+                                [{"name": "read-all", "effect": "allow", "operations": ["ViewAll"], "resources": resources}])
+
+    def ensure_table_read(self) -> None:
+        """Everyone reads tables fully; sample rows and profiles stay with the value roles (BR-4.4)."""
+        self._organization_role(model.TABLE_READ, f"{model.MANAGED}: everyone reads tables; data values only with the value roles.",
+                                model.table_read_rules(self.desired.value_grants))
+
+    def ensure_glossary_owner_role(self) -> None:
+        """Glossary owners edit it and manage its terms: role GLOSSARY_OWNER on Organization (BR-D11.3)."""
+        self._organization_role(model.GLOSSARY_OWNER, f"{model.MANAGED}: owners of a glossary edit it and manage its terms.",
+                                [dict(rule) for rule in model.GLOSSARY_OWNER_RULES])
+
+    def _organization_role(self, name: str, description: str, rules: list[dict]) -> None:
+        """A managed policy and role, a default role of Organization (its other default roles are kept)."""
+        def shape(items) -> list:
+            return [(r.get("name"), r.get("effect"), sorted(r.get("operations") or []), sorted(r.get("resources") or []), r.get("condition"))
+                    for r in items]
+        policy = self.om.put("/v1/policies", {"name": name, "description": description, "rules": rules})
+        if shape(policy.get("rules") or []) != shape(rules):  # type: ignore[union-attr]
             self.om.patch(f"/v1/policies/{policy['id']}", [{"op": "replace", "path": "/rules", "value": rules}])  # type: ignore[index]
-        role = self.om.put("/v1/roles", {"name": model.READ_ALL, "description": description, "policies": [policy["fullyQualifiedName"]]})  # type: ignore[index]
+        role = self.om.put("/v1/roles", {"name": name, "description": description, "policies": [policy["fullyQualifiedName"]]})  # type: ignore[index]
         organization = self.om.get(f"/v1/teams/name/{ORGANIZATION}", fields="defaultRoles")
         have = [{"id": r["id"], "type": "role"} for r in organization.get("defaultRoles") or []]  # type: ignore[union-attr]
         if role["id"] not in {r["id"] for r in have}:  # type: ignore[index]
@@ -354,6 +380,50 @@ class AccessSync:
                         continue
                     self.om.delete(f"/v1/domains/{domain['id']}", hardDelete="true")
 
+    # Glossaries (BR-D11) -------------------------------------------------------------------------
+    def _glossaries(self) -> tuple[dict[str, model.GlossarySpec], dict[str, dict], dict[str, str], dict[str, int]]:
+        """Desired specs (owners limited to users OpenMetadata has), current glossaries, user ids, term counts."""
+        users = {u["name"]: u["id"] for u in self.om.list_all("/v1/users", isBot="false")}
+        desired = {name: replace(spec, owners=spec.owners & set(users))
+                   for name, spec in model.desired_glossaries(self.products, self.desired.teams).items()}
+        current = {g["name"]: g for g in self.om.list_all("/v1/glossaries", fields="owners")}
+        terms = {name: int(self.om.get("/v1/glossaryTerms", glossary=g["id"], limit=1)["paging"]["total"])  # type: ignore[index]
+                 for name, g in current.items() if _managed(g) and name not in desired}
+        return desired, current, users, terms
+
+    def plan_glossaries(self, state=None) -> list[model.CatalogChange]:
+        desired, current, _, terms = state or self._glossaries()
+        specs = {name: model.GlossarySpec(name, g.get("displayName") or name, g.get("description") or "",
+                                          frozenset(o["name"] for o in g.get("owners") or [] if o.get("type") == "user"))
+                 for name, g in current.items()}
+        return model.plan_glossaries(desired, specs, frozenset(n for n, g in current.items() if _managed(g)), terms)
+
+    def apply_glossaries(self) -> None:
+        """After the domain steps: deleting a domain keeps its glossary (trial G-1)."""
+        state = self._glossaries()
+        desired, current, users, _ = state
+        changes = self.plan_glossaries(state)
+        notes: list[str] = []
+        for change in changes:
+            if change.action in ("create", "update"):
+                spec = desired[change.name]
+                owners = [{"id": users[n], "type": "user"} for n in sorted(spec.owners)]
+                body: dict[str, object] = {"name": spec.name, "description": spec.description, "owners": owners}
+                if change.action == "create":
+                    body |= {"displayName": spec.display, "domains": [spec.name]}
+                glossary = self.om.put("/v1/glossaries", body)
+                self._settle_description("glossaries", glossary, spec.description)  # type: ignore[arg-type]
+                if sorted(o["id"] for o in glossary.get("owners") or []) != sorted(o["id"] for o in owners):  # type: ignore[union-attr]
+                    self.om.patch(f"/v1/glossaries/{glossary['id']}", [{"op": "add", "path": "/owners", "value": owners}])  # type: ignore[index]
+            elif change.action == "delete":
+                self.om.delete(f"/v1/glossaries/{current[change.name]['id']}", hardDelete="true")
+            elif change.action == "conflict":
+                notes.append(f"glossary {change.name}: exists and is not managed (left alone)")
+            elif change.action == "keep":
+                notes.append(f"glossary {change.name}: kept, it has {change.detail}")
+        self.report["glossary_changes"] = sum(1 for c in changes if c.action in model.CATALOG_WRITES)
+        self.report["catalog_notes"] = [*self.report.get("catalog_notes", []), *notes]  # type: ignore[misc]
+
     def _data_product_assets(self, name: str) -> dict[str, str]:
         """The data product's assets, id -> type (``GET .../assets``, offset paging; trial T-1)."""
         found: dict[str, str] = {}
@@ -414,6 +484,11 @@ class AccessSync:
 
         fields = "owners,tags,domains,dataProducts"
         for environment in model.ENVIRONMENTS:
+            # A schema is a product's namespace or MV database (BR-5.1). Databases are StarRocks
+            # catalogs shared by every product, so they get no domain or data product.
+            for schema in self.om.list_all("/v1/databaseSchemas", service=f"starrocks_{environment}", fields=fields):
+                parts = schema["fullyQualifiedName"].split(".")
+                handle("databaseSchemas", schema, model.table_target(self.products, environment, parts[1], parts[2]) if len(parts) == 3 else None)
             for table in self.om.list_all("/v1/tables", service=f"starrocks_{environment}", fields=fields):
                 parts = table["fullyQualifiedName"].split(".")
                 target = model.table_target(self.products, environment, parts[1], parts[2]) if len(parts) >= 4 else None

@@ -40,3 +40,23 @@ Run on the platform with OpenMetadata 2.1.1, as `lakehouse-sync-bot`.
 |---|---|---|
 | B-3 | A data product's page (and a domain's) requests fields such as `assets`, `experts`, `followers` that need `ViewAll`; the platform's narrowed defaults grant only `ViewBasic` and the other views, so the default owner got 403. | Role `lakehouse-read-all` on Organization: `ViewAll` on every resource without data-value operations, minus the excluded ones (BR-4.3 in the knowledge). The user asked that everyone can read all content; data values stay with the value roles. |
 | B-4 | The audit product's domain is renamed `Platform Observability` (user request). | `data-products/audit.yaml`; the sync moves the data product to `platform-observability` and deletes `observability`. |
+
+## Glossary trials (2026-12-18, OpenMetadata 2.1.1; trial entities removed afterwards)
+
+| # | Trial | Result | Effect on the design |
+|---|---|---|---|
+| G-1 | Glossary `PUT` with `domains: [<domain>]` and two user owners; a term created in it; the domain deleted with `hardDelete=true` (as the sync does) | Two user owners accepted; the term inherits both owners and the domain. Deleting the domain keeps the glossary and its term, with no domain. | A glossary is never lost with its domain. The sync deletes a managed glossary only when it has no terms; one with terms is kept and reported. Ownership by users, not teams (one owning team only, BR-5), so a shared domain can have the owners of all its products. |
+| G-2 | Policy: `EditAll` on `glossary` and `Create`, `EditAll`, `Delete` on `glossaryTerm`, both `isOwner()`, in a role on Organization | Owner (`maria-owner`): glossary `EditAll` allow, `Create`/`Delete` notAllow; term `Create`, `EditAll`, `Delete` allow. A developer and an analyst who are not owners: none of these, `ViewAll` allow. | Role `lakehouse-glossary-owner` on Organization. Creating a new term is authorised against the glossary's owners (terms inherit them); to be confirmed by an owner in the UI. |
+
+## Table read trial (2026-12-18)
+
+| # | Trial | Result | Effect on the design |
+|---|---|---|---|
+| R-1 | Policy with allow `ViewAll` on `table` and deny `ViewSampleData`, `ViewDataProfile` on `table` with `!isBotUser() && !(value condition && hasAnyRole(role) || ...)` built from the live value policies; role on Organization; rights of four users on five tables, then the same without the role | `ViewAll` allow for everyone; sample and profile identical to the baseline (allow stays allow, notAllow becomes deny); `hasAnyRole` sees roles inherited from teams; bots allowed. Trial entities removed. | BR-D13.1-2. |
+| R-2 | The same rule built from the product files' grants and applied live | audit's prod raw table opened to the audit analyst: two grants shared the role name `audit-values-prod` (tables-and-MVs for owners and developers, MVs only for analysts). Role removed from Organization at once. | BR-D13.3: one role per grant kind; regression test on the real product files. Reapplied: the analyst is denied raw tables; developers now see them as the product file says. |
+
+## Glossary term creation (2026-12-18)
+
+| # | Finding | Effect on the design |
+|---|---|---|
+| G-3 | The owner (`maria-owner`) saw no "Add term" button: no create request reached the server. The 2.1.1 UI shows it when the user has `Create` on the glossary itself, or `Create` on `glossaryTerm` in the general permission list; it treats that list's `conditionalAllow` as no (`resourceLevelConditionalAllow: "strict"`, a constant in the UI bundle). | `Create` added to the `glossary` rule (`isOwner()`): the owner has `Create` on her glossary, not on others; non-owners have none. Confirmed in the UI by `maria-owner`: adding a term works; the UI offers no way to create a glossary (the type-level `Create` on `glossary` is notAllow, and a type-level conditionalAllow counts as no). Not tested: a direct API call creating a glossary that names the caller as owner. |

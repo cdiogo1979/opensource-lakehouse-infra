@@ -67,3 +67,20 @@ The DAG task `access` applies BR-D2 to BR-D6 on every run, with the same plan co
    - then hard-delete each managed Department team without `recursive` (trial T-6: its former children stay).
 4. Teams that people create by hand, and their links to data products or domains, are never read for planning, never changed and never deleted.
 5. The owner access group `<product>-owner` stays the owner of its data product and assets, because OpenMetadata's edit rights follow owners. This is an access setting, not an organisational one.
+
+## BR-D11 Domain glossaries (post-deployment, 2026-12-18; glossary-questions.md Q1 = A; trials G-1, G-2)
+1. One managed glossary per domain the product files use: name the domain slug, display name the domain's display text (set at creation), domain the domain, description `Managed by the lakehouse platform: glossary of the domain <display>.`
+2. Owners: the users in the `<product>-owner` access groups of the domain's products (users, not teams: OpenMetadata allows only one owning team). Replaced each run.
+3. Owners edit the glossary and create, edit and delete its terms: policy and role `lakehouse-glossary-owner` (`Create`, `EditAll` on `glossary`, the `Create` because the UI shows "Add term" only with Create on the glossary itself; `Create`, `EditAll`, `Delete` on `glossaryTerm`, both `isOwner()`), a default role of Organization. They cannot delete the glossary. Everyone reads it (`lakehouse-read-all`).
+4. A glossary with the slug that the platform did not make is reported (`glossary <slug>: exists and is not managed (left alone)`) and never changed.
+5. When no product uses the domain any more, the managed glossary is deleted if it has no terms; with terms it is kept and reported (`glossary <slug>: kept, it has <n> terms`). Deleting a domain does not delete its glossary (G-1), so glossaries are handled after the domain steps.
+
+## BR-D12 Schemas (post-deployment, 2026-12-18)
+1. A StarRocks schema that is a product's namespace or MV database (`<service>.<catalog>.<namespace>`, `<service>.default_catalog.<mv database>`) gets the product's domain, data product, owner and tags like its tables (BR-5); MV databases also get `LakehouseAssetKind.MaterializedView`.
+2. Databases (StarRocks catalogs `lakehouse`, `lakehouse_uat`, `default_catalog`) hold every product's schemas, so they get no domain or data product.
+3. Developers edit schemas through `<product>-editor` (resource `databaseSchema` added).
+
+## BR-D13 Table read and value roles (post-deployment, 2026-12-18; glossary-questions.md Q2 = A)
+1. Everyone gets `ViewAll` on tables (role `lakehouse-table-read`), so schema pages list their tables.
+2. The same policy denies `ViewSampleData` and `ViewDataProfile` on tables unless the user is a bot, or the table matches a value role's condition and the user holds that role (`hasAnyRole`). The condition is rebuilt from the product files each run.
+3. One value role per grant kind: `<product>-values-<env>` (tables and MVs), `-tables`, `-mvs`. A shared name had made one policy overwrite the other: audit's prod analysts (MVs only) and developers (tables and MVs) both held the MV-only policy, so developers saw no raw-table values; with the deny rule it would have shown raw tables to analysts (caught by the live check, role removed within minutes, fixed before reapplying).

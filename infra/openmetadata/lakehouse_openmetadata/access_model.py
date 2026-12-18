@@ -22,7 +22,7 @@ EDIT_ROLES = ("owner", "developer")
 # so the owner team owns the assets and the other edit roles edit through ``<product>-editor``.
 OWNER_ROLE = "owner"
 EDITOR_ROLES = tuple(r for r in EDIT_ROLES if r != OWNER_ROLE)
-EDIT_RESOURCES = ("table", "dashboard", "chart", "pipeline")
+EDIT_RESOURCES = ("table", "databaseSchema", "dashboard", "chart", "pipeline")
 PLATFORM_ADMIN_GROUP = "role-platform-admin"
 ENVIRONMENT_CLASSIFICATION = "LakehouseEnvironment"
 # Policy conditions see tags, not domains reliably (``hasDomain()`` lets assets without a domain
@@ -55,6 +55,21 @@ READ_ALL_EXCLUDED = frozenset({
 })
 
 
+# Tables: everyone gets ViewAll (the UI asks for fields such as ``certification`` that 2.1.1 maps
+# to ViewAll), and a deny rule keeps sample rows and profiles to the value roles: deny unless the
+# table matches a value role's condition and the user holds that role. Bots are not denied (the
+# profiler and sampler). The same users see the same values as with the value roles alone.
+TABLE_READ = "lakehouse-table-read"
+
+
+def table_read_rules(grants) -> list[dict]:
+    """The policy of TABLE_READ for the value grants (BR-4.4)."""
+    allowed = " || ".join(f"({value_condition(g)} && hasAnyRole('{g.name}'))" for g in sorted(grants, key=lambda g: g.name))
+    condition = "!isBotUser()" + (f" && !({allowed})" if allowed else "")
+    return [{"name": "tables", "effect": "allow", "operations": ["ViewAll"], "resources": ["table"]},
+            {"name": "values", "effect": "deny", "operations": list(VALUE_OPERATIONS), "resources": ["table"], "condition": condition}]
+
+
 def read_all_resources(resources: list[dict]) -> list[str]:
     """Resource types everyone may ViewAll, from OpenMetadata's ``/v1/policies/resources`` list."""
     return sorted(r["name"] for r in resources
@@ -76,7 +91,12 @@ class Person:
 
 @dataclass(frozen=True)
 class ValueGrant:
-    """Role ``<product>-values-<env>``: data values of one product's assets in one environment."""
+    """Role ``<product>-values-<env>[-tables|-mvs]``: data values of one product's assets in one environment.
+
+    One role per kind of grant: tables and MVs, tables only, or MVs only. They used to share
+    ``<product>-values-<env>``, so the last policy written won for every team holding the role
+    (found 2026-12-18: audit prod analysts and developers both held the MV-only policy).
+    """
 
     product: str
     environment: str
@@ -86,7 +106,8 @@ class ValueGrant:
 
     @property
     def name(self) -> str:
-        return f"{self.product}-values-{self.environment}"
+        kind = "" if self.tables and self.mvs else "-tables" if self.tables else "-mvs"
+        return f"{self.product}-values-{self.environment}{kind}"
 
 
 @dataclass(frozen=True)
@@ -472,3 +493,59 @@ def apply_catalog(current: Catalog, changes: list[CatalogChange], desired: Catal
 def data_product_asset_changes(current: set[str], wanted: set[str]) -> tuple[list[str], list[str]]:
     """Asset ids to add to and to remove from a managed data product, so it holds ``wanted`` (BR-D3.4)."""
     return sorted(wanted - current), sorted(current - wanted)
+
+
+# Domain glossaries (BR-D11) -----------------------------------------------------------------------
+GLOSSARY_OWNER = "lakehouse-glossary-owner"
+# Owners edit their glossary and manage its terms; they cannot delete the glossary (trial G-2).
+# ``Create`` on the glossary: the UI shows "Add term" only with Create on the glossary itself, as
+# it treats a type-level conditionalAllow on glossaryTerm as no (resourceLevelConditionalAllow
+# "strict" in the 2.1.1 UI; found when an owner could not add a term).
+GLOSSARY_OWNER_RULES = (
+    {"name": "glossary", "effect": "allow", "operations": ["Create", "EditAll"], "resources": ["glossary"], "condition": "isOwner()"},
+    {"name": "terms", "effect": "allow", "operations": ["Create", "EditAll", "Delete"], "resources": ["glossaryTerm"], "condition": "isOwner()"},
+)
+
+
+@dataclass(frozen=True)
+class GlossarySpec:
+    """A managed glossary: one per domain the product files use (BR-D11)."""
+
+    name: str              # the domain slug
+    display: str           # the domain's display text, set at creation
+    description: str
+    owners: frozenset[str]  # usernames: the owner access groups of the domain's products
+
+
+def glossary_description(display: str) -> str:
+    return f"{MANAGED}: glossary of the domain {display}."
+
+
+def desired_glossaries(products, teams: dict[str, frozenset[str]]) -> dict[str, GlossarySpec]:
+    """One glossary per domain, owned by the members of its products' owner groups (users: one owning team only)."""
+    grouped: dict[str, list] = {}
+    for product in products:
+        grouped.setdefault(product.domain.name, []).append(product)
+    return {name: GlossarySpec(name, items[0].domain.display, glossary_description(items[0].domain.display),
+                               frozenset().union(*(teams.get(team_name(p.name, OWNER_ROLE), frozenset()) for p in items)))
+            for name, items in grouped.items()}
+
+
+def plan_glossaries(desired: dict[str, GlossarySpec], current: dict[str, GlossarySpec], managed: frozenset[str],
+                    terms: dict[str, int]) -> list[CatalogChange]:
+    """Create, update, or delete managed glossaries; never touch a hand-made one or lose terms (BR-D11, G-1)."""
+    changes: list[CatalogChange] = []
+    for name in sorted(desired):
+        want, have = desired[name], current.get(name)
+        if have is None:
+            changes.append(CatalogChange("create", "glossary", name))
+        elif name not in managed:
+            changes.append(CatalogChange("conflict", "glossary", name))
+        elif (have.description, have.owners) != (want.description, want.owners):
+            changes.append(CatalogChange("update", "glossary", name))
+    for name in sorted(managed - set(desired)):
+        if terms.get(name, 0):
+            changes.append(CatalogChange("keep", "glossary", name, f"{terms[name]} terms"))
+        else:
+            changes.append(CatalogChange("delete", "glossary", name))
+    return changes

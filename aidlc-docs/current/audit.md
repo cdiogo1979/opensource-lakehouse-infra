@@ -173,3 +173,83 @@ The complete audit history through intent `20261217-openmetadata` is preserved a
 **AI Response**: Cause: data product and domain pages request fields needing ViewAll (403 for maria-owner on GET dataProducts/name/default with assets, experts...); the narrowed default rules grant only ViewBasic and other views. Fix on branch dp-openmetadata-catalog-view: policy and role lakehouse-read-all (ViewAll on every resource without ViewSampleData/ViewDataProfile, minus profiles, test results, queries, audit logs, conversations, admin entities and services), a default role of Organization; dry run lists it. Data values stay with the value roles (interpretation of "read all content": metadata, not sample rows or profiles). audit.yaml domain: Platform Observability. Tests 1303 passed, 7 skipped. Applied live from the branch: domain platform-observability created, audit moved (104 assets), observability deleted, role added; dry run quiet; maria-owner ViewAll allow on dataProduct and domain, notAllow on tables and bots; ViewSampleData still allow on default prod tables via default-values-prod.
 
 ---
+
+## Post-deployment fix: commit, push, PR
+**Timestamp**: 2026-12-18T17:20:22Z
+**User Input**: "yes, commit, push and open the PR"
+**AI Response**: Commit 74b1a0d on dp-openmetadata-catalog-view (.runtime and .env excluded), pushed, PR #28 opened (https://github.com/cdiogo1979/opensource-lakehouse-infra/pull/28). After the merge: fast-forward pull of main in the main checkout and one sync; no restart.
+
+---
+
+## Post-deployment fix deployed
+**Timestamp**: 2026-12-18T17:21:16Z
+**AI Response**: PR #28 merged by the user (2026-12-18T17:20:38Z, 663b361). Main checkout fast-forwarded to 663b361 (only directory-mounted paths and host scripts changed; no restart). Sync from the main checkout: dry run "Nothing to change", run 0 changes; status: Platform Observability: audit; Sales & Supply Chain: default.
+
+---
+
+## Post-deployment question: glossaries
+**Timestamp**: 2026-12-18T17:25:21Z
+**User Input**: "why do the product owner is not able to manage glossary for the domain?" -> wizard: "One glossary per domain (Recommended)"
+**AI Response**: Cause: no glossary exists; only admins may create glossaries (narrowed defaults); domains are owned by platform admins (BR-D2.3). maria-owner: glossary Create notAllow; domain edits notAllow; data product EditGlossaryTerms allow. Answer recorded in construction/plans/openmetadata-data-products-glossary-questions.md. Branch dp-openmetadata-glossaries from origin/main (663b361). Trial next: glossary and terms when a domain is deleted.
+
+---
+
+## Post-deployment change: domain glossaries
+**Timestamp**: 2026-12-18T17:29:58Z
+**AI Response**: Trials G-1 (domain delete keeps its glossary and terms; terms inherit owners; two user owners accepted) and G-2 (isOwner() policy: owner EditAll glossary, Create/EditAll/Delete terms; non-owners read only); trial entities removed, Organization roles restored. BR-D11 added. Code: GlossarySpec, desired_glossaries, plan_glossaries (model); ensure_glossary_owner_role, _organization_role, apply_glossaries, dry-run lines (sync); script prints glossary changes. Tests 1309 passed, 7 skipped (incl. a property test). Applied live from branch dp-openmetadata-glossaries: glossaries sales-supply-chain (owner maria-owner) and platform-observability (no owners: no audit owner user in OpenMetadata), role lakehouse-glossary-owner on Organization; dry run quiet. maria-owner: EditAll allow / Delete notAllow on sales-supply-chain; joe-developer read only. Term creation by an owner to be confirmed in the UI. Not committed.
+
+---
+
+## Post-deployment change: glossaries commit, push, PR
+**Timestamp**: 2026-12-18T17:31:51Z
+**User Input**: "yes, commit, push and open the PR"
+**AI Response**: Commit e7d81b3 on dp-openmetadata-glossaries (.runtime and .env excluded), pushed, PR #29 opened (https://github.com/cdiogo1979/opensource-lakehouse-infra/pull/29). After the merge: fast-forward pull of main in the main checkout and one sync; no restart.
+
+---
+
+## Post-deployment change: schemas in data products
+**Timestamp**: 2026-12-18T17:36:15Z
+**User Input**: "the databases and pipelines seem not to be linked to domains and data products"
+**AI Response**: Checked live: the 36 product pipelines were already in their domains and data products (platform-openmetadata_sync has none by design); databases and schemas had none. Databases are StarRocks catalogs shared by all products: left unassigned. Schemas are per product: the sync now assigns them like tables (domain, data product, owner, tags; MV databases tagged MaterializedView); databaseSchema added to the editor resources. BR-D12. Applied live from branch dp-openmetadata-glossaries (same branch as PR #29, not merged): 8 schemas assigned and added (default and audit 4 each); second run 0 changes; tables and pipelines unchanged. Not committed.
+
+---
+
+## Post-deployment question: schema table lists
+**Timestamp**: 2026-12-18T17:46:37Z
+**User Input**: "in the schema properties pages i see the number pf tables , but they dont show listed ..." / wizard answer "can the viewBasic not be adjusted to show tags, owners, domains, dataProducts, certification" / "build the ViewAll plus deny rule"
+**AI Response**: Cause: GET /v1/tables?databaseSchema=...&fields=tags,owners,domains,dataProducts,certification answered 403; single-table GET without certification works. OpenMetadata 2.1.1 EntityResource lists owners,followers,votes,tags,extension,domains,dataProducts,experts,reviewers as ViewBasic; certification is not (inferred from the jar; a non-admin trial bot was blocked by the session's permission classifier, not created). Rule functions include hasAnyRole and isBotUser; a ViewAll rule matches every view operation. Decision A recorded in the glossary questions file. Next: trial, then build.
+
+---
+
+## Post-deployment change: table read with value deny; value role fix
+**Timestamp**: 2026-12-18T17:52:28Z
+**AI Response**: Trial R-1 (throwaway policy/role on Organization, built from the live value policies): ViewAll on tables for all; sample/profile identical to the baseline for maria-owner, joe-developer, peter-analyst, ingestion-bot on five tables; trial removed. Built lakehouse-table-read (allow ViewAll table; deny ViewSampleData/ViewDataProfile unless bot or matching value role via hasAnyRole) from the product files. First live apply (R-2) opened audit's prod raw table values to peter-analyst (audit analyst) and joe-developer: two grants shared the name audit-values-prod (pre-existing bug, live policy was the MV-only one). Role removed from Organization within about two minutes (both denied again); fixed: one value role per grant kind (-tables, -mvs); regression tests (real product files; fails without the fix). Reapplied: audit-analyst holds audit-values-prod-mvs only; peter-analyst denied audit raw tables, allowed audit prod MVs; maria-owner unchanged; joe-developer now sees audit prod raw-table values as audit.yaml grants (developer prod read), which the bug had withheld. Tests 1314 passed, 7 skipped. Docs, BR-D13, trial results R-1/R-2, CHANGELOG (Changed, Fixed) updated. Not committed.
+
+---
+
+## Interim safeguard until merge
+**Timestamp**: 2026-12-18T17:52:43Z
+**AI Response**: The daily sync from main (old code) would delete audit-values-prod-mvs and give audit analysts audit-values-prod again, which the table-read deny rule treats as unlocking prod raw tables. Removed lakehouse-table-read from Organization's default roles until the branch is merged and synced (schema table lists empty for non-admins meanwhile). The new value roles (-mvs) stay; developers keep audit prod raw-table values as audit.yaml grants until tonight's old-code run restores the old shared role.
+
+---
+
+## Post-deployment changes: commit, push, PR update
+**Timestamp**: 2026-12-18T17:55:32Z
+**User Input**: "yes, commit, push and update the PR"
+**AI Response**: Commit 3a77aee on dp-openmetadata-glossaries (schemas, table read, value role fix; .runtime and .env excluded), pushed. PR #29 retitled "OpenMetadata: domain glossaries, schemas in data products, table read with value deny"; description covers all four changes, the R-2 exposure and the interim safeguard. The background watch on PR #29 is still running. After the merge: fast-forward pull of main in the main checkout and one sync (puts lakehouse-table-read back on Organization).
+
+---
+
+## Glossary terms could not be created
+**Timestamp**: 2026-12-18T18:01:54Z
+**User Input**: "dont seem to be able to create glossary terms"
+**AI Response**: No create request reached the server (maria-owner signed in). The 2.1.1 UI shows "Add term" only with Create on the glossary itself, or Create on glossaryTerm in the general permission list, where it treats conditionalAllow as no (resourceLevelConditionalAllow "strict", found in the UI bundle). Added Create to the glossary rule of lakehouse-glossary-owner (isOwner()), patched live: maria-owner Create allow on sales-supply-chain, notAllow on platform-observability; joe-developer none. Code, test, BR-D11.3, trial G-3 and docs updated on dp-openmetadata-glossaries. Not committed. To confirm in the UI: adding a term; whether an owner can now also create a new glossary.
+
+---
+
+## Glossary term creation confirmed
+**Timestamp**: 2026-12-18T18:08:56Z
+**User Input**: "1 works , 2 i dont see any option to create a glossary"
+**AI Response**: maria-owner adds terms to sales-supply-chain; the UI offers no glossary creation. Trial G-3 updated. Not tested: a direct API create of a glossary naming the caller as owner.
+
+---
