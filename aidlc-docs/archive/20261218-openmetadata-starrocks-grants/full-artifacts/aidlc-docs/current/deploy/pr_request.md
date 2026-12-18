@@ -14,3 +14,7 @@
 
 ## Deploy
 `aidlc-docs/current/deploy/deploy_instructions.md`: pull, restart `polaris-group-reconciler`, `start-openmetadata`, first run.
+
+## Follow-up (merged and deployed 2026-12-18)
+- #31 merged; the first DAG run failed in `grants` (`No module named 'data_products'`: a second bind of the same host file replaced the first).
+- #32: mount the `infra/products` directory; test that every task keeps its `data_products.py` bind. Deployed: the cleared `grants` task succeeded (124 objects, 0 failed).
