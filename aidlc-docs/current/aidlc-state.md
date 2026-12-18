@@ -3,9 +3,9 @@
 ## Project Information
 - Project Type: Brownfield
 - Start Date: 2026-12-18T12:42:47Z
-- Lifecycle Phase: DEPLOY
-- Lifecycle Status: VERIFICATION_COMPLETE
-- Current Stage: DEPLOY - Deploy handoff (awaiting approval)
+- Lifecycle Phase: CLOSURE
+- Lifecycle Status: COMPACTION
+- Current Stage: CLOSURE - Artifact compaction
 - Intent: Creating a data product also creates it in OpenMetadata as a data product, inside a domain given by a new parameter in the product YAML.
 - Intent ID: 20261218-openmetadata-data-products
 - Previous Intent: aidlc-docs/archive/20261217-openmetadata (closed)
@@ -40,7 +40,7 @@
 - [x] Code Generation (`construction/plans/openmetadata-data-products-code-generation-plan.md`, 9 steps; step 1 trial with a gate), plan approved 2026-12-18; steps 1-9 done, approved 2026-12-18
 - [x] Build and Test (`construction/build-and-test/build-and-test-summary.md`), approved 2026-12-18
 ### DEPLOY PHASE
-- [ ] Deploy handoff (`deploy/pr_request.md`, `deploy/deploy_instructions.md`), awaiting approval
+- [x] Deploy handoff (`deploy/pr_request.md`, `deploy/deploy_instructions.md`): PR #27 merged and deployed; follow-ups #28, #29 merged and deployed 2026-12-18; closure approved 2026-12-18
 
 ## Extension Configuration
 | Extension | Enabled | Decided At |
@@ -48,3 +48,19 @@
 | Security Baseline | No | Requirements Analysis |
 | Property-Based Testing | Partial (PBT-02, 03, 07, 08, 09 enforced) | Requirements Analysis |
 | Resiliency Baseline | No | Requirements Analysis |
+
+## Intent Lifecycle
+<!-- intent-lifecycle:start -->
+```json
+{
+  "archive": "aidlc-docs/archive/20261218-openmetadata-data-products",
+  "current_stage": "CLOSURE - Artifact compaction",
+  "intent_id": "20261218-openmetadata-data-products",
+  "name": "OpenMetadata data products",
+  "previous_intent": "aidlc-docs/archive/20261217-openmetadata",
+  "status": "CLOSED",
+  "summary": "aidlc-docs/archive/20261218-openmetadata-data-products/intent-summary.md",
+  "verification_outcome": "passed: 1314 passed, 7 skipped; live checks after the deploy of main b69c5af"
+}
+```
+<!-- intent-lifecycle:end -->
