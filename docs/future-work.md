@@ -6,7 +6,7 @@ For everyone: components and improvements under consideration. These are **propo
 
 ### Governance on OpenMetadata
 
-What exists today ([OpenMetadata catalog](reference/openmetadata.md)): an optional module with a catalog of the products' StarRocks tables, Metabase dashboards and Airflow DAGs, profiles and sample rows, the latest table and column lineage from Spark, and domains, teams, owners and value access from the product files and Keycloak groups. What it would add next:
+What exists today ([OpenMetadata catalog](reference/openmetadata.md)): an optional module with a catalog of the products' StarRocks tables, Metabase dashboards and Airflow DAGs, profiles and sample rows, the latest table and column lineage from Spark, and domains with their data products and one glossary each, teams, owners and value access from the product files and Keycloak groups. What it would add next:
 
 | What it would add | How it would fit |
 |---|---|

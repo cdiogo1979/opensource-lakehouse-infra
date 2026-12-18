@@ -44,3 +44,7 @@ Upgrade:
 - The first OpenMetadata sync after the upgrade moves `default` and `audit` into their new domains, deletes the domains `default` and `audit`, and replaces the Department teams; nothing to do by hand.
 
 `docs/future-work.md`: the item "OpenMetadata data products" is removed (delivered).
+
+## Follow-up PRs (merged and deployed 2026-12-18)
+- #28: read-all role for every signed-in person; audit domain "Platform Observability".
+- #29: one glossary per domain owned by the product owners; schemas in domains and data products; table read with sample rows and profiles denied outside the value roles; value roles named per grant kind.

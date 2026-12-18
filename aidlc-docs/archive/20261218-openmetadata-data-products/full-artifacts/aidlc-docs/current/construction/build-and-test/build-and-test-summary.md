@@ -37,3 +37,7 @@ Performance, contract, security, E2E: not applicable (Security and Resiliency ex
 - **Build**: N/A (nothing to build)
 - **All tests**: Pass
 - **Ready for Deploy handoff**: Yes
+
+## After deploy (PRs #28 and #29, 2026-12-18)
+- Read-all role, audit domain "Platform Observability", one glossary per domain owned by the product owners (BR-D11), schemas in domains and data products (BR-D12), table read with a value deny rule and value roles per grant kind (BR-D13); defects B-3, B-4, G-1 to G-3, R-1, R-2 in `trial-results.md`.
+- `pytest tests`: **1314 passed, 7 skipped, 0 failed**. Live after the deploy of main b69c5af: the dry run is quiet; peter-analyst is denied audit raw tables and allowed audit prod MVs, maria-owner sees default's values only and creates terms in the `sales-supply-chain` glossary, joe-developer sees all audit values.

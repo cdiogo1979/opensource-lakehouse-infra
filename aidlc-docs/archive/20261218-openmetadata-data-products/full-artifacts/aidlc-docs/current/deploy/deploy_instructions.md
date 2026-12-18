@@ -12,7 +12,7 @@ All steps are manual and run on the platform host. No image, secret or Compose c
 The pull replaces `infra/products/data_products.py` with a new file (new inode); containers that bind that single file keep the old copy until they start again (this broke Airflow runs on 2026-11-26 and 2026-11-30).
 - **Prerequisites**: step 1 done; no DAG run in progress (Airflow UI), so no task is cut off.
 - **Execution**: `docker restart lakehouse-local-airflow-scheduler-1 lakehouse-local-airflow-api-server-1 lakehouse-local-polaris-group-reconciler-1` (the names on this host; check with `docker ps`). Also `jupyterhub` if it runs (`compose.jupyter.yml`). Directory mounts (`data-products/`, `lakehouse_openmetadata/`) and the sync DAG's one-off containers need nothing.
-- **Validation**: `docker exec lakehouse-local-airflow-scheduler-1 grep -c domain_slug /opt/airflow/data_products.py` prints a number above 0; `scripts/lakehouse.sh status` is healthy.
+- **Validation**: `docker exec lakehouse-local-airflow-scheduler-1 grep -c domain_slug /opt/lakehouse/python/data_products.py` prints a number above 0; `scripts/lakehouse.sh status` is healthy.
 - **Failure handling**: if a container does not come back, `scripts/lakehouse.sh start-airflow` (Airflow) or `scripts/lakehouse.sh start` (core) recreates it.
 
 ## 2. Converge the catalog
