@@ -104,6 +104,7 @@ Only one task runs at a time. Each container gets only its own secret files, rea
 - **Removing a product** deletes its data product, and its domain if no other product uses it.
 - **Domains or data products you create yourself** are left alone. If a product names a domain that someone created by hand, its data product goes into that domain, which the platform never edits or deletes. A hand-made data product with a product's name is reported (`openmetadata-status`, the script output) and left alone.
 - **OpenMetadata's rules** the sync works with: an asset can only be in a data product of its own domain, and deleting a domain deletes the data products in it. So the sync moves data products before it places assets, and deletes a domain only once no data product is left in it.
+- **Glossaries**: each domain has a glossary of the same name (`Sales & Supply Chain`), linked to it. Its owners are the members of the owner groups of the domain's products: they edit it and create, edit and delete its terms (role `lakehouse-glossary-owner`); everyone else reads it. They can't delete the glossary. When no product uses the domain any more, the glossary is deleted if it has no terms; with terms it stays (without a domain) and the sync says so. A glossary you create yourself with a domain's name is left alone.
 - `openmetadata-status` lists the data products per domain and marks the hand-made ones.
 
 ## The latest lineage

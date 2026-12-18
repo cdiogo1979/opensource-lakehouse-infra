@@ -40,3 +40,10 @@ Run on the platform with OpenMetadata 2.1.1, as `lakehouse-sync-bot`.
 |---|---|---|
 | B-3 | A data product's page (and a domain's) requests fields such as `assets`, `experts`, `followers` that need `ViewAll`; the platform's narrowed defaults grant only `ViewBasic` and the other views, so the default owner got 403. | Role `lakehouse-read-all` on Organization: `ViewAll` on every resource without data-value operations, minus the excluded ones (BR-4.3 in the knowledge). The user asked that everyone can read all content; data values stay with the value roles. |
 | B-4 | The audit product's domain is renamed `Platform Observability` (user request). | `data-products/audit.yaml`; the sync moves the data product to `platform-observability` and deletes `observability`. |
+
+## Glossary trials (2026-12-18, OpenMetadata 2.1.1; trial entities removed afterwards)
+
+| # | Trial | Result | Effect on the design |
+|---|---|---|---|
+| G-1 | Glossary `PUT` with `domains: [<domain>]` and two user owners; a term created in it; the domain deleted with `hardDelete=true` (as the sync does) | Two user owners accepted; the term inherits both owners and the domain. Deleting the domain keeps the glossary and its term, with no domain. | A glossary is never lost with its domain. The sync deletes a managed glossary only when it has no terms; one with terms is kept and reported. Ownership by users, not teams (one owning team only, BR-5), so a shared domain can have the owners of all its products. |
+| G-2 | Policy: `EditAll` on `glossary` and `Create`, `EditAll`, `Delete` on `glossaryTerm`, both `isOwner()`, in a role on Organization | Owner (`maria-owner`): glossary `EditAll` allow, `Create`/`Delete` notAllow; term `Create`, `EditAll`, `Delete` allow. A developer and an analyst who are not owners: none of these, `ViewAll` allow. | Role `lakehouse-glossary-owner` on Organization. Creating a new term is authorised against the glossary's owners (terms inherit them); to be confirmed by an owner in the UI. |

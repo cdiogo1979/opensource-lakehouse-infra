@@ -93,16 +93,20 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.dry_run:
         changes = report["catalog_changes"] + report["access_changes"] + [f"remove Department team {n}" for n in report["department_teams_to_remove"]]
+        changes += report.get("glossary_changes", [])
         if report.get("read_all_missing"):
             changes.append("let everyone read all metadata (role lakehouse-read-all on Organization)")
+        if report.get("glossary_role_missing"):
+            changes.append("let glossary owners manage their terms (role lakehouse-glossary-owner on Organization)")
         print("Would change in OpenMetadata:" if changes else "Nothing to change in OpenMetadata.")
         for line in changes:
             print(f"  {line}")
-        for note in report["catalog_notes"]:
+        for note in report["catalog_notes"] + report.get("glossary_notes", []):
             print(f"  note: {note}")
         return 0
     assets = report.get("assets", {})
     print(f"OpenMetadata updated: {report.get('catalog_changes', 0)} domain or data product change(s), "
+          f"{report.get('glossary_changes', 0)} glossary change(s), "
           f"{assets.get('assigned', 0)} asset(s) assigned, {assets.get('data_product_added', 0)} added to and "
           f"{assets.get('data_product_removed', 0)} removed from data products.")
     for note in report.get("catalog_notes") or []:

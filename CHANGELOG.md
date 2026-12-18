@@ -17,6 +17,7 @@ Changes are grouped as Added, Changed, Fixed, Security and Removed. Each release
 
   ([OpenMetadata](aidlc-docs/archive/20261217-openmetadata/intent-summary.md))
 - **Data products in the catalog**: each product is an OpenMetadata data product, in the domain named by a new optional `domain` field of its product file (a display name such as `Sales & Supply Chain`; several products may share it; the product name when absent). `create-data-product.sh` and `remove-data-product.sh` update the catalog as their last step (`scripts/operations/openmetadata-product-sync.py`), and skip it with a notice when OpenMetadata is not running; the daily sync keeps it converged. `default` is in `Sales & Supply Chain` and `audit` in `Platform Observability`. A domain keeps the display name it was created with: OpenMetadata 2.1.1 ignores later respellings, which the sync reports as a note. ([OpenMetadata data products](aidlc-docs/archive/20261218-openmetadata-data-products/intent-summary.md))
+- **A glossary per domain in OpenMetadata**, named and linked like the domain. The owners of the domain's products manage its terms (role `lakehouse-glossary-owner`); everyone reads it. A glossary with terms is never deleted by the platform. ([OpenMetadata data products](aidlc-docs/archive/20261218-openmetadata-data-products/intent-summary.md))
 - **Platform DAG bundle**: a local bundle `platform` (`infra/airflow/platform_dags/`), always first in Airflow's bundle list, for DAGs the platform itself runs.
 
 ### Changed

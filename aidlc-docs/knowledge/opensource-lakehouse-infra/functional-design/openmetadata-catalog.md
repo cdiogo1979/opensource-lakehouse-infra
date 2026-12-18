@@ -40,6 +40,9 @@ It is an optional Compose module (`compose.openmetadata.yml`, profile `openmetad
 | Pipeline service | `airflow` (REST API v2, Viewer `openmetadata-ingest`) | `airflow` task |
 | Domain `<slug>` (Source-aligned; displayName as written when created, later spellings only noted since 2.1.1 ignores displayName changes; owners the platform admins; description lists its data products, patched because PUT keeps a non-empty one) | one per distinct product `domain`; a hand-made domain with the slug is used, never changed | access sync, product scripts |
 | Data product `<product>` (owner `<product>-owner`) | in its product's domain; assets = the product's assets (BR-5) | access sync, product scripts |
+| Glossary `<slug>` (displayName the domain's; owners the users of the domain's `<product>-owner` groups; description `... glossary of the domain <display>.`) | one per domain; deleted with its domain only without terms; a hand-made one with the slug is left alone (BR-D11) | access sync, product scripts |
+| Policy and role `lakehouse-glossary-owner` (default role of Organization): `EditAll` on `glossary`, `Create`/`EditAll`/`Delete` on `glossaryTerm`, both `isOwner()` | | access sync |
+| Policy and role `lakehouse-read-all` (default role of Organization; BR-4.3) | | access sync |
 | Access groups `<product>-owner`, `-developer`, `-analyst` (Group, parent Organization, no domain) | members from Keycloak; default roles. No Department teams (removed by the 2026-12-18 migration) | access sync |
 | Classifications `LakehouseEnvironment` (`prod`, `uat`), `LakehouseProduct` (one tag per product, mutually exclusive), `LakehouseAssetKind` (`MaterializedView`) | | access sync |
 | Policy and role `<product>-values-<env>` | | access sync |

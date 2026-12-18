@@ -173,3 +173,29 @@ The complete audit history through intent `20261217-openmetadata` is preserved a
 **AI Response**: Cause: data product and domain pages request fields needing ViewAll (403 for maria-owner on GET dataProducts/name/default with assets, experts...); the narrowed default rules grant only ViewBasic and other views. Fix on branch dp-openmetadata-catalog-view: policy and role lakehouse-read-all (ViewAll on every resource without ViewSampleData/ViewDataProfile, minus profiles, test results, queries, audit logs, conversations, admin entities and services), a default role of Organization; dry run lists it. Data values stay with the value roles (interpretation of "read all content": metadata, not sample rows or profiles). audit.yaml domain: Platform Observability. Tests 1303 passed, 7 skipped. Applied live from the branch: domain platform-observability created, audit moved (104 assets), observability deleted, role added; dry run quiet; maria-owner ViewAll allow on dataProduct and domain, notAllow on tables and bots; ViewSampleData still allow on default prod tables via default-values-prod.
 
 ---
+
+## Post-deployment fix: commit, push, PR
+**Timestamp**: 2026-12-18T17:20:22Z
+**User Input**: "yes, commit, push and open the PR"
+**AI Response**: Commit 74b1a0d on dp-openmetadata-catalog-view (.runtime and .env excluded), pushed, PR #28 opened (https://github.com/cdiogo1979/opensource-lakehouse-infra/pull/28). After the merge: fast-forward pull of main in the main checkout and one sync; no restart.
+
+---
+
+## Post-deployment fix deployed
+**Timestamp**: 2026-12-18T17:21:16Z
+**AI Response**: PR #28 merged by the user (2026-12-18T17:20:38Z, 663b361). Main checkout fast-forwarded to 663b361 (only directory-mounted paths and host scripts changed; no restart). Sync from the main checkout: dry run "Nothing to change", run 0 changes; status: Platform Observability: audit; Sales & Supply Chain: default.
+
+---
+
+## Post-deployment question: glossaries
+**Timestamp**: 2026-12-18T17:25:21Z
+**User Input**: "why do the product owner is not able to manage glossary for the domain?" -> wizard: "One glossary per domain (Recommended)"
+**AI Response**: Cause: no glossary exists; only admins may create glossaries (narrowed defaults); domains are owned by platform admins (BR-D2.3). maria-owner: glossary Create notAllow; domain edits notAllow; data product EditGlossaryTerms allow. Answer recorded in construction/plans/openmetadata-data-products-glossary-questions.md. Branch dp-openmetadata-glossaries from origin/main (663b361). Trial next: glossary and terms when a domain is deleted.
+
+---
+
+## Post-deployment change: domain glossaries
+**Timestamp**: 2026-12-18T17:29:58Z
+**AI Response**: Trials G-1 (domain delete keeps its glossary and terms; terms inherit owners; two user owners accepted) and G-2 (isOwner() policy: owner EditAll glossary, Create/EditAll/Delete terms; non-owners read only); trial entities removed, Organization roles restored. BR-D11 added. Code: GlossarySpec, desired_glossaries, plan_glossaries (model); ensure_glossary_owner_role, _organization_role, apply_glossaries, dry-run lines (sync); script prints glossary changes. Tests 1309 passed, 7 skipped (incl. a property test). Applied live from branch dp-openmetadata-glossaries: glossaries sales-supply-chain (owner maria-owner) and platform-observability (no owners: no audit owner user in OpenMetadata), role lakehouse-glossary-owner on Organization; dry run quiet. maria-owner: EditAll allow / Delete notAllow on sales-supply-chain; joe-developer read only. Term creation by an owner to be confirmed in the UI. Not committed.
+
+---

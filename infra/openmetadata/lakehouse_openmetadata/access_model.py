@@ -472,3 +472,56 @@ def apply_catalog(current: Catalog, changes: list[CatalogChange], desired: Catal
 def data_product_asset_changes(current: set[str], wanted: set[str]) -> tuple[list[str], list[str]]:
     """Asset ids to add to and to remove from a managed data product, so it holds ``wanted`` (BR-D3.4)."""
     return sorted(wanted - current), sorted(current - wanted)
+
+
+# Domain glossaries (BR-D11) -----------------------------------------------------------------------
+GLOSSARY_OWNER = "lakehouse-glossary-owner"
+# Owners edit their glossary and manage its terms; they cannot delete the glossary (trial G-2).
+GLOSSARY_OWNER_RULES = (
+    {"name": "glossary", "effect": "allow", "operations": ["EditAll"], "resources": ["glossary"], "condition": "isOwner()"},
+    {"name": "terms", "effect": "allow", "operations": ["Create", "EditAll", "Delete"], "resources": ["glossaryTerm"], "condition": "isOwner()"},
+)
+
+
+@dataclass(frozen=True)
+class GlossarySpec:
+    """A managed glossary: one per domain the product files use (BR-D11)."""
+
+    name: str              # the domain slug
+    display: str           # the domain's display text, set at creation
+    description: str
+    owners: frozenset[str]  # usernames: the owner access groups of the domain's products
+
+
+def glossary_description(display: str) -> str:
+    return f"{MANAGED}: glossary of the domain {display}."
+
+
+def desired_glossaries(products, teams: dict[str, frozenset[str]]) -> dict[str, GlossarySpec]:
+    """One glossary per domain, owned by the members of its products' owner groups (users: one owning team only)."""
+    grouped: dict[str, list] = {}
+    for product in products:
+        grouped.setdefault(product.domain.name, []).append(product)
+    return {name: GlossarySpec(name, items[0].domain.display, glossary_description(items[0].domain.display),
+                               frozenset().union(*(teams.get(team_name(p.name, OWNER_ROLE), frozenset()) for p in items)))
+            for name, items in grouped.items()}
+
+
+def plan_glossaries(desired: dict[str, GlossarySpec], current: dict[str, GlossarySpec], managed: frozenset[str],
+                    terms: dict[str, int]) -> list[CatalogChange]:
+    """Create, update, or delete managed glossaries; never touch a hand-made one or lose terms (BR-D11, G-1)."""
+    changes: list[CatalogChange] = []
+    for name in sorted(desired):
+        want, have = desired[name], current.get(name)
+        if have is None:
+            changes.append(CatalogChange("create", "glossary", name))
+        elif name not in managed:
+            changes.append(CatalogChange("conflict", "glossary", name))
+        elif (have.description, have.owners) != (want.description, want.owners):
+            changes.append(CatalogChange("update", "glossary", name))
+    for name in sorted(managed - set(desired)):
+        if terms.get(name, 0):
+            changes.append(CatalogChange("keep", "glossary", name, f"{terms[name]} terms"))
+        else:
+            changes.append(CatalogChange("delete", "glossary", name))
+    return changes
