@@ -4,6 +4,8 @@
 apiVersion: lakehouse.local/v1
 name: default
 description: The default data product, created by the platform bootstrap
+# The TPC-H model: orders (customers, orders, line items) and supply (parts, suppliers).
+domain: Sales & Supply Chain
 # Every environment uses its shared Polaris catalog; the product owns the
 # namespace, the bucket, and the StarRocks materialized-view database.
 environments:

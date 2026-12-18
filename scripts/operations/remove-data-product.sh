@@ -10,8 +10,9 @@
 # .runtime/backups/, then removes the Jenkins folder (with its jobs and build
 # history) and global entries, StarRocks roles and MV
 # databases, Polaris roles and namespaces, RustFS buckets and policies, and the
-# Keycloak groups and writer user. Users stay; only their memberships go. Every
-# step is rerunnable, and the product file is deleted last.
+# Keycloak groups and writer user; then, when the module runs, its OpenMetadata data
+# product and its domain if no other product uses it. Users stay; only their
+# memberships go. Every step is rerunnable, and the product file is deleted last.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -95,6 +96,8 @@ python3 infra/keycloak/product-identity.py --remove "${product[@]}" ${dry[@]+"${
 if [[ "$dry_run" == true ]]; then
   step "Airflow: bundles and writers"
   apply_airflow true "$no_restart" --exclude "$name"
+  step "OpenMetadata: data product and domain"
+  python3 scripts/operations/openmetadata-product-sync.py --dry-run --exclude "$name"
   echo
   echo "Dry run of the removal of $name completed; nothing was changed."
   exit 0
@@ -105,5 +108,7 @@ python3 infra/starrocks/reconcile-starrocks-users.py --transport docker
 python3 infra/products/product-cli.py forget "$name"
 step "Airflow: bundles and writers"
 apply_airflow false "$no_restart"
+step "OpenMetadata: data product and domain"
+python3 scripts/operations/openmetadata-product-sync.py
 echo
 echo "Data product $name removed."

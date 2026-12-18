@@ -9,7 +9,7 @@ Reference: where the commands live. Back to the [README](../../README.md).
 | `scripts/setup/` | credentials, certificates, and preflight checks used by `start`; `lock-workload-python.sh` regenerates the workload lock; `prepare-librechat.py` writes the LibreChat secrets file (used by `start-librechat`); `prepare-metabase.py` creates the Metabase secrets and `metabase.env` (used by `start-metabase`); `prepare-openmetadata.py` creates the OpenMetadata secrets, token key pair and `openmetadata.env` (used by `start-openmetadata`) |
 | `infra/workload-python/` | the shared workload Python packages (`requirements.in`, `requirements.lock`) and `workload_python.py`, their checks and installer |
 | `scripts/bootstrap/` | realm users and Spark smoke steps used by the product bootstrap |
-| `scripts/operations/` | `create-data-product.sh`, `remove-data-product.sh`, `create-user.sh`, `migrate-users-to-ldap.py` (once, for older stacks), `metabase-sync-status.py` (used by `metabase-status`), `openmetadata-status.py` (used by `openmetadata-status`), and the full reset |
+| `scripts/operations/` | `create-data-product.sh`, `remove-data-product.sh`, `create-user.sh`, `migrate-users-to-ldap.py` (once, for older stacks), `metabase-sync-status.py` (used by `metabase-status`), `openmetadata-status.py` (used by `openmetadata-status`), `openmetadata-product-sync.py` (the OpenMetadata step of the product scripts: domains, data products and access groups; a notice when OpenMetadata is not running), and the full reset |
 | `data-products/` | one configuration file per data product |
 | `infra/products/` | the product model, template, Jenkins renderer, and `product-cli.py` |
 | `scripts/clients/` | `starrocks-login.sh` (username and password over TLS) |

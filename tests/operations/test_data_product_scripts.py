@@ -59,6 +59,7 @@ def test_removal_order_matches_the_design():
         "apply_jenkins", "bootstrap-starrocks.py --remove", "bootstrap-product-authorization.py --remove",
         "bootstrap-catalogs.py --remove", "bootstrap-checkpoint-keys.py --remove", "bootstrap-buckets.py --remove", "bootstrap-policies.py --remove",
         "product-identity.py --remove", "reconcile-keycloak-groups.py", "product-cli.py forget",
+        'apply_airflow false "$no_restart"\nstep "OpenMetadata', "openmetadata-product-sync.py\necho",
     ]
     positions = [text.index(marker) for marker in order]
     assert positions == sorted(positions)
@@ -70,6 +71,7 @@ def test_apply_order_matches_the_design():
         "product-cli.py validate", "product-identity.py", "bootstrap-buckets.py", "bootstrap-policies.py",
         "bootstrap-checkpoint-keys.py", "bootstrap-catalogs.py", "bootstrap-product-authorization.py", "reconcile-keycloak-groups.py",
         "bootstrap-starrocks.py", "reconcile-starrocks-users.py", "apply_jenkins", "product-cli.py record",
+        'apply_airflow false "$no_restart"\nstep "OpenMetadata', "openmetadata-product-sync.py\necho",
     ]
     positions = [text.index(marker) for marker in order]
     assert positions == sorted(positions)

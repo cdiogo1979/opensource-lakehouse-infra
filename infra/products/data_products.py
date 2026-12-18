@@ -17,6 +17,7 @@ import os
 import re
 import tempfile
 import time
+import unicodedata
 import urllib.parse
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -88,7 +89,12 @@ TOP_LEVEL_KEYS = (
     "writer_user",
 )
 ENVIRONMENT_KEYS = ("catalog", "namespace", "bucket", "mv_database")
-OPTIONAL_TOP_LEVEL_KEYS = ("repo", "platform_sources")
+OPTIONAL_TOP_LEVEL_KEYS = ("repo", "platform_sources", "domain")
+# The OpenMetadata domain of the product (intent 20261218-openmetadata-data-products): a display
+# name as written (letters of any script, digits, space, - & '), shared by any products that name
+# it; its OpenMetadata name is domain_slug() of it. Absent means the product name.
+DOMAIN_PATTERN = re.compile(r"^[^\W\d_](?:[^\W_]|[ &'-]){1,63}$")
+DOMAIN_SLUG_PATTERN = re.compile(r"^[a-z][a-z0-9-]{1,63}$")
 # Platform-wide data a product may be granted to read (AC-13), meant for the audit product:
 # the StarRocks audit log staging table, the StarRocks catalog polaris_audit over Polaris's
 # catalog events and scan and commit reports (intent 20261126-polaris-audit-capture), and the
@@ -139,6 +145,14 @@ class WriterUser:
 
 
 @dataclass(frozen=True)
+class ProductDomain:
+    """The product's OpenMetadata domain: ``display`` as written, ``name`` its slug."""
+
+    display: str
+    name: str
+
+
+@dataclass(frozen=True)
 class Product:
     name: str
     description: str
@@ -154,6 +168,13 @@ class Product:
     repo: Repo | None = None
     # source -> role -> level; empty when the file declares none (AC-14).
     platform_sources: dict[str, dict[str, str]] = field(default_factory=dict)
+    # The ``domain`` text as written; None when the file has none (the domain is then the name).
+    domain_text: str | None = None
+
+    @property
+    def domain(self) -> ProductDomain:
+        display = self.domain_text or self.name
+        return ProductDomain(display, domain_slug(display))
 
     def platform_source_level(self, source: str, role: str) -> str:
         return self.platform_sources.get(source, {}).get(role, "none")
@@ -194,6 +215,30 @@ def allowed_location(env: Environment) -> str:
 
 def namespace_location(env: Environment) -> str:
     return f"s3://{env.bucket}/{env.catalog}/{env.namespace}/"
+
+
+def domain_slug(display: str) -> str:
+    """The OpenMetadata name of a domain: accents dropped, lowercase, other runs -> one hyphen.
+
+    ``Sales & Supply Chain`` -> ``sales-supply-chain``; a product name is its own slug.
+    """
+    folded = "".join(c for c in unicodedata.normalize("NFKD", display) if not unicodedata.combining(c))
+    slug = re.sub(r"[^a-z0-9]+", "-", folded.lower()).strip("-")
+    if not DOMAIN_SLUG_PATTERN.fullmatch(slug):
+        raise ProductError(f"Domain {display!r} gives the name {slug!r}; it needs 2-64 Latin letters or digits, starting with a letter.")
+    return slug
+
+
+def validate_domain(value: object, where: str) -> str:
+    if value is None or isinstance(value, bool):
+        raise ProductError(f'{where} was read as a boolean or null; quote it, for example domain: "yes".')
+    if not isinstance(value, str) or not DOMAIN_PATTERN.fullmatch(value):
+        raise ProductError(f"{where} must be 2-64 characters: letters, digits, space, - & ', starting with a letter.")
+    try:
+        domain_slug(value)
+    except ProductError as error:
+        raise ProductError(f"{where}: {error}") from None
+    return value
 
 
 def validate_name(name: object) -> str:
@@ -353,6 +398,7 @@ def parse_product(data: object, source: str = "<product>") -> Product:
         writer_user=WriterUser(username, password_file),
         repo=_repo(document.get("repo"), f"{source}.repo") if "repo" in document else None,
         platform_sources=_platform_sources(document["platform_sources"], f"{source}.platform_sources") if "platform_sources" in document else {},
+        domain_text=validate_domain(document["domain"], f"{source}.domain") if "domain" in document else None,
     )
 
 
@@ -462,6 +508,17 @@ def check_collisions(products: list[Product]) -> None:
             other = owners.setdefault((kind, value), product.name)
             if other != product.name:
                 raise ProductError(f"Products {other!r} and {product.name!r} share the {kind} {value!r}.")
+    # Products may share a domain, but one domain is written one way (BR-D1.4).
+    spellings: dict[str, Product] = {}
+    for product in products:
+        first = spellings.setdefault(product.domain.name, product)
+        if first.domain.display != product.domain.display:
+            raise ProductError(f"{_file(first)} and {_file(product)} write the domain {product.domain.name!r} differently: "
+                               f"{first.domain.display!r} and {product.domain.display!r}; use the same text.")
+
+
+def _file(product: Product) -> str:
+    return product.path.name if product.path else f"{product.name}.yaml"
 
 
 def load_all(directory: Path | None = None) -> list[Product]:

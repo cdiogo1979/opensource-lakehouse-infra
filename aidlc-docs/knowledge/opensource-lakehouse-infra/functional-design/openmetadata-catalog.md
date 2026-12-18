@@ -1,11 +1,11 @@
 # Functional Design — OpenMetadata catalog
 
-Since 2026-12-17 (intent 20261217-openmetadata). Reference for users: `docs/reference/openmetadata.md`. Every rule that depends on OpenMetadata behaviour was checked against a live OpenMetadata 2.1.1 before the code was written (trial T-1 to T-9; the notes are in the intent's archive).
+Since 2026-12-17 (intent 20261217-openmetadata); data products, domains from the product files and teams as access groups since 2026-12-18 (intent 20261218-openmetadata-data-products, trials T-1 to T-6). Reference for users: `docs/reference/openmetadata.md`. Every rule that depends on OpenMetadata behaviour was checked against a live OpenMetadata 2.1.1 before the code was written (trial T-1 to T-9; the notes are in the intent's archive).
 
 ## Responsibility
 A searchable catalog of the data products:
 - what it covers: their StarRocks tables, views and MVs (prod and uat), the Metabase dashboards and charts in their collections, every Airflow DAG with its runs, profiles and sample rows (refreshed only for tables that changed), the latest table and column lineage from Spark, and the lineage of views and MVs from their definitions;
-- access: domains, teams, admins, owners and who sees data values follow the product files and Keycloak groups.
+- access: domains, data products, access groups, admins, owners and who sees data values follow the product files and Keycloak groups. Which team of people works on which data products is kept outside the platform.
 
 It is an optional Compose module (`compose.openmetadata.yml`, profile `openmetadata`), run with `lakehouse.sh start-openmetadata | openmetadata-status [--sync-now] | stop-openmetadata`. `stop` stops it too. It needs StarRocks and Airflow. The catalog is filled by the platform DAG `platform-openmetadata_sync`, not by OpenMetadata's own pipeline service, which is turned off (`PIPELINE_SERVICE_CLIENT_ENABLED=false`).
 
@@ -28,7 +28,7 @@ It is an optional Compose module (`compose.openmetadata.yml`, profile `openmetad
 
 | Input | Source | Fields used |
 |---|---|---|
-| Product | `data-products/*.yaml` (`data_products.py`) | `name`; prod and uat namespace (catalog `lakehouse` / `lakehouse_uat`) and MV database (`default_catalog`); `groups`; `access.<role>.<env>`; `materialized_views.<role>.<env>` |
+| Product | `data-products/*.yaml` (`data_products.py`) | `name`; `description`; `domain` (display name; slug via `domain_slug`, the name when absent); prod and uat namespace (catalog `lakehouse` / `lakehouse_uat`) and MV database (`default_catalog`); `groups`; `access.<role>.<env>`; `materialized_views.<role>.<env>` |
 | Keycloak membership | `openmetadata-sync` (client credentials; `view-users`, `query-groups`) | enabled, non-service-account members of the role groups and `role-platform-admin`: username, name, email |
 | Latest table row | audit prod gold `lineage_table_latest` | `catalog, namespace, table_name, last_written_at, last_run_id, last_dag_id, last_task_id, input_tables` |
 | Latest column row | audit prod gold `lineage_column_latest` | `catalog, namespace, table_name, column_name, input_columns, transformations` |
@@ -38,14 +38,15 @@ It is an optional Compose module (`compose.openmetadata.yml`, profile `openmetad
 | Database services | `starrocks_prod`, `starrocks_uat` (databases = catalogs, schemas = namespaces or MV databases) | metadata tasks |
 | Dashboard service | `metabase` | `metabase` task |
 | Pipeline service | `airflow` (REST API v2, Viewer `openmetadata-ingest`) | `airflow` task |
-| Domain `<product>` (Source-aligned) | | access sync |
-| Team `<product>` (Department) with `<product>-owner`, `-developer`, `-analyst` (Group) | members from Keycloak; default roles | access sync |
+| Domain `<slug>` (Source-aligned; displayName as written when created, later spellings only noted since 2.1.1 ignores displayName changes; owners the platform admins; description lists its data products, patched because PUT keeps a non-empty one) | one per distinct product `domain`; a hand-made domain with the slug is used, never changed | access sync, product scripts |
+| Data product `<product>` (owner `<product>-owner`) | in its product's domain; assets = the product's assets (BR-5) | access sync, product scripts |
+| Access groups `<product>-owner`, `-developer`, `-analyst` (Group, parent Organization, no domain) | members from Keycloak; default roles. No Department teams (removed by the 2026-12-18 migration) | access sync |
 | Classifications `LakehouseEnvironment` (`prod`, `uat`), `LakehouseProduct` (one tag per product, mutually exclusive), `LakehouseAssetKind` (`MaterializedView`) | | access sync |
 | Policy and role `<product>-values-<env>` | | access sync |
 | Lineage edges with `lineageDetails.source=SparkLineage`, description starting `lakehouse-latest-lineage` | | lineage task |
 | Bots `ingestion-bot` (OpenMetadata's) and `lakehouse-sync-bot` (admin flag) | tokens in `.runtime/credentials/openmetadata-{ingestion,sync}-bot-token` | bootstrap |
 
-Everything the platform manages (domains, teams, policies, roles) has a description starting with `Managed by the lakehouse platform`; only those are ever removed. Users are never deleted. `admin`, `ingestion-bot` and `lakehouse-sync-bot` are never changed by the access sync.
+Everything the platform manages (domains, data products, teams, policies, roles) has a description starting with `Managed by the lakehouse platform`; only those are ever removed. Users are never deleted. `admin`, `ingestion-bot` and `lakehouse-sync-bot` are never changed by the access sync.
 
 ## 2. Business rules
 
@@ -74,7 +75,14 @@ View and MV lineage: `starrocks_lineage_<env>` runs the `starrocks-lineage` sour
 3. Two bots: `ingestion-bot` runs connectors, profiler and samples; `lakehouse-sync-bot` (admin) runs access and lineage.
 
 ### BR-5 Asset assignment (`access_model.asset_patch`, pure)
-Tables, views and MVs by service and schema; dashboards by collection, with their charts; pipelines by DAG id prefix `<product>-main-` / `<product>-uat-` (`platform-*` DAGs get no domain). One JSON-patch: domain `<product>`; tags `LakehouseProduct.<product>`, `LakehouseEnvironment.<env>`, plus `LakehouseAssetKind.MaterializedView` for MVs, keeping tags of other classifications; owner the team `<product>-owner` only when the asset has no owners or only platform teams. One team: OpenMetadata 2.1's entity rule "Multiple Users or Single Team Ownership" refuses two owning teams (400). Developers edit through the role `<product>-editor` (policy: `EditDescription`, `EditTags`, `EditOwners`, `EditGlossaryTerms` on tables, dashboards, charts and pipelines with `matchAnyTag('LakehouseProduct.<product>')`), a default role of `<product>-developer`. Unmatched assets are counted.
+Tables, views and MVs by service and schema; dashboards by collection, with their charts; pipelines by DAG id prefix `<product>-main-` / `<product>-uat-` (`platform-*` DAGs get no domain). One JSON-patch: the product's domain (slug); tags `LakehouseProduct.<product>`, `LakehouseEnvironment.<env>`, plus `LakehouseAssetKind.MaterializedView` for MVs, keeping tags of other classifications; owner the team `<product>-owner` only when the asset has no owners or only platform teams. One team: OpenMetadata 2.1's entity rule "Multiple Users or Single Team Ownership" refuses two owning teams (400). Developers edit through the role `<product>-editor` (policy: `EditDescription`, `EditTags`, `EditOwners`, `EditGlossaryTerms` on tables, dashboards, charts and pipelines with `matchAnyTag('LakehouseProduct.<product>')`), a default role of `<product>-developer`. Unmatched assets are counted.
+
+### BR-D Domains, data products and access groups (`access_model.desired_catalog`, `plan_catalog`, pure; `access.py` applies)
+1. One managed domain per distinct domain slug of the product files; one managed data product per product, in its domain, owned by `<product>-owner`, holding exactly the product's assets (prod and uat tables, views, MVs, dashboards, charts, pipelines).
+2. Run order: users, admins, access groups (re-parented to Organization, domains removed, then managed Department teams without children deleted, no `recursive`); domains (create, update; a hand-made domain is `use`d); data products (create; move by `PATCH /domains`, the assets follow; a hand-made one with the name is a `conflict`, left alone); asset patches (an asset in another product's managed data product leaves it first; a 400 from the domain rule is counted as a conflict); data product asset lists (`PUT /v1/dataProducts/{name}/assets/add|remove`, read from `GET /v1/dataProducts/name/{name}/assets`); deletes of data products no file describes (emptied first); deletes of managed domains no product uses, only when no data product is left in them (`keep` otherwise).
+3. OpenMetadata 2.1.1 facts behind the order (trials): an asset joins a data product only in the data product's domain, and can't change domain while in a data product of another; moving a data product moves its assets; deleting a domain, even without `recursive`, deletes its data products and clears its assets' domain; a Group may sit directly under Organization.
+4. The product scripts run the whole access sync from the host as their last step (`scripts/operations/openmetadata-product-sync.py`: OpenMetadata at `127.0.0.1:${OPENMETADATA_HOST_PORT}`, Keycloak at `keycloak.localhost:8080`, tokens from `.runtime/credentials`; about 2 s). OpenMetadata not running or not installed: a notice, exit 0. A failure: exit 1, other components stay applied. `--dry-run` prints the plan; `--exclude` leaves the product being removed out.
+5. Nothing hand-made (domains, data products, teams and their links) is changed or deleted; notes report hand-made domains used, conflicts, kept domains and Departments with child teams.
 
 ### BR-6 Latest lineage (`lineage.py`)
 1. Rows kept: prod or uat namespaces of products; others counted. Inputs outside scope (dev) are skipped and reported.
@@ -95,7 +103,7 @@ Tables, views and MVs by service and schema; dashboards by collection, with thei
 Secrets in `.runtime/credentials/` (0600); containers mount staged read-only copies from `.runtime/container-mounts/openmetadata/`; the server's values only in `openmetadata.env` (0600). Never in environment variables of task containers, command lines or logs. The runner prints configurations with input values hidden. Sample rows never appear in logs.
 
 ### BR-10 Status (`openmetadata-status`, `scripts/operations/openmetadata-status.py`)
-Service health, DAG paused state, last runs and task states (through the scheduler's CLI), and catalog counts (through a minted admin token). `--sync-now` triggers a run.
+Service health, DAG paused state, last runs and task states (through the scheduler's CLI), catalog counts, and data products per domain with hand-made ones marked (through a minted admin token). `--sync-now` triggers a run.
 
 ## 3. Testable properties (PBT partial: PBT-02, -03, -07, -08, -09)
 | Function | Properties |
@@ -103,6 +111,9 @@ Service health, DAG paused state, last runs and task states (through the schedul
 | Configurations | Round trip; product order doesn't change the output; filters match exactly the in-scope names (prefix products included) |
 | Value grants and conditions | A role team gets `<product>-values-<env>` iff its access (tables) or MV access (MVs) for `<env>` isn't `none` |
 | `asset_patch` | Applying it gives the target tags and domain; other classifications kept; people's owners kept |
+| `domain_slug` | Always a clean name (`^[a-z][a-z0-9-]{1,63}$`, no `--`, no edge hyphen); a product name is its own slug; idempotent; a file's `domain` round-trips |
+| `plan_catalog` | Converges and a second plan has only notes; hand-made entities only `use`d or in `conflict`; a domain is deleted only after the moves out of it and never while a data product would stay in it; no hand-made data product lost |
+| `data_product_asset_changes` | Applying them gives exactly the wanted assets |
 | Table selection (`needs_profile`) | Never profiled or older than 7 days: always read; otherwise read iff written after the profile |
 | Lineage publish | Permutation invariance; `latest ∩ stale = ∅`; only marked edges deleted; empty read changes nothing |
 | Admin token | Verifies with the public key (openssl) |
@@ -112,7 +123,8 @@ Tests: `tests/openmetadata/` and the module contract tests (Compose, bundle list
 ## 4. Errors and edge cases
 | Case | Behaviour |
 |---|---|
-| OpenMetadata down | Tasks fail at their first call; nothing removed |
+| OpenMetadata down | Tasks fail at their first call; nothing removed. The product scripts' OpenMetadata step prints a notice and succeeds |
+| Hand-made data product with a product's name, or a managed domain still holding one | Left alone and reported; the task succeeds |
 | StarRocks down | Metadata tasks fail; access, view lineage, profiler, samples and lineage don't run |
 | Table written but snapshot read fails | Its write time is unknown: read again only when never profiled or after 7 days |
 | Metabase stopped | `metabase` skipped; the rest runs |
