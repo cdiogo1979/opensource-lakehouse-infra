@@ -160,3 +160,13 @@ The complete audit history through intent `20261218-openmetadata-data-products` 
 **Email**: cdiogo@gmail.com
 
 ---
+
+## Deploy: First DAG Run Failed, Fix
+**Timestamp**: 2026-12-18T19:51:00Z
+**User Input**: "merged, do the deploy steps"
+**AI Response**: Steps 1-3 done (main at 25d75c7; polaris-group-reconciler restarted and holds the new starrocks_common.py; start-openmetadata ran and triggered a sync). The DAG task `grants` failed twice with `ModuleNotFoundError: No module named 'data_products'`: the DAG's volumes are keyed by host path, and the grants task bound infra/products/data_products.py a second time, which replaced its bind next to the runner package. The Build and Test run used separate `-v` flags, so it missed this; the DAG test checked the new binds but not that the old one survived. Fix on branch om-grants-mount-fix: mount the infra/products directory; test asserts every task keeps /opt/lakehouse/openmetadata/data_products.py. Verified live with the exact mounts the fixed DAG produces: 124 objects, 0 changed, 0 failed. Separately: the StarRocks FE restarted at 19:49 (also 16:37, 17:37) under host load averages of 150-470 with Docker at 15.6 GiB (below the 20 GiB the CHANGELOG asks for with OpenMetadata); one verification read was cut off by that restart. Commit, push and PR requested.
+**Context**: DEPLOY - Deploy step 4
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
