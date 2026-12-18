@@ -132,6 +132,7 @@ class AccessSync:
             return self.plan()
         self.ensure_classifications()
         self.narrow_default_rules()
+        self.ensure_read_all()
         current, users, teams = current_access(self.om)
         changes = model.plan_access(self.desired, current)
         self.apply(changes, users, teams)
@@ -156,6 +157,7 @@ class AccessSync:
             "catalog_changes": [line(c) for c in catalog_changes if c.action in model.CATALOG_WRITES],
             "catalog_notes": [line(c) for c in catalog_changes if c.action not in model.CATALOG_WRITES],
             "department_teams_to_remove": sorted(n for n, t in teams.items() if t.get("teamType") == "Department"),
+            "read_all_missing": model.READ_ALL not in {r["name"] for r in self.om.get(f"/v1/teams/name/{ORGANIZATION}", fields="defaultRoles").get("defaultRoles") or []},  # type: ignore[union-attr]
         }
 
     # Tags -----------------------------------------------------------------------------------
@@ -184,6 +186,20 @@ class AccessSync:
                 raise RuntimeError(f"OpenMetadata rule {rule_name} is missing")
             if sorted(rules[index]["operations"]) != sorted(operations):
                 self.om.patch(f"/v1/policies/{policy['id']}", [{"op": "replace", "path": f"/rules/{index}/operations", "value": list(operations)}])  # type: ignore[index]
+
+    def ensure_read_all(self) -> None:
+        """Everyone reads all metadata, not data values: role READ_ALL on Organization (BR-4.4)."""
+        resources = model.read_all_resources(self.om.get("/v1/policies/resources")["data"])  # type: ignore[index]
+        rules = [{"name": "read-all", "effect": "allow", "operations": ["ViewAll"], "resources": resources}]
+        description = f"{model.MANAGED}: everyone reads all metadata; data values stay with the value roles."
+        policy = self.om.put("/v1/policies", {"name": model.READ_ALL, "description": description, "rules": rules})
+        if [(r.get("operations"), sorted(r.get("resources") or [])) for r in policy.get("rules") or []] != [(["ViewAll"], resources)]:  # type: ignore[union-attr]
+            self.om.patch(f"/v1/policies/{policy['id']}", [{"op": "replace", "path": "/rules", "value": rules}])  # type: ignore[index]
+        role = self.om.put("/v1/roles", {"name": model.READ_ALL, "description": description, "policies": [policy["fullyQualifiedName"]]})  # type: ignore[index]
+        organization = self.om.get(f"/v1/teams/name/{ORGANIZATION}", fields="defaultRoles")
+        have = [{"id": r["id"], "type": "role"} for r in organization.get("defaultRoles") or []]  # type: ignore[union-attr]
+        if role["id"] not in {r["id"] for r in have}:  # type: ignore[index]
+            self.om.patch(f"/v1/teams/{organization['id']}", [{"op": "add", "path": "/defaultRoles", "value": [*have, {"id": role["id"], "type": "role"}]}])  # type: ignore[index]
 
     # Users, teams, admins ---------------------------------------------------------------------
     def apply(self, changes: list[model.Change], users: dict[str, dict], teams: dict[str, dict]) -> None:

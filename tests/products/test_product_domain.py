@@ -86,7 +86,7 @@ def test_a_domain_named_like_another_product_joins_its_domain():
 
 
 def test_the_repository_product_files():
-    assert dp.load_product(ROOT / "data-products/audit.yaml").domain == dp.ProductDomain("observability", "observability")
+    assert dp.load_product(ROOT / "data-products/audit.yaml").domain == dp.ProductDomain("Platform Observability", "platform-observability")
     assert dp.load_product(ROOT / "data-products/default.yaml").domain == dp.ProductDomain("Sales & Supply Chain", "sales-supply-chain")
 
 

@@ -29,6 +29,12 @@ ASSET_KINDS = ("tables", "dashboards", "charts", "pipelines")
 REF_TYPES = {"users": "user", "teams": "team", "domains": "domain", "dataProducts": "dataProduct", "roles": "role"}
 
 
+RESOURCES = [{"name": n, "operations": ["ViewAll", "ViewBasic", *extra]} for n, extra in (
+    ("all", ["ViewSampleData"]), ("table", ["ViewSampleData", "ViewDataProfile"]), ("topic", ["ViewSampleData"]),
+    ("domain", []), ("dataProduct", []), ("glossary", []), ("dashboard", []), ("bot", []), ("databaseService", []),
+    ("query", []), ("entityProfile", []))]
+
+
 class FakeOpenMetadata:
     def __init__(self) -> None:
         self.ids = (f"id-{n}" for n in itertools.count())
@@ -93,6 +99,8 @@ class FakeOpenMetadata:
     def get_or_none(self, path: str, **query) -> dict | None:
         parts = path.split("/")
         kind = parts[2]
+        if path == "/v1/policies/resources":
+            return {"data": copy.deepcopy(RESOURCES)}
         if parts[3] == "name" and parts[-1] == "assets":
             members = [(k, e) for k in ASSET_KINDS for e in self.store[k].values() if any(d["name"] == parts[4] for d in e["dataProducts"])]
             rows = [{"id": e["id"], "type": REF_TYPES.get(k, k[:-1])} for k, e in members]
@@ -231,12 +239,12 @@ def test_todays_state_migrates_to_access_groups_and_data_products():
         assert [p["name"] for p in teams[name]["parents"]] == ["Organization"] and teams[name]["domains"] == []
 
     domains = {d["name"]: d for d in om.store["domains"].values()}
-    assert set(domains) == {"sales-supply-chain", "observability"}
+    assert set(domains) == {"sales-supply-chain", "platform-observability"}
     assert domains["sales-supply-chain"]["displayName"] == "Sales & Supply Chain"
-    assert [o["name"] for o in domains["observability"]["owners"]] == ["admin1"]
+    assert [o["name"] for o in domains["platform-observability"]["owners"]] == ["admin1"]
 
     data_products = {d["name"]: d for d in om.store["dataProducts"].values()}
-    assert {n: d["domains"][0]["name"] for n, d in data_products.items()} == {"default": "sales-supply-chain", "audit": "observability"}
+    assert {n: d["domains"][0]["name"] for n, d in data_products.items()} == {"default": "sales-supply-chain", "audit": "platform-observability"}
     assert [o["name"] for o in data_products["default"]["owners"]] == ["default-owner"]
 
     tables = {t["fullyQualifiedName"]: t for t in om.store["tables"].values()}
@@ -256,22 +264,22 @@ def test_todays_state_migrates_to_access_groups_and_data_products():
 
 def test_hand_made_domain_data_product_and_child_team_are_left_alone():
     om = platform(FakeOpenMetadata())
-    om.add("domains", {"name": "observability", "displayName": "Observability (people)", "description": "made by Ana", "owners": []})
+    om.add("domains", {"name": "platform-observability", "displayName": "Platform Observability (people)", "description": "made by Ana", "owners": []})
     sales = om.add("domains", {"name": "sales-supply-chain", "description": f"{am.MANAGED}: x", "owners": []})
     om.add("dataProducts", {"name": "default", "description": "made by Bo", "domains": [om.ref("domains", sales["id"])], "owners": []})
     department = om.add("teams", {"name": "legacy", "teamType": "Department", "description": f"{am.MANAGED}: data product legacy."})
     om.add("teams", {"name": "people-team", "teamType": "Group", "parents": [om.ref("teams", department["id"])], "description": "made by Ana"})
 
     report = AccessSync(om, products(), MEMBERS).run()
-    hand = om.find("domains", "observability")
-    assert hand["description"] == "made by Ana" and hand["displayName"] == "Observability (people)"
+    hand = om.find("domains", "platform-observability")
+    assert hand["description"] == "made by Ana" and hand["displayName"] == "Platform Observability (people)"
     assert om.find("dataProducts", "default")["description"] == "made by Bo"
     assert om.find("teams", "legacy") and om.find("teams", "people-team")
     notes = report["catalog_notes"]
-    assert "domain observability: hand-made, used as is" in notes
+    assert "domain platform-observability: hand-made, used as is" in notes
     assert "data product default: exists and is not managed (left alone)" in notes
     assert "team legacy: kept, it still has child teams" in notes
-    assert om.find("dataProducts", "audit")["domains"][0]["name"] == "observability"
+    assert om.find("dataProducts", "audit")["domains"][0]["name"] == "platform-observability"
 
 
 def test_removed_product_loses_its_data_product_and_empty_domain():
@@ -279,7 +287,7 @@ def test_removed_product_loses_its_data_product_and_empty_domain():
     AccessSync(om, products(), MEMBERS).run()
     remaining = [p for p in products() if p.name != "audit"]
     AccessSync(om, remaining, MEMBERS).run()
-    assert om.find("dataProducts", "audit") is None and om.find("domains", "observability") is None
+    assert om.find("dataProducts", "audit") is None and om.find("domains", "platform-observability") is None
     assert om.find("teams", "audit-owner") is None
     assert om.find("dataProducts", "default")["domains"][0]["name"] == "sales-supply-chain"
 
@@ -289,7 +297,7 @@ def test_moving_a_product_to_a_shared_domain():
     AccessSync(om, products(), MEMBERS).run()
     moved = [replace(p, domain_text="Sales & Supply Chain") if p.name == "audit" else p for p in products()]
     report = AccessSync(om, moved, MEMBERS).run()
-    assert om.find("domains", "observability") is None
+    assert om.find("domains", "platform-observability") is None
     assert om.find("dataProducts", "audit")["domains"][0]["name"] == "sales-supply-chain"
     table = next(t for t in om.store["tables"].values() if t["fullyQualifiedName"] == "starrocks_prod.lakehouse.audit_lh.orders")
     assert [d["name"] for d in table["domains"]] == ["sales-supply-chain"] and table["dataProducts"] == [{"name": "audit"}]
@@ -300,12 +308,12 @@ def test_moving_a_product_to_a_shared_domain():
 def test_a_new_domain_spelling_is_reported_and_the_run_stays_quiet():
     om = platform(FakeOpenMetadata())
     AccessSync(om, products(), MEMBERS).run()
-    respelled = [replace(p, domain_text="Observability") if p.name == "audit" else p for p in products()]
+    respelled = [replace(p, domain_text="Platform observability") if p.name == "audit" else p for p in products()]
     report = AccessSync(om, respelled, MEMBERS).run()
     assert report["catalog_changes"] == 0
-    assert any(n.startswith("domain observability: display name stays 'observability'") for n in report["catalog_notes"])
+    assert any(n.startswith("domain platform-observability: display name stays 'Platform Observability'") for n in report["catalog_notes"])
     plan = AccessSync(om, respelled, MEMBERS, dry_run=True).run()
-    assert plan["catalog_changes"] == [] and plan["catalog_notes"] == ["display domain observability (observability -> Observability)"]
+    assert plan["catalog_changes"] == [] and plan["catalog_notes"] == ["display domain platform-observability (Platform Observability -> Platform observability)"]
 
 
 def test_dry_run_writes_nothing_and_lists_the_plan():
@@ -313,7 +321,21 @@ def test_dry_run_writes_nothing_and_lists_the_plan():
     before = len(om.writes)
     plan = AccessSync(om, products(), MEMBERS, dry_run=True).run()
     assert len(om.writes) == before
-    assert "create domain observability" in plan["catalog_changes"]
-    assert "move data product audit (observability)" in plan["catalog_changes"]
+    assert "create domain platform-observability" in plan["catalog_changes"]
+    assert "move data product audit (platform-observability)" in plan["catalog_changes"]
     assert "delete domain audit" in plan["catalog_changes"]
     assert plan["department_teams_to_remove"] == ["audit", "default"]
+
+
+def test_everyone_reads_all_metadata_but_not_data_values():
+    om = platform(FakeOpenMetadata())
+    assert AccessSync(om, products(), MEMBERS, dry_run=True).run()["read_all_missing"] is True
+    AccessSync(om, products(), MEMBERS).run()
+    policy = om.find("policies", am.READ_ALL)
+    assert policy["rules"][0]["operations"] == ["ViewAll"]
+    assert policy["rules"][0]["resources"] == ["dashboard", "dataProduct", "domain", "glossary"]
+    organization = om.find("teams", "Organization")
+    assert [r["name"] for r in organization["defaultRoles"]] == [am.READ_ALL]
+    AccessSync(om, products(), MEMBERS).run()
+    assert [r["name"] for r in om.find("teams", "Organization")["defaultRoles"]] == [am.READ_ALL]
+    assert AccessSync(om, products(), MEMBERS, dry_run=True).run()["read_all_missing"] is False
