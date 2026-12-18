@@ -75,7 +75,7 @@ class Keycloak:
 
 # OpenMetadata state ---------------------------------------------------------------------------
 ORGANIZATION = "Organization"
-ASSET_TYPES = {"tables": "table", "dashboards": "dashboard", "charts": "chart", "pipelines": "pipeline"}
+ASSET_TYPES = {"tables": "table", "databaseSchemas": "databaseSchema", "dashboards": "dashboard", "charts": "chart", "pipelines": "pipeline"}
 ASSET_BATCH = 100
 
 
@@ -139,6 +139,7 @@ class AccessSync:
         changes = model.plan_access(self.desired, current)
         self.apply(changes, users, teams)
         team_ids = self.ensure_teams_and_roles()
+        self.ensure_table_read()  # after the value roles it names
         catalog_changes = self.apply_catalog(team_ids)
         self.report["assets"] = self.assign_assets(team_ids)
         self.delete_catalog(catalog_changes)
@@ -166,6 +167,7 @@ class AccessSync:
             "glossary_notes": [line(c) for c in glossary_changes if c.action not in model.CATALOG_WRITES],
             "read_all_missing": model.READ_ALL not in organization_roles,
             "glossary_role_missing": model.GLOSSARY_OWNER not in organization_roles,
+            "table_read_missing": model.TABLE_READ not in organization_roles,
         }
 
     # Tags -----------------------------------------------------------------------------------
@@ -201,6 +203,11 @@ class AccessSync:
         self._organization_role(model.READ_ALL, f"{model.MANAGED}: everyone reads all metadata; data values stay with the value roles.",
                                 [{"name": "read-all", "effect": "allow", "operations": ["ViewAll"], "resources": resources}])
 
+    def ensure_table_read(self) -> None:
+        """Everyone reads tables fully; sample rows and profiles stay with the value roles (BR-4.4)."""
+        self._organization_role(model.TABLE_READ, f"{model.MANAGED}: everyone reads tables; data values only with the value roles.",
+                                model.table_read_rules(self.desired.value_grants))
+
     def ensure_glossary_owner_role(self) -> None:
         """Glossary owners edit it and manage its terms: role GLOSSARY_OWNER on Organization (BR-D11.3)."""
         self._organization_role(model.GLOSSARY_OWNER, f"{model.MANAGED}: owners of a glossary edit it and manage its terms.",
@@ -209,7 +216,8 @@ class AccessSync:
     def _organization_role(self, name: str, description: str, rules: list[dict]) -> None:
         """A managed policy and role, a default role of Organization (its other default roles are kept)."""
         def shape(items) -> list:
-            return [(r.get("name"), sorted(r.get("operations") or []), sorted(r.get("resources") or []), r.get("condition")) for r in items]
+            return [(r.get("name"), r.get("effect"), sorted(r.get("operations") or []), sorted(r.get("resources") or []), r.get("condition"))
+                    for r in items]
         policy = self.om.put("/v1/policies", {"name": name, "description": description, "rules": rules})
         if shape(policy.get("rules") or []) != shape(rules):  # type: ignore[union-attr]
             self.om.patch(f"/v1/policies/{policy['id']}", [{"op": "replace", "path": "/rules", "value": rules}])  # type: ignore[index]
@@ -476,6 +484,11 @@ class AccessSync:
 
         fields = "owners,tags,domains,dataProducts"
         for environment in model.ENVIRONMENTS:
+            # A schema is a product's namespace or MV database (BR-5.1). Databases are StarRocks
+            # catalogs shared by every product, so they get no domain or data product.
+            for schema in self.om.list_all("/v1/databaseSchemas", service=f"starrocks_{environment}", fields=fields):
+                parts = schema["fullyQualifiedName"].split(".")
+                handle("databaseSchemas", schema, model.table_target(self.products, environment, parts[1], parts[2]) if len(parts) == 3 else None)
             for table in self.om.list_all("/v1/tables", service=f"starrocks_{environment}", fields=fields):
                 parts = table["fullyQualifiedName"].split(".")
                 target = model.table_target(self.products, environment, parts[1], parts[2]) if len(parts) >= 4 else None

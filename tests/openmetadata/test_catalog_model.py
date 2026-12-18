@@ -210,3 +210,22 @@ def test_glossary_plan_keeps_terms_and_hand_made_glossaries(wanted, existing, ma
             assert not terms.get(change.name) and change.name not in desired
         if change.action == "create":
             assert change.name not in current
+
+
+def test_table_read_denies_values_unless_the_table_matches_a_held_value_role():
+    grants = (am.ValueGrant("orders", "prod", True, False, frozenset()), am.ValueGrant("orders", "uat", True, True, frozenset()))
+    allow, deny = am.table_read_rules(grants)
+    assert allow == {"name": "tables", "effect": "allow", "operations": ["ViewAll"], "resources": ["table"]}
+    assert deny["condition"] == (
+        "!isBotUser() && !("
+        "(matchAllTags('LakehouseEnvironment.prod', 'LakehouseProduct.orders') && !matchAnyTag('LakehouseAssetKind.MaterializedView')"
+        " && hasAnyRole('orders-values-prod-tables')) || "
+        "(matchAllTags('LakehouseEnvironment.uat', 'LakehouseProduct.orders') && hasAnyRole('orders-values-uat')))")
+    assert am.table_read_rules(())[1]["condition"] == "!isBotUser()"
+
+
+@given(product_sets)
+def test_each_value_grant_has_its_own_role(products):
+    """Two grants sharing a role name would merge into one policy (the 2026-12-18 audit bug)."""
+    grants = am.desired_access(products, {}).value_grants
+    assert len({g.name for g in grants}) == len(grants)

@@ -199,3 +199,36 @@ The complete audit history through intent `20261217-openmetadata` is preserved a
 **AI Response**: Trials G-1 (domain delete keeps its glossary and terms; terms inherit owners; two user owners accepted) and G-2 (isOwner() policy: owner EditAll glossary, Create/EditAll/Delete terms; non-owners read only); trial entities removed, Organization roles restored. BR-D11 added. Code: GlossarySpec, desired_glossaries, plan_glossaries (model); ensure_glossary_owner_role, _organization_role, apply_glossaries, dry-run lines (sync); script prints glossary changes. Tests 1309 passed, 7 skipped (incl. a property test). Applied live from branch dp-openmetadata-glossaries: glossaries sales-supply-chain (owner maria-owner) and platform-observability (no owners: no audit owner user in OpenMetadata), role lakehouse-glossary-owner on Organization; dry run quiet. maria-owner: EditAll allow / Delete notAllow on sales-supply-chain; joe-developer read only. Term creation by an owner to be confirmed in the UI. Not committed.
 
 ---
+
+## Post-deployment change: glossaries commit, push, PR
+**Timestamp**: 2026-12-18T17:31:51Z
+**User Input**: "yes, commit, push and open the PR"
+**AI Response**: Commit e7d81b3 on dp-openmetadata-glossaries (.runtime and .env excluded), pushed, PR #29 opened (https://github.com/cdiogo1979/opensource-lakehouse-infra/pull/29). After the merge: fast-forward pull of main in the main checkout and one sync; no restart.
+
+---
+
+## Post-deployment change: schemas in data products
+**Timestamp**: 2026-12-18T17:36:15Z
+**User Input**: "the databases and pipelines seem not to be linked to domains and data products"
+**AI Response**: Checked live: the 36 product pipelines were already in their domains and data products (platform-openmetadata_sync has none by design); databases and schemas had none. Databases are StarRocks catalogs shared by all products: left unassigned. Schemas are per product: the sync now assigns them like tables (domain, data product, owner, tags; MV databases tagged MaterializedView); databaseSchema added to the editor resources. BR-D12. Applied live from branch dp-openmetadata-glossaries (same branch as PR #29, not merged): 8 schemas assigned and added (default and audit 4 each); second run 0 changes; tables and pipelines unchanged. Not committed.
+
+---
+
+## Post-deployment question: schema table lists
+**Timestamp**: 2026-12-18T17:46:37Z
+**User Input**: "in the schema properties pages i see the number pf tables , but they dont show listed ..." / wizard answer "can the viewBasic not be adjusted to show tags, owners, domains, dataProducts, certification" / "build the ViewAll plus deny rule"
+**AI Response**: Cause: GET /v1/tables?databaseSchema=...&fields=tags,owners,domains,dataProducts,certification answered 403; single-table GET without certification works. OpenMetadata 2.1.1 EntityResource lists owners,followers,votes,tags,extension,domains,dataProducts,experts,reviewers as ViewBasic; certification is not (inferred from the jar; a non-admin trial bot was blocked by the session's permission classifier, not created). Rule functions include hasAnyRole and isBotUser; a ViewAll rule matches every view operation. Decision A recorded in the glossary questions file. Next: trial, then build.
+
+---
+
+## Post-deployment change: table read with value deny; value role fix
+**Timestamp**: 2026-12-18T17:52:28Z
+**AI Response**: Trial R-1 (throwaway policy/role on Organization, built from the live value policies): ViewAll on tables for all; sample/profile identical to the baseline for maria-owner, joe-developer, peter-analyst, ingestion-bot on five tables; trial removed. Built lakehouse-table-read (allow ViewAll table; deny ViewSampleData/ViewDataProfile unless bot or matching value role via hasAnyRole) from the product files. First live apply (R-2) opened audit's prod raw table values to peter-analyst (audit analyst) and joe-developer: two grants shared the name audit-values-prod (pre-existing bug, live policy was the MV-only one). Role removed from Organization within about two minutes (both denied again); fixed: one value role per grant kind (-tables, -mvs); regression tests (real product files; fails without the fix). Reapplied: audit-analyst holds audit-values-prod-mvs only; peter-analyst denied audit raw tables, allowed audit prod MVs; maria-owner unchanged; joe-developer now sees audit prod raw-table values as audit.yaml grants (developer prod read), which the bug had withheld. Tests 1314 passed, 7 skipped. Docs, BR-D13, trial results R-1/R-2, CHANGELOG (Changed, Fixed) updated. Not committed.
+
+---
+
+## Interim safeguard until merge
+**Timestamp**: 2026-12-18T17:52:43Z
+**AI Response**: The daily sync from main (old code) would delete audit-values-prod-mvs and give audit analysts audit-values-prod again, which the table-read deny rule treats as unlocking prod raw tables. Removed lakehouse-table-read from Organization's default roles until the branch is merged and synced (schema table lists empty for non-admins meanwhile). The new value roles (-mvs) stay; developers keep audit prod raw-table values as audit.yaml grants until tonight's old-code run restores the old shared role.
+
+---

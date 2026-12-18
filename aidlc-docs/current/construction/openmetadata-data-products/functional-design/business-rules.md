@@ -74,3 +74,13 @@ The DAG task `access` applies BR-D2 to BR-D6 on every run, with the same plan co
 3. Owners edit the glossary and create, edit and delete its terms: policy and role `lakehouse-glossary-owner` (`EditAll` on `glossary`, `Create`, `EditAll`, `Delete` on `glossaryTerm`, both `isOwner()`), a default role of Organization. They cannot delete the glossary. Everyone reads it (`lakehouse-read-all`).
 4. A glossary with the slug that the platform did not make is reported (`glossary <slug>: exists and is not managed (left alone)`) and never changed.
 5. When no product uses the domain any more, the managed glossary is deleted if it has no terms; with terms it is kept and reported (`glossary <slug>: kept, it has <n> terms`). Deleting a domain does not delete its glossary (G-1), so glossaries are handled after the domain steps.
+
+## BR-D12 Schemas (post-deployment, 2026-12-18)
+1. A StarRocks schema that is a product's namespace or MV database (`<service>.<catalog>.<namespace>`, `<service>.default_catalog.<mv database>`) gets the product's domain, data product, owner and tags like its tables (BR-5); MV databases also get `LakehouseAssetKind.MaterializedView`.
+2. Databases (StarRocks catalogs `lakehouse`, `lakehouse_uat`, `default_catalog`) hold every product's schemas, so they get no domain or data product.
+3. Developers edit schemas through `<product>-editor` (resource `databaseSchema` added).
+
+## BR-D13 Table read and value roles (post-deployment, 2026-12-18; glossary-questions.md Q2 = A)
+1. Everyone gets `ViewAll` on tables (role `lakehouse-table-read`), so schema pages list their tables.
+2. The same policy denies `ViewSampleData` and `ViewDataProfile` on tables unless the user is a bot, or the table matches a value role's condition and the user holds that role (`hasAnyRole`). The condition is rebuilt from the product files each run.
+3. One value role per grant kind: `<product>-values-<env>` (tables and MVs), `-tables`, `-mvs`. A shared name had made one policy overwrite the other: audit's prod analysts (MVs only) and developers (tables and MVs) both held the MV-only policy, so developers saw no raw-table values; with the deny rule it would have shown raw tables to analysts (caught by the live check, role removed within minutes, fixed before reapplying).

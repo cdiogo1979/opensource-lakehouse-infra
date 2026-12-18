@@ -22,7 +22,7 @@ EDIT_ROLES = ("owner", "developer")
 # so the owner team owns the assets and the other edit roles edit through ``<product>-editor``.
 OWNER_ROLE = "owner"
 EDITOR_ROLES = tuple(r for r in EDIT_ROLES if r != OWNER_ROLE)
-EDIT_RESOURCES = ("table", "dashboard", "chart", "pipeline")
+EDIT_RESOURCES = ("table", "databaseSchema", "dashboard", "chart", "pipeline")
 PLATFORM_ADMIN_GROUP = "role-platform-admin"
 ENVIRONMENT_CLASSIFICATION = "LakehouseEnvironment"
 # Policy conditions see tags, not domains reliably (``hasDomain()`` lets assets without a domain
@@ -55,6 +55,21 @@ READ_ALL_EXCLUDED = frozenset({
 })
 
 
+# Tables: everyone gets ViewAll (the UI asks for fields such as ``certification`` that 2.1.1 maps
+# to ViewAll), and a deny rule keeps sample rows and profiles to the value roles: deny unless the
+# table matches a value role's condition and the user holds that role. Bots are not denied (the
+# profiler and sampler). The same users see the same values as with the value roles alone.
+TABLE_READ = "lakehouse-table-read"
+
+
+def table_read_rules(grants) -> list[dict]:
+    """The policy of TABLE_READ for the value grants (BR-4.4)."""
+    allowed = " || ".join(f"({value_condition(g)} && hasAnyRole('{g.name}'))" for g in sorted(grants, key=lambda g: g.name))
+    condition = "!isBotUser()" + (f" && !({allowed})" if allowed else "")
+    return [{"name": "tables", "effect": "allow", "operations": ["ViewAll"], "resources": ["table"]},
+            {"name": "values", "effect": "deny", "operations": list(VALUE_OPERATIONS), "resources": ["table"], "condition": condition}]
+
+
 def read_all_resources(resources: list[dict]) -> list[str]:
     """Resource types everyone may ViewAll, from OpenMetadata's ``/v1/policies/resources`` list."""
     return sorted(r["name"] for r in resources
@@ -76,7 +91,12 @@ class Person:
 
 @dataclass(frozen=True)
 class ValueGrant:
-    """Role ``<product>-values-<env>``: data values of one product's assets in one environment."""
+    """Role ``<product>-values-<env>[-tables|-mvs]``: data values of one product's assets in one environment.
+
+    One role per kind of grant: tables and MVs, tables only, or MVs only. They used to share
+    ``<product>-values-<env>``, so the last policy written won for every team holding the role
+    (found 2026-12-18: audit prod analysts and developers both held the MV-only policy).
+    """
 
     product: str
     environment: str
@@ -86,7 +106,8 @@ class ValueGrant:
 
     @property
     def name(self) -> str:
-        return f"{self.product}-values-{self.environment}"
+        kind = "" if self.tables and self.mvs else "-tables" if self.tables else "-mvs"
+        return f"{self.product}-values-{self.environment}{kind}"
 
 
 @dataclass(frozen=True)

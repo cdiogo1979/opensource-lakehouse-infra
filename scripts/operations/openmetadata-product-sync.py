@@ -96,6 +96,8 @@ def main(argv: list[str] | None = None) -> int:
         changes += report.get("glossary_changes", [])
         if report.get("read_all_missing"):
             changes.append("let everyone read all metadata (role lakehouse-read-all on Organization)")
+        if report.get("table_read_missing"):
+            changes.append("let everyone read tables, data values only with the value roles (role lakehouse-table-read on Organization)")
         if report.get("glossary_role_missing"):
             changes.append("let glossary owners manage their terms (role lakehouse-glossary-owner on Organization)")
         print("Would change in OpenMetadata:" if changes else "Nothing to change in OpenMetadata.")

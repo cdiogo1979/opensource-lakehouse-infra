@@ -24,8 +24,8 @@ from lakehouse_openmetadata.om_client import OpenMetadataError
 
 P = am.Person
 KINDS = ("users", "teams", "domains", "dataProducts", "policies", "roles", "classifications", "tags",
-         "tables", "dashboards", "charts", "pipelines", "glossaries", "glossaryTerms")
-ASSET_KINDS = ("tables", "dashboards", "charts", "pipelines")
+         "tables", "databaseSchemas", "databases", "dashboards", "charts", "pipelines", "glossaries", "glossaryTerms")
+ASSET_KINDS = ("tables", "databaseSchemas", "dashboards", "charts", "pipelines")
 REF_TYPES = {"users": "user", "teams": "team", "domains": "domain", "dataProducts": "dataProduct", "roles": "role", "glossaries": "glossary"}
 
 
@@ -77,7 +77,7 @@ class FakeOpenMetadata:
         items = list(self.store[kind].values())
         if kind == "users" and query.get("isBot") == "false":
             items = [u for u in items if not u.get("isBot")]
-        if kind == "tables" and "service" in query:
+        if kind in ("tables", "databaseSchemas", "databases") and "service" in query:
             items = [t for t in items if t["fullyQualifiedName"].startswith(query["service"] + ".")]
         if kind in ("dashboards", "pipelines") and "service" in query:
             items = [t for t in items if t.get("service") == query["service"]]
@@ -219,9 +219,14 @@ def platform(om: FakeOpenMetadata) -> FakeOpenMetadata:
     for env in ("prod", "uat"):
         suffix = "" if env == "prod" else "uat"
         for product in ("default", "audit"):
-            om.asset("tables", f"starrocks_{env}.lakehouse{'' if env == 'prod' else '_uat'}.{product}_lh{suffix}.orders")
+            catalog = f"lakehouse{'' if env == 'prod' else '_uat'}"
+            om.asset("tables", f"starrocks_{env}.{catalog}.{product}_lh{suffix}.orders")
             om.asset("tables", f"starrocks_{env}.default_catalog.{product}_lh{suffix}.mv_orders")
+            om.asset("databaseSchemas", f"starrocks_{env}.{catalog}.{product}_lh{suffix}")
+            om.asset("databaseSchemas", f"starrocks_{env}.default_catalog.{product}_lh{suffix}")
         om.asset("tables", f"starrocks_{env}.lakehouse.someone_else.t1")
+        om.asset("databaseSchemas", f"starrocks_{env}.lakehouse.someone_else")
+        om.asset("databases", f"starrocks_{env}.default_catalog")
     om.asset("pipelines", "default-main-load", service="airflow")
     om.asset("pipelines", "platform-openmetadata_sync", service="airflow")
     return om
@@ -347,9 +352,9 @@ def test_everyone_reads_all_metadata_but_not_data_values():
     assert policy["rules"][0]["operations"] == ["ViewAll"]
     assert policy["rules"][0]["resources"] == ["dashboard", "dataProduct", "domain", "glossary"]
     organization = om.find("teams", "Organization")
-    assert sorted(r["name"] for r in organization["defaultRoles"]) == [am.GLOSSARY_OWNER, am.READ_ALL]
+    assert sorted(r["name"] for r in organization["defaultRoles"]) == [am.GLOSSARY_OWNER, am.READ_ALL, am.TABLE_READ]
     AccessSync(om, products(), MEMBERS).run()
-    assert sorted(r["name"] for r in om.find("teams", "Organization")["defaultRoles"]) == [am.GLOSSARY_OWNER, am.READ_ALL]
+    assert sorted(r["name"] for r in om.find("teams", "Organization")["defaultRoles"]) == [am.GLOSSARY_OWNER, am.READ_ALL, am.TABLE_READ]
     assert AccessSync(om, products(), MEMBERS, dry_run=True).run()["read_all_missing"] is False
 
 
@@ -397,3 +402,47 @@ def test_an_unused_glossary_without_terms_is_deleted_and_a_hand_made_one_is_left
     remaining = [p for p in products() if p.name != "audit"]
     AccessSync(om, remaining, GLOSSARY_MEMBERS).run()
     assert om.find("glossaries", "platform-observability") is None
+
+
+def test_schemas_join_their_products_domain_and_data_product_but_databases_do_not():
+    om = platform(FakeOpenMetadata())
+    AccessSync(om, products(), MEMBERS).run()
+    schemas = {s["fullyQualifiedName"]: s for s in om.store["databaseSchemas"].values()}
+    namespace, mvs = schemas["starrocks_prod.lakehouse.default_lh"], schemas["starrocks_uat.default_catalog.default_lhuat"]
+    assert [d["name"] for d in namespace["domains"]] == ["sales-supply-chain"] and namespace["dataProducts"] == [{"name": "default"}]
+    assert {t["tagFQN"] for t in mvs["tags"]} == {"LakehouseProduct.default", "LakehouseEnvironment.uat", am.MV_TAG}
+    assert [o["name"] for o in namespace["owners"]] == ["default-owner"]
+    assert schemas["starrocks_prod.lakehouse.someone_else"]["domains"] == []
+    assert all(d["domains"] == [] for d in om.store["databases"].values())
+    assert "databaseSchema" in om.find("policies", "default-editor")["rules"][0]["resources"]
+
+
+def test_everyone_reads_tables_but_values_stay_with_the_value_roles():
+    om = platform(FakeOpenMetadata())
+    assert AccessSync(om, products(), MEMBERS, dry_run=True).run()["table_read_missing"] is True
+    AccessSync(om, products(), MEMBERS).run()
+    allow, deny = om.find("policies", am.TABLE_READ)["rules"]
+    assert (allow["effect"], allow["operations"], allow["resources"]) == ("allow", ["ViewAll"], ["table"])
+    assert (deny["effect"], deny["operations"], deny["resources"]) == ("deny", list(am.VALUE_OPERATIONS), ["table"])
+    roles = {r["name"] for r in om.store["roles"].values() if "-values-" in r["name"]}
+    assert roles and all(f"hasAnyRole('{name}')" in deny["condition"] for name in roles)
+    assert deny["condition"].startswith("!isBotUser() && !(")
+    assert AccessSync(om, products(), MEMBERS, dry_run=True).run()["table_read_missing"] is False
+    # One product fewer: its grants leave the condition.
+    AccessSync(om, [p for p in products() if p.name != "audit"], MEMBERS).run()
+    assert "audit-values" not in om.find("policies", am.TABLE_READ)["rules"][1]["condition"]
+
+
+def test_audit_prod_analysts_and_developers_get_different_value_roles():
+    """Analysts read audit's prod MVs only; developers also read the raw tables (product file)."""
+    grants = {g.name: g for g in am.desired_access(products(), MEMBERS).value_grants}
+    assert len(grants) == len(am.desired_access(products(), MEMBERS).value_grants)
+    assert grants["audit-values-prod-mvs"].teams == frozenset({"audit-analyst"})
+    assert not grants["audit-values-prod-mvs"].tables
+    assert "audit-analyst" not in grants["audit-values-prod"].teams
+    om = platform(FakeOpenMetadata())
+    AccessSync(om, products(), MEMBERS).run()
+    analyst = om.find("teams", "audit-analyst")
+    assert [r["name"] for r in analyst["defaultRoles"]] == ["audit-values-prod-mvs"]
+    deny = om.find("policies", am.TABLE_READ)["rules"][1]["condition"]
+    assert "&& !matchAnyTag('LakehouseAssetKind.MaterializedView') && hasAnyRole('audit-values-prod-mvs')" not in deny

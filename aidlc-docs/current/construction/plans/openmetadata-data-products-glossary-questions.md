@@ -12,3 +12,12 @@ D) Keep admin-only and document it.
 X) Other
 
 [Answer]: A (asked through the wizard)
+
+## Question 2 (schema table lists)
+A schema's table list needs `ViewAll` on tables (the UI asks for `certification`, which OpenMetadata 2.1.1 maps to `ViewAll`; it is fixed in server code, not configurable), and `ViewAll` on a table also unlocks sample rows and profiles. How should the platform handle it?
+
+A) Everyone gets `ViewAll` on tables; a deny rule blocks sample rows and profiles unless the user has the table's `<product>-values-<env>` role (or is a bot).
+B) Keep tables as today; the schema table list stays empty for non-admins (known limitation).
+X) Other
+
+[Answer]: X first ("can the viewBasic not be adjusted to show tags, owners, domains, dataProducts, certification": answered that the field-to-right mapping is in OpenMetadata's code, four of the five are already basic, only `certification` is not), then A ("build the ViewAll plus deny rule").
