@@ -22,3 +22,7 @@ No image built; the task runs in the pinned ingestion image. Import check in tha
 
 ## Overall Status
 Ready for the deploy handoff. Until merge, the DAG (main's code) has no `grants` task; the property keeps today's values.
+
+## After deploy (2026-12-18)
+- Defect found on the first DAG run: the DAG keys volumes by host path, and the `grants` task bound `data_products.py` twice, dropping the runner's bind. Build and Test ran the container with separate `-v` flags and missed it. Fixed in #32; the DAG test now checks every task keeps the bind; the rerun in the DAG succeeded (124 objects, 0 changed, 0 failed).
+- Platform finding (not this intent): the StarRocks FE restarts under host load averages of 150-470 (16:37, 17:37, 19:49) with Docker at 15.6 GiB, below the 20 GiB the CHANGELOG asks for with OpenMetadata.
