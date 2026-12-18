@@ -45,6 +45,7 @@ The audit data product reads Airflow's DAG runs, task instances and their earlie
 Every product with a `repo` block gets two Git bundles, `<name>-main` (its `prod_branch`, production) and `<name>-uat` (its `uat_branch`). `default` has `default-main` and `default-uat` from `opensource-lakehouse-sample-dp`. The bundles are cloned into this repository's `.runtime/airflow-dag-bundles` and refresh every five minutes. `start-airflow` generates the list from `data-products/*.yaml` and checks it.
 
 - Only `<product>-main` (environment `prod`) and `<product>-uat` (`uat`) are accepted. Each bundle checks out `dags`, `workflows`, `notebooks`, and `configs`, plus the files at the repository root (Git always includes them), such as `requirements.txt`. Airflow looks for DAG files only in `dags/` (the bundles' `subdir`), so code under `notebooks/` is never imported by the DAG processor.
+- **Platform bundle**: the first bundle is always `platform`, a local bundle of this repository's `infra/airflow/platform_dags/`, mounted read-only into the scheduler and DAG processor. Its DAG IDs start with `platform-`, and no product may be called `platform`. Today it holds `platform-openmetadata_sync`, the [OpenMetadata](openmetadata.md#the-sync) sync, which stays paused unless the module runs. Its tasks start one-off containers of a pinned image through the Docker socket, like the product runs, but get no writer token.
 
 ## Runs and the writer
 

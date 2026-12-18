@@ -15,7 +15,7 @@
 7. [Security](#security) ([full page](docs/security.md))
 8. [All documentation](#all-documentation)
    - [Components in depth](docs/components.md)
-   - Reference: [Data products](docs/reference/data-products.md), [AI-DLC](docs/reference/aidlc.md), [Identity](docs/reference/identity.md), [Polaris](docs/reference/polaris.md), [RustFS](docs/reference/rustfs.md), [JupyterHub](docs/reference/jupyterhub.md), [Airflow](docs/reference/airflow.md), [StarRocks](docs/reference/starrocks.md), [LibreChat data agent](docs/reference/librechat-agent.md), [Jenkins](docs/reference/jenkins.md), [Metabase BI](docs/reference/metabase.md), [Workload Python](docs/reference/workload-python.md), [Streaming checkpoints](docs/reference/streaming-checkpoints.md), [Spark lineage](docs/reference/spark-lineage.md), [Observability](docs/reference/observability.md), [Operations](docs/reference/operations.md), [Scripts](docs/reference/scripts.md), [Vulnerability alerts](docs/reference/vulnerability-alerts.md), [Known limitations](docs/reference/limitations.md)
+   - Reference: [Data products](docs/reference/data-products.md), [AI-DLC](docs/reference/aidlc.md), [Identity](docs/reference/identity.md), [Polaris](docs/reference/polaris.md), [RustFS](docs/reference/rustfs.md), [JupyterHub](docs/reference/jupyterhub.md), [Airflow](docs/reference/airflow.md), [StarRocks](docs/reference/starrocks.md), [LibreChat data agent](docs/reference/librechat-agent.md), [Jenkins](docs/reference/jenkins.md), [Metabase BI](docs/reference/metabase.md), [OpenMetadata catalog](docs/reference/openmetadata.md), [Workload Python](docs/reference/workload-python.md), [Streaming checkpoints](docs/reference/streaming-checkpoints.md), [Spark lineage](docs/reference/spark-lineage.md), [Observability](docs/reference/observability.md), [Operations](docs/reference/operations.md), [Scripts](docs/reference/scripts.md), [Vulnerability alerts](docs/reference/vulnerability-alerts.md), [Known limitations](docs/reference/limitations.md)
    - [Changelog](CHANGELOG.md) and [Platform evolution](docs/evolution.md)
 9. [Known limitations](#known-limitations) ([full list](docs/reference/limitations.md))
 10. [Future work](#future-work) ([details](docs/future-work.md))
@@ -59,6 +59,10 @@ flowchart TB
             MB["Metabase<br/>dashboards, metrics"]
             MBSync["Metabase sync<br/>access and models"]
         end
+        subgraph OMM["OpenMetadata catalog"]
+            OM["OpenMetadata<br/>catalog, lineage, owners"]
+            OMSync["Daily sync DAG<br/>StarRocks, Metabase, Airflow, lineage"]
+        end
     end
 
     subgraph Ident["Identity"]
@@ -95,6 +99,13 @@ flowchart TB
     LC -.->|"single sign-on"| KC
     MB -->|"sign-in"| LDAP
     MBSync -->|"reads groups"| KC
+    Browser --> OM
+    OMSync -->|"tables, profiles, lineage"| SR
+    OMSync -->|"dashboards"| MB
+    OMSync -->|"DAGs and runs"| Sched
+    OMSync -->|"reads groups"| KC
+    OMSync -->|"catalog, access"| OM
+    OM -.->|"single sign-on"| KC
     Hub --> UserSrv
     Sched --> RunCt
     Broker -->|"writer token"| RunCt
@@ -122,11 +133,12 @@ flowchart TB
 ```
 
 Text alternative, by layer:
-- **Access**: people use JupyterHub, Airflow and Jenkins in the browser, and the optional LibreChat and Metabase; SQL and BI clients connect to StarRocks; each data product's Git repository feeds Airflow (its `main` and `uat` bundles) and Jenkins (CI and pull requests).
+- **Access**: people use JupyterHub, Airflow and Jenkins in the browser, and the optional LibreChat, Metabase and OpenMetadata; SQL and BI clients connect to StarRocks; each data product's Git repository feeds Airflow (its `main` and `uat` bundles) and Jenkins (CI and pull requests).
 - **Applications**: JupyterHub starts a server per user, whose Spark session uses the user's own token from the Hub's broker. Airflow's scheduler builds each product's DAGs with the platform DAG factory and starts one Spark container per run, which gets the product writer's token from the writer token broker. StarRocks serves SQL and materialized views. Jenkins has one folder per product.
 - **Optional modules**, started on demand:
   - **LibreChat data agent**: an agent that writes SQL from the products' semantic models (read by its MCP server from each repository's uat and prod branches) and runs it in StarRocks, read only, as the signed-in person. People sign in through Keycloak.
   - **Metabase BI**: Metabase queries StarRocks as each product's read-only BI user, and people sign in with their LDAP password. Its sync keeps groups and permissions in line with the product files and Keycloak groups, and turns the semantic models into metadata and metric cards.
+  - **OpenMetadata catalog**: a searchable catalog of the products' StarRocks tables, Metabase dashboards and Airflow DAGs, with the latest table and column lineage from Spark. A daily platform DAG fills it and keeps domains, teams, owners and who sees data values in line with the product files and Keycloak groups. People sign in through Keycloak.
 - **Identity**: every application signs in through Keycloak, whose users and passwords live in LDAP (StarRocks and Metabase check passwords there directly). A scheduled reconciler reads the Keycloak groups every five minutes and keeps Polaris principals and StarRocks users and roles in line.
 - **Catalog**: Apache Polaris holds the three shared Iceberg catalogs and checks every table access: as the user (Jupyter), as the product's writer (Airflow) or as `srv-starrocks` (StarRocks, which applies each user's own roles). It hands out short-lived, table-scoped storage credentials.
 - **Storage**: RustFS holds three buckets per product with the tables and, under `checkpoints/`, the streaming checkpoints (reached with per-bucket checkpoint keys).
@@ -149,6 +161,7 @@ Each journey page has its own diagram of how that role moves through the platfor
 | Jenkins 2.580 | CI for each data product's repository, one folder per product | <http://127.0.0.1:8090> | jenkins |
 | LibreChat 0.8.9 | Data agent: answers questions with SQL written from the products' semantic models, run in StarRocks as you (read only) | <http://127.0.0.1:3080> | librechat (optional, `start-librechat`) |
 | Metabase 0.65 | Dashboards and questions on the products' StarRocks tables, with the semantic models' metrics and field descriptions; access from the product files | <http://127.0.0.1:3000> | metabase (optional, `start-metabase`) |
+| OpenMetadata 2.1 | Catalog of the products' tables, dashboards and DAGs, with the latest lineage, owners and domains; access from the product files | <http://localhost:8585> | openmetadata (optional, `start-openmetadata`) |
 | AI-DLC | The change workflow, adapted from AWS's AI-DLC workflows v1: every platform change is a planned, approved and recorded intent, and the canonical design stays current | none (in the repository: `.claude/skills/aidlc-workflows`, `aidlc-docs/`) | — |
 
 How they fit together: [Components](docs/components.md).
@@ -164,6 +177,7 @@ cp .env.example .env                    # first time only
 ./scripts/lakehouse.sh start-airflow    # optional: Airflow
 ./scripts/lakehouse.sh start-librechat  # optional: the LibreChat data agent (needs an Anthropic API key)
 ./scripts/lakehouse.sh start-metabase   # optional: Metabase BI
+./scripts/lakehouse.sh start-openmetadata  # optional: OpenMetadata catalog (needs StarRocks and Airflow)
 ```
 
 Then sign in as one of the [bootstrap users](docs/reference/identity.md#bootstrap-users) with the password `ChangeM3!`. Details of both steps: [Platform admin journey](docs/journeys/platform-admin.md#1-start-the-platform).
@@ -220,6 +234,7 @@ It's meant for one machine: see [Security](docs/security.md) for every layer, th
   - [JupyterHub](docs/reference/jupyterhub.md), [Airflow and the DAG factory](docs/reference/airflow.md), [StarRocks](docs/reference/starrocks.md), [Jenkins](docs/reference/jenkins.md)
   - [LibreChat data agent: questions answered from the semantic models, queried as you](docs/reference/librechat-agent.md)
   - [Metabase BI: dashboards on the products' tables, metrics from the semantic models](docs/reference/metabase.md)
+  - [OpenMetadata catalog: tables, dashboards, DAGs and the latest lineage](docs/reference/openmetadata.md)
   - [Workload Python environment](docs/reference/workload-python.md), [Streaming checkpoints](docs/reference/streaming-checkpoints.md), [Spark lineage](docs/reference/spark-lineage.md)
   - [AI-DLC: the change workflow](docs/reference/aidlc.md)
   - [Observability: what the platform records about itself, status lines, investigation](docs/reference/observability.md)
@@ -242,12 +257,13 @@ The most important ones; all of them, with workarounds, are in [Known limitation
 - **Jenkins**: no webhooks (scans every 5 and 30 minutes), and pull request discovery is github.com only and unauthenticated.
 - **LibreChat data agent**: questions, models, SQL and the rows it reads go to the Anthropic API; open it at `127.0.0.1`, not `localhost`; it needs StarRocks and about 1.5 GiB.
 - **Metabase BI**: it queries StarRocks as one service user per product and environment, not as you (each query is tagged with the Metabase user); Metabase's own password sign-in stays on; it needs StarRocks and about 2.2 GiB.
+- **OpenMetadata catalog**: it is refreshed once a day (or on demand), so it lags the platform; lineage shows only each table's latest write; it needs StarRocks, Airflow, about 2.8 GiB at rest plus 1.5 GiB while syncing, and an 8 GB image download.
 - **RustFS console**: the bucket-list page keeps reloading for Keycloak users (upstream bug); open a bucket directly.
 
 ## Future work
 
 Proposals under consideration, each a future AI-DLC intent ([details](docs/future-work.md)):
-- **Governance with OpenMetadata**: a searchable catalog of every product's tables, lineage from Airflow and Spark, ownership, a glossary and classifications, and data quality results, with Keycloak sign-in.
+- **Governance on OpenMetadata**: the catalog module exists; next are a glossary and ontology per product, data quality tests and their results, classifications such as personal data, and OpenMetadata's MCP server for the data agent.
 - **Observability**: today the platform records every StarRocks statement, Polaris catalog call and Iceberg scan or commit, Airflow run and user action, and the lineage of every Spark session, and the audit data product turns them into tables ([Observability](docs/reference/observability.md)). Proposed next: metrics (Prometheus), dashboards and alerts (Grafana), central logs (Loki or OpenSearch), and traces (OpenTelemetry) across the services and Spark runs.
 - **Running on Kubernetes**: autoscaling Spark executors per job, Airflow tasks and Jupyter servers as pods, replicas for the stateless services and StarRocks compute, and managed secrets and TLS.
 - **Platform improvements already identified** (the one list of follow-ups): a per-workflow parallelism limit, more Jupyter memory, long-write credential refresh, a least-privilege reconciler identity, restarting JupyterHub when the product model changes, Metabase Models, a non-root Spark image, a RustFS console fix, and smaller code fixes found by reviews.

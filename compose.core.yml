@@ -69,6 +69,10 @@ services:
         aliases: [keycloak.localhost]
       # The Metabase sync reads users and groups with its service account (compose.metabase.yml).
       metabase-identity: {}
+      # OpenMetadata (compose.openmetadata.yml) signs people in under the canonical issuer host,
+      # and its access sync reads groups with the openmetadata-sync service account.
+      openmetadata-identity:
+        aliases: [keycloak.localhost]
     depends_on:
       keycloak-db:
         condition: service_healthy
@@ -282,6 +286,22 @@ networks:
     name: lakehouse-local_metabase-identity
     driver: bridge
     internal: true
+  # OpenMetadata (compose.openmetadata.yml): Keycloak, the server and the access-sync task.
+  openmetadata-identity:
+    name: lakehouse-local_openmetadata-identity
+    driver: bridge
+    internal: true
+  # OpenMetadata's ingestion: the server, the StarRocks FE, the Airflow API server, Metabase and
+  # the ingestion task containers. Its StarRocks users are host-scoped to this subnet; keep
+  # OPENMETADATA_INGEST_SUBNET a /8, /16 or /24 that overlaps no other Docker network. Defined
+  # here so the FE, Airflow and Metabase definitions never depend on the module file.
+  openmetadata-ingest:
+    name: lakehouse-local_openmetadata-ingest
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${OPENMETADATA_INGEST_SUBNET:-10.250.252.0/24}
   # polaris-db and the StarRocks FE and BE only (the catalog polaris_audit): defined here so
   # polaris-db's definition never depends on which module files a Compose command passes.
   polaris-audit:

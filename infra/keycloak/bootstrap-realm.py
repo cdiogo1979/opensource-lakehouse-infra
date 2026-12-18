@@ -339,6 +339,13 @@ LIBRECHAT_DEFAULT_PORT = 3080
 # their groups to set Metabase memberships, and nothing else.
 METABASE_SYNC_CLIENT_ID = "metabase-sync"
 METABASE_SYNC_ROLES = ("view-users", "query-groups")
+# OpenMetadata (module compose.openmetadata.yml): sign-in for every realm user, and a service
+# account for its access sync that reads users and groups, and nothing else.
+OPENMETADATA_CLIENT_ID = "openmetadata"
+OPENMETADATA_CALLBACK_PATH = "/callback"
+OPENMETADATA_DEFAULT_PORT = 8585
+OPENMETADATA_SYNC_CLIENT_ID = "openmetadata-sync"
+OPENMETADATA_SYNC_ROLES = ("view-users", "query-groups")
 
 
 def _is_starrocks_oauth2_port_change(current: list[str], desired: list[str]) -> bool:
@@ -347,6 +354,10 @@ def _is_starrocks_oauth2_port_change(current: list[str], desired: list[str]) -> 
 
 def _is_librechat_port_change(current: list[str], desired: list[str]) -> bool:
     return _is_loopback_port_change(current, desired, (LIBRECHAT_CALLBACK_PATH,))
+
+
+def _is_openmetadata_port_change(current: list[str], desired: list[str]) -> bool:
+    return _is_loopback_port_change(current, desired, (OPENMETADATA_CALLBACK_PATH,))
 
 
 def starrocks_enabled(env_file: Path = Path(".env")) -> bool:
@@ -366,6 +377,7 @@ PORT_MOVABLE_CLIENTS = {
     "jenkins": _is_jenkins_port_change,
     STARROCKS_OAUTH2_CLIENT_ID: _is_starrocks_oauth2_port_change,
     LIBRECHAT_CLIENT_ID: _is_librechat_port_change,
+    OPENMETADATA_CLIENT_ID: _is_openmetadata_port_change,
 }
 
 
@@ -726,6 +738,29 @@ def starrocks_service_client_configuration(secret: str) -> dict:
     }
 
 
+def openmetadata_client_configuration(secret: str, port: int) -> dict:
+    """Confidential, browser code flow only (trial T-3); the server exchanges the code."""
+    return {
+        "clientId": OPENMETADATA_CLIENT_ID,
+        "enabled": True,
+        "protocol": "openid-connect",
+        "publicClient": False,
+        "bearerOnly": False,
+        "standardFlowEnabled": True,
+        "directAccessGrantsEnabled": False,
+        "serviceAccountsEnabled": False,
+        "clientAuthenticatorType": "client-secret",
+        "secret": secret,
+        "redirectUris": loopback_uris(port, OPENMETADATA_CALLBACK_PATH),
+        "webOrigins": [],
+    }
+
+
+def openmetadata_sync_client_configuration(secret: str) -> dict:
+    """Client-credentials only, like metabase-sync."""
+    return dict(metabase_sync_client_configuration(secret), clientId=OPENMETADATA_SYNC_CLIENT_ID)
+
+
 def metabase_sync_client_configuration(secret: str) -> dict:
     """Client-credentials only: no browser flow, no password grant (C5)."""
     return {
@@ -791,6 +826,10 @@ def main() -> int:
     parser.add_argument("--librechat-secret-file", type=Path, help="Protected LibreChat OIDC client secret; enables the librechat client")
     parser.add_argument("--metabase-sync-secret-file", type=Path,
                         help="Protected client secret of metabase-sync; enables the Metabase sync's service account")
+    parser.add_argument("--openmetadata-secret-file", type=Path,
+                        help="Protected client secret of openmetadata (sign-in); enables the openmetadata client")
+    parser.add_argument("--openmetadata-sync-secret-file", type=Path,
+                        help="Protected client secret of openmetadata-sync; enables the access sync's service account")
     parser.add_argument("--ldap-bind-password-file", type=Path, default=Path(".runtime/credentials/ldap-keycloak-password"))
     parser.add_argument("--base-url", default="http://127.0.0.1:8080")
     args = parser.parse_args()
@@ -817,6 +856,9 @@ def main() -> int:
         librechat_secret = read_secret(args.librechat_secret_file) if args.librechat_secret_file else None
         librechat_port = host_port("LIBRECHAT_HOST_PORT", LIBRECHAT_DEFAULT_PORT)
         metabase_sync_secret = read_secret(args.metabase_sync_secret_file) if args.metabase_sync_secret_file else None
+        openmetadata_secret = read_secret(args.openmetadata_secret_file) if args.openmetadata_secret_file else None
+        openmetadata_sync_secret = read_secret(args.openmetadata_sync_secret_file) if args.openmetadata_sync_secret_file else None
+        openmetadata_port = host_port("OPENMETADATA_HOST_PORT", OPENMETADATA_DEFAULT_PORT)
         ldap_bind_password = read_secret(args.ldap_bind_password_file)
         identities = load_bootstrap_identities()
         api = KeycloakAdmin(args.base_url, os.environ.get("KEYCLOAK_ADMIN_USERNAME", "admin"), password)
@@ -865,6 +907,11 @@ def main() -> int:
         if metabase_sync_secret is not None:
             metabase_sync = ensure_client(api, metabase_sync_client_configuration(metabase_sync_secret))
             grant_service_account_roles(api, metabase_sync, METABASE_SYNC_ROLES)
+        if openmetadata_secret is not None:
+            ensure_client(api, openmetadata_client_configuration(openmetadata_secret, openmetadata_port))
+        if openmetadata_sync_secret is not None:
+            openmetadata_sync = ensure_client(api, openmetadata_sync_client_configuration(openmetadata_sync_secret))
+            grant_service_account_roles(api, openmetadata_sync, OPENMETADATA_SYNC_ROLES)
 
         admin_group = ensure_group(api, REALM_ADMIN_GROUP)
         grant_realm_admin(api, admin_group["id"])
@@ -882,7 +929,8 @@ def main() -> int:
         airflow_state = "airflow-client=configured" if airflow_secret is not None else "airflow-client=not-requested"
         agent_state = ("starrocks-oauth2-client=configured" if starrocks_oauth2_secret is not None else "starrocks-oauth2-client=starrocks-disabled") + "; " + (
             "librechat-client=configured" if librechat_secret is not None else "librechat-client=not-requested") + "; " + (
-            "metabase-sync-client=configured" if metabase_sync_secret is not None else "metabase-sync-client=not-requested")
+            "metabase-sync-client=configured" if metabase_sync_secret is not None else "metabase-sync-client=not-requested") + "; " + (
+            "openmetadata-clients=configured" if openmetadata_secret is not None else "openmetadata-clients=not-requested")
         print(f"Keycloak realm bootstrap verified (operation_id={operation_id}; {callback_state}; {airflow_state}; writer-client={WRITER_CLIENT_ID}; rustfs-client=configured; jenkins-client=configured; starrocks-client=configured; {agent_state}; ldap-federation={ldap_state}; groups={len(groups)}; realm-admin-group={REALM_ADMIN_GROUP}; bootstrap-users-created={created}).")
         return 0
     except (BootstrapError, keycloak_products.KeycloakProductError, data_products.ProductError, ldap_federation.LdapFederationError) as error:

@@ -70,6 +70,10 @@ class Model:
     catalog_readers: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # Metabase's service users, one per product and BI environment (BR-10).
     bi_users: tuple["BiUser", ...] = ()
+    # OpenMetadata's ingestion users (intent 20261217-openmetadata, BR-9) and the single tables a
+    # role reads (role -> (catalog, "namespace.table") pairs), for the lineage reader.
+    openmetadata_users: tuple["BiUser", ...] = ()
+    table_readers: dict[str, tuple[tuple[str, str], ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -108,6 +112,32 @@ def bi_users_of(products: list) -> tuple[BiUser, ...]:
         for env in product.environments
         if env.key in BI_ENVIRONMENTS
     )
+
+
+# OpenMetadata (BR-9): one reader of every product's prod and UAT namespaces and MV databases
+# (metadata, profiles, sample rows), and one reader of the audit product's two gold lineage tables.
+OPENMETADATA_READER_ROLE = "openmetadata_reader"
+OPENMETADATA_LINEAGE_ROLE = "openmetadata_lineage"
+OPENMETADATA_USER = "srv-openmetadata"
+OPENMETADATA_LINEAGE_USER = "srv-openmetadata-lineage"
+OPENMETADATA_ENVIRONMENTS = ("prod", "uat")
+AUDIT_PRODUCT = "audit"
+LINEAGE_GOLD_TABLES = ("lineage_table_latest", "lineage_column_latest")
+
+
+def openmetadata_users_of(products: list) -> tuple[BiUser, ...]:
+    users = [BiUser(OPENMETADATA_USER, "openmetadata", "prod", OPENMETADATA_READER_ROLE, "", "")]
+    if any(product.name == AUDIT_PRODUCT for product in products):
+        users.append(BiUser(OPENMETADATA_LINEAGE_USER, "openmetadata", "prod", OPENMETADATA_LINEAGE_ROLE, "", ""))
+    return tuple(users)
+
+
+def lineage_tables_of(products: list) -> tuple[tuple[str, str], ...]:
+    for product in products:
+        if product.name == AUDIT_PRODUCT:
+            env = next(e for e in product.environments if e.key == "prod")
+            return tuple((env.catalog, f"{env.namespace}.{table}") for table in LINEAGE_GOLD_TABLES)
+    return ()
 
 
 PLATFORM_ADMIN_GROUP = data_products.PLATFORM_ADMIN_GROUP
@@ -151,6 +181,14 @@ def build_model(products: list) -> Model:
     # A BI role reads one environment's namespace and nothing else (no MVs: a connection
     # sees one catalog, and the product's MVs live in the internal catalog).
     scopes += [RoleScope(user.role, user.catalog, user.database, "read", "", "none") for user in bi_users]
+    scopes += [
+        RoleScope(OPENMETADATA_READER_ROLE, env.catalog, env.namespace, "read", env.mv_database, "read")
+        for product in products
+        for env in product.environments
+        if env.key in OPENMETADATA_ENVIRONMENTS
+    ]
+    openmetadata_users = openmetadata_users_of(products)
+    lineage_tables = lineage_tables_of(products)
     default = next((product for product in products if product.protected), None)
     audit_readers = tuple(
         data_products.starrocks_role(product.groups[role])
@@ -170,12 +208,15 @@ def build_model(products: list) -> Model:
     return Model(
         environments=environments_of(default) if default else (),
         group_roles=group_roles,
-        managed_roles=tuple(dict.fromkeys([*group_roles.values(), *(user.role for user in bi_users)])),
+        managed_roles=tuple(dict.fromkeys([*group_roles.values(), *(user.role for user in bi_users),
+                                           *(user.role for user in openmetadata_users)])),
         scopes=tuple(scopes),
         mv_databases=mv_databases,
         audit_readers=audit_readers,
         catalog_readers=catalog_readers,
         bi_users=bi_users,
+        openmetadata_users=openmetadata_users,
+        table_readers={OPENMETADATA_LINEAGE_ROLE: lineage_tables} if lineage_tables else {},
     )
 
 
@@ -190,6 +231,7 @@ ENVIRONMENTS = MODEL.environments
 GROUP_ROLES = MODEL.group_roles
 MANAGED_ROLES = MODEL.managed_roles
 BI_USERS = MODEL.bi_users
+OPENMETADATA_USERS = MODEL.openmetadata_users
 
 
 class StarRocksError(Exception):
@@ -284,6 +326,20 @@ def bi_host_pattern(bi_subnet: str, agent_subnet: str) -> str:
     agent = subnet_host_pattern(agent_subnet, "STARROCKS_AGENT_SUBNET")
     if ipaddress.ip_network(bi_subnet.strip()).overlaps(ipaddress.ip_network(agent_subnet.strip())):
         raise StarRocksError(f"STARROCKS_BI_SUBNET overlaps STARROCKS_AGENT_SUBNET ({pattern} and {agent})")
+    return pattern
+
+
+DEFAULT_OPENMETADATA_SUBNET = "10.250.252.0/24"
+
+
+def openmetadata_host() -> str:
+    """The host pattern of OpenMetadata's ingestion subnet, refused when it overlaps the agent or BI subnet."""
+    subnet = env_setting("OPENMETADATA_INGEST_SUBNET", DEFAULT_OPENMETADATA_SUBNET)
+    pattern = subnet_host_pattern(subnet, "OPENMETADATA_INGEST_SUBNET")
+    for setting, default in (("STARROCKS_AGENT_SUBNET", DEFAULT_AGENT_SUBNET), ("STARROCKS_BI_SUBNET", DEFAULT_BI_SUBNET)):
+        other = env_setting(setting, default)
+        if ipaddress.ip_network(subnet.strip()).overlaps(ipaddress.ip_network(other.strip())):
+            raise StarRocksError(f"OPENMETADATA_INGEST_SUBNET overlaps {setting}")
     return pattern
 
 

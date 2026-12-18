@@ -69,7 +69,8 @@ def load_validator():
 @settings(print_blob=True)
 @given(product_sets)
 def test_p1_generated_bundle_lists_validate_and_round_trip(products):
-    bundles = dp.bundle_config(products)
+    bundles = dp.airflow_bundle_list(products)
+    assert bundles[0] == dp.PLATFORM_BUNDLE and bundles[1:] == dp.bundle_config(products)
     text = json.dumps(bundles, separators=(",", ":"))
     assert json.loads(text) == bundles
     validator = load_validator()
@@ -119,3 +120,13 @@ def test_names_yaml_reads_as_booleans_or_null_still_work(name):
     unquoted = dp.render_template(name).replace(f'name: "{name}"', f"name: {name}")
     with pytest.raises(dp.ProductError, match="quote it"):
         dp.parse_product(yaml.safe_load(unquoted), f"{name}.yaml")
+
+
+def test_platform_bundle_is_required_first_and_exact():
+    validator = load_validator()
+    assert validator.PLATFORM_BUNDLE == dp.PLATFORM_BUNDLE
+    for broken in ([], dp.bundle_config([]), [dict(dp.PLATFORM_BUNDLE, kwargs={"path": "/tmp"})]):
+        with pytest.raises(SystemExit):
+            validator.validate(broken)
+    # Platform DAG IDs never name a product (no writer token is ever derived from them).
+    assert dp.product_for_dag_id("platform-openmetadata_sync") is None

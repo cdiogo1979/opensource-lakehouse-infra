@@ -56,8 +56,10 @@ def test_root_credentials_ports_and_healthcheck_are_unchanged():
 
 
 def test_keycloak_alias_exists_only_on_the_internal_identity_network():
-    # Once per internal identity network: RustFS's, and LibreChat's (compose.librechat.yml).
-    assert COMPOSE.count("keycloak.localhost]") == 2
+    # Once per internal identity network: RustFS's, LibreChat's (compose.librechat.yml) and
+    # OpenMetadata's (compose.openmetadata.yml).
+    assert COMPOSE.count("keycloak.localhost]") == 3
+    assert "      openmetadata-identity:\n        aliases: [keycloak.localhost]" in service("keycloak")
     assert "      librechat-identity:\n        aliases: [keycloak.localhost]" in service("keycloak")
     keycloak = service("keycloak")
     assert "      core: {}\n" in keycloak

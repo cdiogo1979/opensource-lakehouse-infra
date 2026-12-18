@@ -25,12 +25,31 @@ USERNAME = os.environ.get("AIRFLOW_BROKER_VIEWER_USERNAME", "lakehouse-broker")
 PASSWORD_FILE = os.environ.get("AIRFLOW_BROKER_VIEWER_PASSWORD_FILE", "/run/secrets/airflow_broker_viewer_password")
 
 
+@contextlib.contextmanager
+def silenced_descriptors():
+    """Send fds 1 and 2 to /dev/null: Airflow's structured logger keeps the original
+    streams, so a Python-level redirect alone let an error echo the password hash."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    saved = [os.dup(1), os.dup(2)]
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(devnull, 1)
+        os.dup2(devnull, 2)
+        yield
+    finally:
+        os.dup2(saved[0], 1)
+        os.dup2(saved[1], 2)
+        for fd in (*saved, devnull):
+            os.close(fd)
+
+
 def invoke_cli(arguments: list[str]) -> tuple[int, str]:
     original_argv = sys.argv
     captured = io.StringIO()
     sys.argv = ["airflow", *arguments]
     try:
-        with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(io.StringIO()):
+        with silenced_descriptors(), contextlib.redirect_stdout(captured), contextlib.redirect_stderr(io.StringIO()):
             try:
                 airflow_main()
             except SystemExit as error:
@@ -63,8 +82,10 @@ if any(isinstance(row, dict) and row.get("username") == USERNAME for row in rows
     status, _ = invoke_cli(["users", "delete", "--username", USERNAME])
     if status != 0:
         raise SystemExit("Broker Viewer bootstrap failed; could not refresh the existing user.")
+# FAB requires a unique email per user, so each Viewer gets its own.
+LAST_NAME = "Broker" if USERNAME == "lakehouse-broker" else "Viewer"
 status, _ = invoke_cli(["users", "create", "--username", USERNAME, "--password", password, "--firstname", "Lakehouse",
-                        "--lastname", "Broker", "--role", "Viewer", "--email", "lakehouse-broker@localhost"])
+                        "--lastname", LAST_NAME, "--role", "Viewer", "--email", f"{USERNAME}@localhost"])
 if status != 0:
     raise SystemExit("Broker Viewer bootstrap failed; sanitized CLI failure.")
 print(f"Airflow user {USERNAME} (Viewer) is ready for the token broker.")

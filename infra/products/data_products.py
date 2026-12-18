@@ -406,6 +406,21 @@ def bundle_config(products: list[Product]) -> list[dict]:
     return bundles
 
 
+# The platform's own DAGs (intent 20261217-openmetadata): a local bundle, mounted read-only from
+# infra/airflow/platform_dags, always first in Airflow's list. Its DAG IDs start with "platform-",
+# a reserved name, so no product (and no product writer) is ever derived from them.
+PLATFORM_BUNDLE = {
+    "name": "platform",
+    "classpath": "airflow.dag_processing.bundles.local.LocalDagBundle",
+    "kwargs": {"path": "/opt/airflow/platform_dags"},
+}
+
+
+def airflow_bundle_list(products: list[Product]) -> list[dict]:
+    """What Airflow loads: the platform bundle, then the products' Git bundles."""
+    return [dict(PLATFORM_BUNDLE, kwargs=dict(PLATFORM_BUNDLE["kwargs"]))] + bundle_config(products)
+
+
 def product_for_dag_id(dag_id: object) -> tuple[str, str] | None:
     """(product, 'main' | 'uat') from a DAG ID such as default-main-test_environment, else None."""
     if not isinstance(dag_id, str):

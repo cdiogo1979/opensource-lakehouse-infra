@@ -22,6 +22,10 @@ grants always, creation only with --create-bi (start-metabase, which has the pas
 files), password changes only with --rotate-bi <product>. BI users of a removed product
 are dropped; other users on that host are left alone.
 
+OpenMetadata's ingestion users, 'srv-openmetadata' and 'srv-openmetadata-lineage' on the
+OpenMetadata ingestion subnet (intent 20261217-openmetadata, BR-9), follow the same rules:
+grants always, creation only with --create-openmetadata (start-openmetadata).
+
 With --bind-pattern-only it only re-applies the LDAP bind pattern that an FE
 restart resets, so password logins recover even while the user sync is refused.
 """
@@ -401,6 +405,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root-password-file", type=Path, default=sr.CREDENTIALS / "starrocks-root-password")
     parser.add_argument("--bind-pattern-only", action="store_true", help="only re-apply the LDAP bind pattern after an FE restart")
     parser.add_argument("--create-bi", action="store_true", help="create missing Metabase BI users from their password files (start-metabase)")
+    parser.add_argument("--create-openmetadata", action="store_true",
+                        help="create missing OpenMetadata ingestion users from their password files (start-openmetadata)")
     parser.add_argument("--rotate-bi", action="append", default=[], metavar="PRODUCT",
                         help="set the BI users' passwords of PRODUCT from their files again (repeatable)")
     parser.add_argument("--credentials-dir", type=Path, default=sr.CREDENTIALS)
@@ -428,6 +434,8 @@ def main(argv: list[str] | None = None) -> int:
         if unknown:
             raise sr.StarRocksError("--rotate-bi names no product with BI users: " + ", ".join(unknown))
         passwords = bi_passwords(sr.BI_USERS, args.credentials_dir) if (args.create_bi or args.rotate_bi) else {}
+        om_host = sr.openmetadata_host()
+        om_passwords = bi_passwords(sr.OPENMETADATA_USERS, args.credentials_dir) if args.create_openmetadata else {}
     except sr.StarRocksError as error:
         print(f"ERROR: StarRocks user reconcile refused: {error}", file=sys.stderr)
         return 1
@@ -463,6 +471,14 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"would run: {sql}")
             else:
                 runner.execute(sql, operation)
+        om = plan_bi_users(read_starrocks_users(runner, om_host, BI_PLUGINS), sr.OPENMETADATA_USERS, frozenset(om_passwords),
+                           create=args.create_openmetadata)
+        om.drop = []  # only reset removes them (the module may just be stopped)
+        for sql, operation in render_bi_plan(om, om_host, None if args.dry_run else om_passwords):
+            if args.dry_run:
+                print(f"would run: {sql}")
+            else:
+                runner.execute(sql, operation.replace("BI user", "OpenMetadata user"))
     except sr.StarRocksError as error:
         print(f"ERROR: StarRocks user reconcile failed: {error}", file=sys.stderr)
         return 1
@@ -482,7 +498,9 @@ def main(argv: list[str] | None = None) -> int:
         f"Agent logins ({agent_host}): created {[n for n, _ in agents.create]}; "
         f"{len(agents.grant)} grant(s), {len(agents.revoke)} revoke(s); dropped {agents.drop}. "
         f"BI users ({bi_host}): created {[u.name for u in bi.create]}; rotated {[u.name for u in bi.rotate]}; "
-        f"{len(bi.grant)} grant(s), {len(bi.revoke)} revoke(s); dropped {bi.drop}; not created {bi.waiting}."
+        f"{len(bi.grant)} grant(s), {len(bi.revoke)} revoke(s); dropped {bi.drop}; not created {bi.waiting}. "
+        f"OpenMetadata users ({om_host}): created {[u.name for u in om.create]}; {len(om.grant)} grant(s), {len(om.revoke)} revoke(s)"
+        f"{'; not created ' + str(om.waiting) if args.create_openmetadata and om.waiting else ''}."
     )
     return 0
 

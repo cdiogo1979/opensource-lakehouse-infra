@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Fail closed unless the Git Bundle list is the one generated from the data products.
 
-Every product with a `repo` contributes exactly two GitDagBundles, `<name>-main`
-and `<name>-uat`, from one credential-free repository. Inside the Airflow image
+The list starts with the platform's local bundle `platform` (exactly as
+generated). Every product with a `repo` contributes exactly two GitDagBundles,
+`<name>-main` and `<name>-uat`, from one credential-free repository. Inside the Airflow image
 the shape is checked; with --host-paths (scripts/lakehouse.sh) the list must also
 equal the list generated from data-products/*.yaml, and the bundle host root must
 be this repository's .runtime/airflow-dag-bundles.
@@ -17,6 +18,11 @@ from urllib.parse import urlsplit
 
 CLASSPATH = "airflow.providers.git.bundles.git.GitDagBundle"
 NAME = re.compile(r"^(?P<product>[a-z][a-z0-9]{1,19})-(?P<env>main|uat)$")
+PLATFORM_BUNDLE = {
+    "name": "platform",
+    "classpath": "airflow.dag_processing.bundles.local.LocalDagBundle",
+    "kwargs": {"path": "/opt/airflow/platform_dags"},
+}
 FIXED_KWARGS = {"git_conn_id": "lakehouse_git", "refresh_interval": 300, "sparse_dirs": ["dags", "workflows", "notebooks", "configs", "materialized_views"], "subdir": "dags"}
 
 
@@ -28,8 +34,10 @@ def validate(configs: object, expected: list | None = None) -> None:
     """Shape rules for any product set; equality with `expected` when given."""
     if not isinstance(configs, list):
         fail("the Bundle configuration must be a JSON list")
+    if not configs or configs[0] != PLATFORM_BUNDLE:
+        fail("the Bundle list must start with the platform bundle")
     seen: dict[str, dict] = {}
-    for bundle in configs:
+    for bundle in configs[1:]:
         if not isinstance(bundle, dict) or not isinstance(bundle.get("name"), str):
             fail("each Bundle must be an object with a string name")
         name = bundle["name"]
@@ -90,9 +98,9 @@ def main() -> None:
         sys.path.insert(0, str(repository_root / "infra" / "products"))
         import data_products
 
-        expected = data_products.bundle_config(data_products.load_all())
+        expected = data_products.airflow_bundle_list(data_products.load_all())
     validate(configs, expected)
-    print(f"Airflow paths and the {len(configs)} product Bundles are valid.")
+    print(f"Airflow paths, the platform Bundle and the {len(configs) - 1} product Bundles are valid.")
 
 
 if __name__ == "__main__":
