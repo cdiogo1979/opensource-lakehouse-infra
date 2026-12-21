@@ -220,3 +220,13 @@ The complete audit history through intent `20261218-openmetadata-starrocks-grant
 **Context**: CONSTRUCTION - Code Generation (unit 1)
 **User**: cdiogo1979
 **Email**: cdiogo@gmail.com
+
+---
+
+## Code Generation (unit 1): Approval; Functional Design (unit 2 glossary-mcp): Questions
+**Timestamp**: 2026-12-21T19:05:00Z
+**User Input**: "approve and continue"; then wizard answers: Q1 "Left out (Recommended)"; Q2 "Fixed rules (Recommended)"; Q3 "there is no downgrading from gold to silver. These a fixed "layer" classifications. For now we can assume that either a table is certified or not . so if it fails the certification rules it will not be certified until the underlying chnages make the tests pass. In the future other rules will be added for the certification process, but for now lets keep it simple"; Q4 "SQL + row counts (Recommended)"; clarification C1 "New tag Certified (Recommended)".
+**AI Response**: Unit 1 code generation approved (APG-03). Unit 2 plan construction/plans/glossary-mcp-functional-design-plan.md answered (A, A, Other, A; C1 A). Q3 changes GR-8: one certification level, tag Certification.Certified, removed at the next run when the rules fail; Bronze/Silver/Gold are layers only. Updated requirements GR-8, FR-12, setup line, acceptance 1; components C5; component-methods `score`. Read-only check: assetCertificationSettings allowedClassification Certification, P30D; tags Bronze, Silver, Gold (system). Unit 1 changed to add the tag (separate commit); host suite 1310 passed, 7 skipped.
+**Context**: CONSTRUCTION - Code Generation (unit 1) → Functional Design (unit 2)
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com

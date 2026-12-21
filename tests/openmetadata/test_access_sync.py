@@ -50,6 +50,9 @@ class FakeOpenMetadata:
         self.writes: list[tuple[str, str]] = []
         self.relation_setting = {"config_type": "glossaryTermRelationSettings", "config_value": {"relationTypes": copy.deepcopy(BUILT_IN_RELATIONS)}}
         self.entity_types = {"glossaryTerm": {"id": "type-glossaryTerm", "name": "glossaryTerm", "customProperties": []}}
+        self.add("classifications", {"name": "Certification", "description": "Certification.", "mutuallyExclusive": True, "provider": "system"})
+        for level in ("Bronze", "Silver", "Gold"):
+            self.add("tags", {"name": level, "classification": "Certification", "description": f"{level}.", "provider": "system"})
         self.add("teams", {"name": "Organization", "teamType": "Organization"})
         for policy, rule in am.DEFAULT_RULES:
             existing = self.find("policies", policy) or self.add("policies", {"name": policy, "rules": []})
@@ -158,7 +161,8 @@ class FakeOpenMetadata:
             body["domains"] = [self.ref("domains", n, "name") for n in body["domains"]]
         if kind == "roles":
             body["policies"] = [{"name": n} for n in body.get("policies", [])]
-        existing = self.find(kind, body["name"])
+        existing = self.find(kind, body["name"]) if kind != "tags" else next(
+            (t for t in self.store["tags"].values() if (t["name"], t["classification"]) == (body["name"], body["classification"])), None)
         if existing is None:
             return copy.deepcopy(self.add(kind, body))
         body.pop("domains", None) if kind == "dataProducts" else None

@@ -17,3 +17,8 @@
 - `formula` uses OpenMetadata's `string` type: 2.1.1 has no `text` field type (read live, 2026-12-21).
 - Property updates use `PUT /v1/metadata/types/{id}` (add or update, as the grants property). Whether 2.1.1 lets an enum lose a value (a removed product's unused `coreOf` value) is checked live; if refused, the run reports it and the value stays.
 - Classification descriptions are patched when a `PUT` keeps an old one (2.1.1 behaviour seen in earlier intents).
+
+## Change after unit 2 clarification C1 (2026-12-21)
+- `glossary_setup_model.py`: `ClassificationSpec.owned`; OpenMetadata's `Certification` gets the managed tag `Certified` (never created or changed otherwise; missing → conflict).
+- Tests: the fake ships `Certification` with Bronze, Silver, Gold; the fake's tag lookup is by classification and name (as OpenMetadata). Host suite: 1310 passed, 7 skipped.
+- Build and Test checks that OpenMetadata accepts a tag in its system classification; if not, clarification C1 option B (own classification and the certification setting pointed to it).

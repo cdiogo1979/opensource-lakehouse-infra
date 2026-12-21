@@ -26,7 +26,7 @@ The developer's agent that generates the Ossie model from this metadata, model d
 | GR-5 | In one table, no two live columns have the same term. An obsolete column may share a term with its replacement. |
 | GR-6 | A table can be mapped to an `entity` term when one row is one instance of the entity: it has the entity's identifier column(s), unique by profile when a profile exists, and it is not a rollup of another table. |
 | GR-7 | Terms propagate upstream and downstream over column lineage. A propagation is a proposal, never applied without the owner. Propagation stays within the product; for another product's tables it is reported only. |
-| GR-8 | **Coverage** of a table = (mapped + not relevant + obsolete) ÷ all columns. **Meaningful coverage** = mapped ÷ (all − not relevant − obsolete). A table is **certified Silver** when coverage ≥ 90%, GR-5 holds, and, if it is mapped to an entity term, GR-6 holds; **Gold** when, in addition, coverage is 100% and it is mapped to an entity term that passes GR-6 (probe decision 3, clarification C). A certification expires after 30 days in OpenMetadata and is set again by `glossary-certify` (by hand in the proof of concept, probe decision 4). |
+| GR-8 | **Coverage** of a table = (mapped + not relevant + obsolete) ÷ counted columns; Iceberg metadata columns (`_file`, `_pos`) are not counted (unit 2 Q1). **Meaningful coverage** = mapped ÷ (counted − not relevant − obsolete). A table is **certified** (tag `Certification.Certified`, one level only) when coverage ≥ 90%, GR-5 holds, and, if it is mapped to an entity term, GR-6 holds; otherwise it is not certified, and `glossary-certify` removes a certification that no longer holds at its next run. Bronze, Silver and Gold are layers (GR-9), not certification levels; more certification rules may come later (unit 2 functional design Q3 and clarification, 2026-12-21, replacing the Silver/Gold levels of probe decision 3). A certification expires after 30 days in OpenMetadata and is set again by `glossary-certify` (by hand in the proof of concept, probe decision 4). |
 | GR-9 | The owner confirms each table's **layer** (bronze, silver or gold), proposed by the agent from the table's name and lineage; the layer is kept on the table and is independent of certification (probe decision 3, clarification C). |
 
 ## Agent, skills and tools (Q2, C1, Q3, C2)
@@ -70,7 +70,7 @@ In LibreChat the four parts are shown as headed sections (Result, Analysis plan,
 | `plan_copy_to_uat` | A change set copying prod mappings, statuses, descriptions, entity term and layer to the uat table where the same column exists (Q7) |
 | `score`, `work_queue` | GR-8 per table and product, per environment; the ordered queue |
 
-- **Platform setup, once (admin)**: relation types with inverses (GR-1); custom properties on glossary terms (type, aggregation, formula, allowed values); the core marker (GR-2); a classification for column status (`NotRelevant`, `Obsolete`); the layer marker on tables (GR-9). Certification uses OpenMetadata's `Certification` classification as it is.
+- **Platform setup, once (admin)**: the tag `Certification.Certified` (unit 2 clarification); relation types with inverses (GR-1); custom properties on glossary terms (type, aggregation, formula, allowed values); the core marker (GR-2); a classification for column status (`NotRelevant`, `Obsolete`); the layer marker on tables (GR-9). Certification uses OpenMetadata's `Certification` classification as it is.
 
 ## Functional requirements
 
@@ -85,7 +85,7 @@ In LibreChat the four parts are shown as headed sections (Result, Analysis plan,
 - **FR-9 Data values (Q6)**: the agent reads only OpenMetadata's stored profiles and sample rows, and only what the person may see (their value role); without them it says so and decides from metadata and lineage.
 - **FR-10 Environments (Q7)**: the owner maps prod tables; `plan_copy_to_uat` gives the change set that applies the same mappings to uat, where the same columns exist; scores are per environment.
 - **FR-11 Table as a term (GR-6)**: the agent proposes an entity term for a table when GR-6 holds, and says why not when it doesn't.
-- **FR-12 Health and certification (Q8)**: `score` and `work_queue` per table and product; the admin command `glossary-certify` sets or removes `Certification.Silver` or `Certification.Gold` from GR-8, as a platform bot (T-5: owners may not set certification; Application Design: glossary-mcp never writes), by hand in the proof of concept.
+- **FR-12 Health and certification (Q8)**: `score` and `work_queue` per table and product; the admin command `glossary-certify` sets or removes `Certification.Certified` from GR-8 (unit 2 clarification), as a platform bot (T-5: owners may not set certification; Application Design: glossary-mcp never writes), by hand in the proof of concept.
 - **FR-13 Core terms (C4, probe decision 1)**: core terms carry a marker naming their product; the agent refuses to change another product's core term and proposes reuse instead. No OpenMetadata enforcement.
 - **FR-14 Setup**: the platform setup (relation types with inverses, term custom properties, core marker, status classification, layer marker) is applied by the OpenMetadata bootstrap and the access sync, idempotently.
 - **FR-15 Documentation**: a reference page for the owner journey and the tools; the data product owner journey and the components page updated.
@@ -102,7 +102,7 @@ In LibreChat the four parts are shown as headed sections (Result, Analysis plan,
 
 ## Proof of concept acceptance
 
-1. The owner maps the tpch silver tables in prod with the agent and confirms their layers; each reaches at least 90% coverage and is certified (Silver, or Gold where it qualifies) by `glossary-certify`.
+1. The owner maps the tpch silver tables in prod with the agent and confirms their layers; each reaches at least 90% coverage and is certified by `glossary-certify`.
 2. At least one term reaches an upstream table through propagation, at least one column is decided derivative with its evidence, and at least one column with several upstream columns gets a proposal.
 3. Changing one term's description refreshes all its columns' descriptions in prod and, after `plan_copy_to_uat`, in uat.
 4. No write happens without an approved change set, and OpenMetadata's history names the owner.

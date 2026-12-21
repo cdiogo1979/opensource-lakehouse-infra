@@ -28,7 +28,7 @@ Design decisions: `../plans/application-design-plan.md` (Q1 A, Q2 B, Q3 A, Q4 A,
 - **Internal modules**: `server` (tools, OAuth metadata, Host guard), `om_client` (REST as the caller), `catalog` (pure: OpenMetadata JSON to table, column, term and edge objects), `rules` (pure: GR checks), `evidence` (pure: profile comparison, edge classification), `scoring` (pure: coverage, certification eligibility, queue), `changes` (pure: change set build, call generation, digest, verification), `envelope` (results with `unknowns`).
 
 ## C5 certify command (new, admin)
-- **Purpose**: set or remove `Certification.Silver` and `Certification.Gold` from the score (GR-8, FR-12), as a platform bot, since owners may not certify (T-5) and glossary-mcp never writes.
+- **Purpose**: set or remove `Certification.Certified` from the score (one level: unit 2 clarification C1, 2026-12-21) (GR-8, FR-12), as a platform bot, since owners may not certify (T-5) and glossary-mcp never writes.
 - **Responsibilities**: reuses C4's pure `catalog`, `rules` and `scoring` modules; reads as admin; prints what it would change (`--dry-run`) and applies it; reports tables whose certification will expire within 7 days (30-day validity).
 - **Interfaces**: `./scripts/lakehouse.sh glossary-certify <product> [--env prod|uat] [--dry-run]` (runs `scripts/operations/glossary-certify.py`). By hand in the proof of concept; the sync DAG later.
 

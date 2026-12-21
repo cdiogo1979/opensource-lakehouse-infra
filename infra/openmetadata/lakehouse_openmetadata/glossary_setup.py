@@ -1,7 +1,8 @@
 """Glossary setup, I/O part (unit 1 of intent 20261221-openmetadata-glossary-stewardship).
 
 Called by the access sync right after its classifications, as ``lakehouse-sync-bot`` (admin).
-Reads the relation setting, the ``glossaryTerm`` type and the two classifications, plans with
+Reads the relation setting, the ``glossaryTerm`` type and the classifications (with
+OpenMetadata's ``Certification``, which only gets the ``Certified`` tag), plans with
 ``glossary_setup_model`` and writes only what differs: the whole relation list in one request
 (SR-8), one ``PUT /v1/metadata/types/{id}`` per property to add or update (add-or-update), and
 classifications and tags by ``PUT``. Terms are read only when an enum value would be dropped,
@@ -80,7 +81,7 @@ class GlossarySetup:
                         changes = [c for c in changes if (c.kind, c.name) != ("property", spec.name) or c.action != "update"]
                         changes.append(gsm.SetupChange("property", spec.name, "keep", f"OpenMetadata refused removing {', '.join(dropped)}"))
         for spec in self.desired.classifications:
-            if ("classification", spec.name) in writes:
+            if spec.owned and ("classification", spec.name) in writes:
                 classification = self.om.put("/v1/classifications", {"name": spec.name, "description": spec.description, "mutuallyExclusive": True})
                 if (classification.get("description") or "") != spec.description:  # type: ignore[union-attr]  # PUT keeps a description
                     self.om.patch(f"/v1/classifications/{classification['id']}",  # type: ignore[index]

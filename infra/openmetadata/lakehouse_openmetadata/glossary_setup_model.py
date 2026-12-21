@@ -6,7 +6,9 @@ The OpenMetadata objects the glossary rules need (GR-1, GR-2, GR-3, GR-9):
   ``glossaryTermRelationSettings`` next to OpenMetadata's built-in ones;
 - custom properties on ``glossaryTerm`` (E2): ``termType``, ``coreOf`` (values: the product
   names), ``defaultAggregation``, ``formula``, ``allowedValues``;
-- classifications ``LakehouseColumnStatus`` (columns) and ``LakehouseLayer`` (tables) (E3).
+- classifications ``LakehouseColumnStatus`` (columns) and ``LakehouseLayer`` (tables) (E3);
+- the tag ``Certification.Certified`` in OpenMetadata's own ``Certification`` classification, the
+  one certification level (GR-8, unit 2 clarification C1); the classification itself is not ours.
 
 Everything the platform makes carries ``MANAGED`` at the start of its description; nothing else
 is changed or removed (SR-2). An enum value still used by a term stays (SR-4); tags are never
@@ -100,6 +102,7 @@ class ClassificationSpec:
     name: str
     meaning: str
     tags: tuple[tuple[str, str], ...]  # (name, meaning)
+    owned: bool = True  # False: OpenMetadata's classification; only the tags are added
 
     @property
     def description(self) -> str:
@@ -108,6 +111,8 @@ class ClassificationSpec:
 
 COLUMN_STATUS = "LakehouseColumnStatus"
 LAYER = "LakehouseLayer"
+CERTIFICATION = "Certification"
+CERTIFIED_TAG = f"{CERTIFICATION}.Certified"
 CLASSIFICATIONS = (
     ClassificationSpec(COLUMN_STATUS, "a column without a glossary term that is counted as covered (GR-3).", (
         ("NotRelevant", "the column needs no term; its description gives the reason as `Not relevant: <reason>`."),
@@ -118,6 +123,10 @@ CLASSIFICATIONS = (
         ("Silver", "cleaned and conformed data."),
         ("Gold", "data shaped for use: entities, facts and aggregates."),
     )),
+    ClassificationSpec(CERTIFICATION, "OpenMetadata's certification.", (
+        ("Certified", "the table meets the glossary rules: coverage of at least 90%, one live term per column, "
+                      "and its entity term holds (GR-8). Set and removed by glossary-certify."),
+    ), owned=False),
 )
 
 
@@ -245,6 +254,12 @@ def plan_setup(desired: Setup, current: Current, used: dict[tuple[str, str], int
             changes.append(SetupChange("property", spec.name, "keep", f"value {value}: {used[(spec.name, value)]} term(s) use it"))
     for spec in desired.classifications:
         have = current.classifications.get(spec.name)
+        if not spec.owned:
+            if have is None:
+                changes.append(SetupChange("classification", spec.name, "conflict", "missing; OpenMetadata should have it"))
+                continue
+            changes += [SetupChange("tag", f"{spec.name}.{tag}", "create") for tag, _ in spec.tags if tag not in have.tags]
+            continue
         if have is not None and not have.managed:
             changes.append(SetupChange("classification", spec.name, "conflict", "exists and is not managed"))
             continue
@@ -301,7 +316,7 @@ def status_line(current: Current) -> str:
     missing = [c for c in changes if c.action in SETUP_WRITES]
     conflicts = [c for c in changes if c.action == "conflict"]
     if not missing and not conflicts:
-        return "Glossary setup: ok (relation types, term properties, column status and layer tags)"
+        return "Glossary setup: ok (relation types, term properties, column status, layer and certified tags)"
     parts = []
     if missing:
         parts.append(f"{len(missing)} item(s) to create or update at the next access sync")

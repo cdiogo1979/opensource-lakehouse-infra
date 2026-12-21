@@ -26,7 +26,7 @@ Every glossary-mcp tool returns JSON:
 | `plan_refresh_descriptions` | `term`, `environment` (`prod`, `uat`, `both`) | change set: one column description patch per column of the term that differs from the term's description |
 | `plan_copy_to_uat` | `table` or `product` | change set: uat column terms, statuses, descriptions, table entity term and layer, where the same table and column exist in uat; unmatched columns in `unknowns` |
 | `verify_changes` | `change_set` | per item: `applied`, `missing`, `changed since preview`; digest check |
-| `score` | `product`, `environment` | per table: columns, mapped, not relevant, obsolete, unmapped, coverage, meaningful coverage, certification eligibility (`Gold`, `Silver`, none) with reasons, current certification and its expiry; product totals |
+| `score` | `product`, `environment` | per table: columns, mapped, not relevant, obsolete, unmapped, coverage, meaningful coverage, certification eligibility (certified or not) with reasons, current certification and its expiry; product totals |
 | `work_queue` | `product`, `environment`, `limit` | ordered items: table, what is missing, one-step actions (for example "3 columns one accepted propagation away") |
 
 ## C3 OpenMetadata MCP calls produced by `plan_changes`

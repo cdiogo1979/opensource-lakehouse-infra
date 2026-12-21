@@ -11,7 +11,9 @@ from lakehouse_openmetadata.access_model import MANAGED
 BUILT_IN = tuple({"name": n, "description": f"Built-in {n}.", "isSystemDefined": True, "cardinality": "MANY_TO_MANY"}
                  for n in ("relatedTo", "synonym", "antonym", "broader", "narrower", "partOf", "hasPart",
                            "calculatedFrom", "usedToCalculate", "seeAlso"))
-EMPTY = gsm.Current(BUILT_IN)
+# OpenMetadata ships its Certification classification (system, Bronze, Silver, Gold; read live 2026-12-21).
+SHIPPED = {gsm.CERTIFICATION: gsm.CurrentClassification("Certification.", True, frozenset({"Bronze", "Silver", "Gold"}))}
+EMPTY = gsm.Current(BUILT_IN, {}, SHIPPED)
 PRODUCTS = ("audit", "default")
 
 
@@ -29,7 +31,7 @@ def test_fresh_install_creates_everything_then_nothing():
     changes = gsm.plan_setup(desired, EMPTY)
     assert {(c.kind, c.action) for c in changes} == {("relation_type", "create"), ("property", "create"),
                                                        ("classification", "create"), ("tag", "create")}
-    assert len(writes(changes)) == 6 + 5 + 2 + 5
+    assert len(writes(changes)) == 6 + 5 + 2 + 5 + 1
     after = run(desired, EMPTY)
     assert gsm.plan_setup(desired, after) == []
     assert after.relation_types[:10] == BUILT_IN
@@ -37,12 +39,14 @@ def test_fresh_install_creates_everything_then_nothing():
     assert after.properties["termType"].values == gsm.TERM_TYPES
     assert after.properties["formula"].values is None
     assert after.classifications[gsm.LAYER].tags == {"Bronze", "Silver", "Gold"}
+    assert after.classifications[gsm.CERTIFICATION] == gsm.CurrentClassification("Certification.", True,
+                                                                                  frozenset({"Bronze", "Silver", "Gold", "Certified"}))
 
 
 def test_hand_made_objects_of_the_same_name_are_conflicts_and_kept():
     hand = {"name": "identifies", "description": "Mine."}
     current = gsm.Current(BUILT_IN + (hand,), {"formula": gsm.CurrentProperty("string", "Mine.")},
-                          {gsm.LAYER: gsm.CurrentClassification("Mine.", False, frozenset({"Raw"}))})
+                          {**SHIPPED, gsm.LAYER: gsm.CurrentClassification("Mine.", False, frozenset({"Raw"}))})
     desired = gsm.desired_setup(PRODUCTS)
     changes = gsm.plan_setup(desired, current)
     conflicts = {(c.kind, c.name) for c in changes if c.action == "conflict"}
@@ -97,10 +101,16 @@ def test_property_body_and_read_back():
     assert "customPropertyConfig" not in gsm.property_body(gsm.term_properties(())[3], None, "string-id")
 
 
+def test_certification_missing_is_a_conflict_and_never_created():
+    changes = gsm.plan_setup(gsm.desired_setup(PRODUCTS), gsm.Current(BUILT_IN))
+    assert gsm.SetupChange("classification", gsm.CERTIFICATION, "conflict", "missing; OpenMetadata should have it") in changes
+    assert not any(c.name.startswith(gsm.CERTIFICATION) and c.action in gsm.SETUP_WRITES for c in changes)
+
+
 def test_status_line():
-    assert gsm.status_line(EMPTY).startswith("Glossary setup: 18 item(s)")
+    assert gsm.status_line(EMPTY).startswith("Glossary setup: 19 item(s)")
     done = run(gsm.desired_setup(PRODUCTS), EMPTY)
-    assert gsm.status_line(done) == "Glossary setup: ok (relation types, term properties, column status and layer tags)"
+    assert gsm.status_line(done) == "Glossary setup: ok (relation types, term properties, column status, layer and certified tags)"
     hand = gsm.Current(done.relation_types, {**done.properties, "formula": gsm.CurrentProperty("string", "Mine.")}, done.classifications)
     assert gsm.status_line(hand) == "Glossary setup: conflicts: formula"
 
@@ -123,6 +133,8 @@ def current_states(draw):
         properties[name] = draw(st.sampled_from((gsm.CurrentProperty("string", "Mine."),
                                                  gsm.CurrentProperty("enum", f"{MANAGED}: stale.", ("x", "audit")))))
     classifications = dict(base.classifications)
+    if draw(st.booleans()):
+        del classifications[gsm.CERTIFICATION]
     if draw(st.booleans()):
         classifications[gsm.COLUMN_STATUS] = gsm.CurrentClassification(draw(st.sampled_from(("Mine.", f"{MANAGED}: x."))),
                                                                        draw(st.booleans()), frozenset({"Old"}))
@@ -151,10 +163,13 @@ def test_unmanaged_objects_are_never_changed(products, current, used):
     for name, prop in current.properties.items():
         if not prop.managed:
             assert after.properties[name] == prop
+    ours = {f"{spec.name}.{tag}" for spec in gsm.CLASSIFICATIONS if not spec.owned for tag, _ in spec.tags}
     for name, classification in current.classifications.items():
-        if not classification.managed:
-            assert after.classifications[name] == classification
-        assert classification.tags <= after.classifications[name].tags  # tags are never removed
+        new = after.classifications[name]
+        if not classification.managed:  # only our own tags are ever added to someone else's classification
+            assert (new.description, new.mutually_exclusive) == (classification.description, classification.mutually_exclusive)
+            assert {f"{name}.{t}" for t in new.tags - classification.tags} <= ours
+        assert classification.tags <= new.tags  # tags are never removed
 
 
 @given(current_states())

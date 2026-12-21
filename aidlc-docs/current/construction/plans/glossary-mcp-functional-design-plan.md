@@ -1,0 +1,49 @@
+# Functional Design Plan: unit 2 `glossary-mcp`
+
+Unit: `../../inception/application-design/unit-of-work.md` (C4, C5, the compose service). Requirements: GR-3 to GR-9, FR-2 to FR-13, FR-16, NFR-1 to NFR-3, NFR-5. Canonical baseline: `aidlc-docs/knowledge/opensource-lakehouse-infra/functional-design/openmetadata-catalog.md` gets the certification part; the new canonical file `functional-design/glossary-stewardship.md` (execution-plan inventory, CREATE) gets the rest at closure.
+
+## Context read
+- Tools and results: `../../inception/application-design/component-methods.md`; the probes: profiles on a 10% sample (distinct and unique counts approximate), Spark column edges `DIRECT IDENTITY`, view and MV edges without a function (SQL needed), Iceberg `_file` and `_pos` listed as columns, column term and description in one table patch (T-7), certification only as a bot (T-5), typed relations by create then patch (T-3).
+- Unit 1 objects by name: relation types, `termType`, `coreOf`, `defaultAggregation`, `formula`, `allowedValues`, `LakehouseColumnStatus`, `LakehouseLayer`.
+
+## Steps
+- [ ] Domain entities: table, column, term, edge, profile, finding, change set item, score
+- [ ] Business logic per tool (inputs, reads, decisions, result, `unknowns`)
+- [ ] Business rules: GR-3 to GR-9 as checks, same-or-derivative decision, entity check, scoring and eligibility, change set build, verification, uat copy, certification
+- [ ] Error handling: a read the person may not do, missing profiles, stale previews, OpenMetadata down
+- [ ] Testable properties (PBT-01 advisory; PBT-02/03/07/08/09 enforced in code)
+
+## Questions
+
+### Q1 Iceberg metadata columns (`_file`, `_pos`)
+OpenMetadata lists them as columns of every silver table (13 columns on `tpch_orders`, 2 of them metadata). How do they count for coverage (GR-8)?
+A) Left out of coverage altogether, by name, and listed in `notes`
+B) Counted like any column: the owner marks them NotRelevant once
+[Answer]: A (left out of coverage by name, listed in `notes`)
+
+### Q2 Same or derivative from profiles (GR-7, NFR-1)
+When the edge itself does not decide (no Spark identity, no plain rename in the view SQL), how does `compare_profiles` decide?
+A) Fixed rules: `same` when the type family matches, null ratio within 5 points, distinct ratio within 10%, and min and max equal (within the sample); `derivative` when the type family differs or the value range shifts; `undecided` otherwise or without profiles. Tolerances are constants in code
+B) No verdict: the tool returns the evidence only and the agent decides
+[Answer]: A (fixed rules, tolerances as constants)
+
+### Q3 Certification that no longer holds (C5)
+When `glossary-certify` finds a certified table no longer eligible (for example coverage fell below 90%):
+A) Lower or remove it at once (Gold → Silver, Silver → none)
+B) Leave it until it expires (up to 30 days), and report it
+[Answer]: Other: "there is no downgrading from gold to silver. These a fixed "layer" classifications. For now we can assume that either a table is certified or not . so if it fails the certification rules it will not be certified until the underlying chnages make the tests pass. In the future other rules will be added for the certification process, but for now lets keep it simple"
+
+### Q4 Rollup test for an entity table (GR-6)
+How does `check_entity` decide "not a rollup of another table"?
+A) A rollup when an upstream column edge is an aggregation (the view SQL has `GROUP BY` or an aggregate on a mapped column) or when the table's row count is below the upstream's while the identifier is not unique upstream; otherwise not a rollup
+B) Only from the SQL: `GROUP BY` in the defining SQL; tables without SQL (Spark) are not rollups
+[Answer]: A (SQL and row counts)
+
+### Clarification C1 (from Q3): which tag means certified
+Certification is on or off; Bronze, Silver and Gold are layers (`LakehouseLayer`), not levels. A table failing the rules is not certified until it passes again (`glossary-certify` removes it at the next run).
+A) New tag `Certification.Certified` in OpenMetadata's classification, added by unit 1; the setting and 30-day validity stay; if OpenMetadata refuses a tag in its system classification, fall back to B
+B) Own classification `LakehouseCertification.Certified` and `assetCertificationSettings` pointed to it
+C) Reuse `Certification.Gold`
+[Answer]: A (asked through the wizard 2026-12-21)
+
+Consequence: GR-8 and FR-12 updated in `../../inception/requirements/requirements.md`; unit 1 adds the tag (a change to unit 1, separate commit).
