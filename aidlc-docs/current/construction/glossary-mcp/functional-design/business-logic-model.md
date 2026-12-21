@@ -1,0 +1,42 @@
+# Business Logic Model: `glossary-mcp` and `glossary-certify`
+
+## Shape
+- Stateless (Application Design Q3 A): each tool call reads OpenMetadata as the caller, computes with the pure modules and returns an envelope `{"result", "unknowns", "notes"}`. Nothing is kept between calls; change sets travel through the agent.
+- Modules: `server` (MCP tools, OAuth protected-resource document, Host guard, token from the request), `om_client` (REST as the caller), `catalog`, `rules`, `evidence`, `scoring`, `changes` (pure), `envelope`.
+- Code generation step 1 is the token trial: an OpenMetadata MCP OAuth token used on `/api/v1` as the person. If OpenMetadata refuses it, construction stops for a decision (gate).
+
+## Tools
+| Tool | Reads | Logic | Result and unknowns |
+|---|---|---|---|
+| `table_overview(table)` | table, its terms, profile, lineage presence | catalog; BR-1, BR-2, BR-7; coverage BR-19 | columns with state and term, entity term, layer and proposal, coverage; no value access → unknown |
+| `validate_table(table)` | table, terms | BR-2 to BR-5, BR-8 on current terms; BR-6 when an entity term is set | findings, pass/fail per rule |
+| `validate_product(product, environment)` | product tables (tags) | `validate_table` per table | per table and totals |
+| `check_entity(table, entity_term)` | table, terms, profile, sample, upstream lineage, view SQL | BR-6 | verdict, identifier columns, evidence; sample-based uniqueness → note |
+| `compare_profiles(column_a, column_b)` | both profiles | BR-10 | verdict and evidence |
+| `propagation_candidates(table, direction, depth)` | column lineage to depth, the tables reached, their terms, profiles where needed | BR-9 to BR-12 | candidates, multi-source columns, conflicts; other products in notes |
+| `plan_changes(changes)` | targets (versions), the terms named, the caller | BR-8, BR-13 to BR-16, BR-17 | change set or blocking findings |
+| `plan_refresh_descriptions(term, environment)` | the term, tables with columns mapped to it (search by tag) | BR-15 | change set |
+| `plan_copy_to_uat(table or product)` | prod and uat tables | BR-18 | change set; unmatched columns as unknowns |
+| `verify_changes(change_set)` | targets | BR-17 | per item status; digest check |
+| `score(product, environment)` | product tables, terms, profiles for entity tables | BR-19, BR-20, BR-6 | per table and totals, certification and expiry |
+| `work_queue(product, environment, limit)` | as `score`, plus lineage for one-step propagation counts | BR-21 | ordered items |
+
+## glossary-certify
+`./scripts/lakehouse.sh glossary-certify <product> [--env prod|uat] [--dry-run]`: admin token (as `openmetadata-status`), the same `catalog`, `rules`, `scoring` code (imported from `infra/glossary-mcp/`), plan BR-22, print per table (certified now, eligible, action, reason), apply with `PATCH /v1/tables/{id}` (`add`/`replace` or `remove /certification`), list expiries within 7 days.
+
+## Flows
+1. **Map a table** (skill `column-mapping`): `table_overview` → the agent proposes terms (OpenMetadata MCP search) → `plan_changes` → owner approves the preview → the agent runs the items through OpenMetadata's MCP server → `verify_changes`.
+2. **Propagate** (skill `lineage-propagation`): `propagation_candidates` → owner accepts some → `plan_changes` → apply → verify.
+3. **Term work** (skill `glossary-terms`): `plan_changes` with `create_term`/`update_term`/...; a description change brings its refresh items.
+4. **Health** (skill `glossary-health`): `score` → `work_queue`; certification by an admin with `glossary-certify`.
+
+## Error handling
+| Case | Behaviour |
+|---|---|
+| No token or a token OpenMetadata refuses (401) | MCP error 401 with the protected-resource metadata, so LibreChat signs in again |
+| 403 on profile or sample | unknown, the tool continues (BR-23) |
+| 403 on other reads | error result naming the object |
+| Object not found (404) | blocking finding in a plan; error result elsewhere |
+| OpenMetadata down or search backend down | error result "OpenMetadata not reachable" / "search unavailable" (OpenSearch OOM risk) |
+| A target changed after preview | `verify_changes` says `changed since preview`; the agent plans again |
+| Lineage deeper than `depth` or cycles | stop at `depth`; each column visited once |

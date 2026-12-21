@@ -44,7 +44,7 @@ def test_each_module_owns_the_expected_services():
     assert services("compose.jupyter.yml") == {"jupyterhub"}
     assert services("compose.jenkins.yml") == {"jenkins"}
     assert services("compose.starrocks.yml") == {"starrocks-fe", "starrocks-be"}
-    assert services("compose.librechat.yml") == {"librechat", "librechat-mongodb", "semantic-models-mcp", "starrocks-mcp"}
+    assert services("compose.librechat.yml") == {"librechat", "librechat-mongodb", "semantic-models-mcp", "starrocks-mcp", "glossary-mcp"}
 
 
 def test_resource_names_are_unchanged():

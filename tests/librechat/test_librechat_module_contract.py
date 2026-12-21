@@ -21,8 +21,8 @@ LAKEHOUSE = (ROOT / "scripts/lakehouse.sh").read_text(encoding="utf-8")
 # Compose module
 
 
-def test_four_services_all_in_the_librechat_profile():
-    assert set(SERVICES) == {"librechat", "librechat-mongodb", "semantic-models-mcp", "starrocks-mcp"}
+def test_five_services_all_in_the_librechat_profile():
+    assert set(SERVICES) == {"librechat", "librechat-mongodb", "semantic-models-mcp", "starrocks-mcp", "glossary-mcp"}
     assert all(service["profiles"] == ["librechat"] for service in SERVICES.values())
 
 
@@ -30,17 +30,18 @@ def test_images_are_pinned_or_built_here():
     assert SERVICES["librechat-mongodb"]["image"] == "mongo:8.0.20@sha256:098862b1339f031900ca66cf8fef799e616d6324fa41b9a263f2ec899552c1ef"
     built = {name: service["image"] for name, service in SERVICES.items() if "build" in service}
     assert built == {"librechat": "local/lakehouse-librechat:v0.8.9", "semantic-models-mcp": "local/lakehouse-semantic-models-mcp:1.0.0",
-                     "starrocks-mcp": "local/lakehouse-starrocks-mcp:058051b"}
+                     "starrocks-mcp": "local/lakehouse-starrocks-mcp:058051b", "glossary-mcp": "local/lakehouse-glossary-mcp:1.0.0"}
     assert "librechat:v0.8.9@sha256:4a3967a47031c1fdba8302a6a341be7671101e40b617f7934ba25aac69fcea2b" in (ROOT / "infra/librechat/Dockerfile").read_text()
     assert "python:3.12-slim-bookworm@sha256:" in (ROOT / "infra/semantic-models-mcp/Dockerfile").read_text()
+    assert "python:3.12-slim-bookworm@sha256:" in (ROOT / "infra/glossary-mcp/Dockerfile").read_text()
     starrocks = (ROOT / "infra/starrocks-mcp/Dockerfile").read_text()
     assert "python:3.12-slim-bookworm@sha256:" in starrocks and "UPSTREAM_COMMIT=058051be37b06dbe702cd34b86f18120318aa9a2" in starrocks
 
 
-def test_memory_limits_add_up_to_about_one_and_a_half_gib():
+def test_memory_limits_add_up_to_about_one_and_three_quarter_gib():
     limits = {name: re.fullmatch(r"\$\{[A-Z_]+:-(\d+)m\}", service["mem_limit"]).group(1) for name, service in SERVICES.items()}
-    assert limits == {"librechat": "640", "librechat-mongodb": "384", "semantic-models-mcp": "256", "starrocks-mcp": "256"}
-    assert sum(map(int, limits.values())) <= 1536
+    assert limits == {"librechat": "640", "librechat-mongodb": "384", "semantic-models-mcp": "256", "starrocks-mcp": "256", "glossary-mcp": "256"}
+    assert sum(map(int, limits.values())) <= 1792
     assert SERVICES["librechat-mongodb"]["command"][-2:] == ["--wiredTigerCacheSizeGB", "0.25"]
 
 
@@ -56,6 +57,7 @@ def test_networks_keep_each_service_to_what_it_needs():
         "librechat-mongodb": {"librechat"},
         "semantic-models-mcp": {"librechat", "librechat-egress"},
         "starrocks-mcp": {"librechat", "starrocks-agent"},
+        "glossary-mcp": {"librechat", "openmetadata-web"},
     }
     assert COMPOSE["networks"]["librechat"] == {"name": "lakehouse-local_librechat", "driver": "bridge", "internal": True}
     assert COMPOSE["networks"]["librechat-egress"] == {"name": "lakehouse-local_librechat-egress", "driver": "bridge"}

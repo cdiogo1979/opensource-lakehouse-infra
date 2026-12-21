@@ -15,7 +15,7 @@ TIMEOUT_SECONDS="${STARTUP_TIMEOUT_SECONDS:-600}"
 SERVICES=(keycloak-db polaris-db rustfs ldap keycloak polaris)
 STARROCKS_SERVICES=(starrocks-fe starrocks-be)
 AIRFLOW_SERVICES=(airflow-postgres airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-token-broker airflow-log-cleanup)
-LIBRECHAT_SERVICES=(librechat-mongodb semantic-models-mcp starrocks-mcp librechat)
+LIBRECHAT_SERVICES=(librechat-mongodb semantic-models-mcp starrocks-mcp glossary-mcp librechat)
 METABASE_SERVICES=(metabase-db metabase metabase-sync)
 OPENMETADATA_SERVICES=(openmetadata-db openmetadata-search openmetadata)
 OPENMETADATA_DAG=platform-openmetadata_sync
@@ -57,7 +57,7 @@ OPENMETADATA_COMPOSE=("${COMPOSE[@]}" -f compose.openmetadata.yml --profile open
 RECONCILER_COMPOSE=(docker compose -f compose.core.yml --profile scheduled-reconciliation)
 reconciler_exists() { docker inspect lakehouse-local-polaris-group-reconciler-1 >/dev/null 2>&1; }
 
-usage() { echo "Usage: scripts/lakehouse.sh {start|status|stop|start-airflow|airflow-status|stop-airflow|start-librechat|librechat-status|stop-librechat|start-metabase|metabase-status [--sync-now]|stop-metabase|start-openmetadata|openmetadata-status [--sync-now]|stop-openmetadata|reconcile-starrocks [--dry-run]|rotate-checkpoint-keys [--product FILE]|rotate-lineage-keys [--product FILE]|reset [--yes|--dry-run]}" >&2; }
+usage() { echo "Usage: scripts/lakehouse.sh {start|status|stop|start-airflow|airflow-status|stop-airflow|start-librechat|librechat-status|stop-librechat|start-metabase|metabase-status [--sync-now]|stop-metabase|start-openmetadata|openmetadata-status [--sync-now]|stop-openmetadata|glossary-certify PRODUCT [--env prod|uat] [--dry-run]|reconcile-starrocks [--dry-run]|rotate-checkpoint-keys [--product FILE]|rotate-lineage-keys [--product FILE]|reset [--yes|--dry-run]}" >&2; }
 
 # The staged checkpoint keys are bind-mounted into the Hub and the Airflow scheduler; create the
 # folder first so Docker never creates it, and say which buckets still lack a key.
@@ -699,6 +699,13 @@ case "${1:-}" in
       usage; exit 2
     fi
     show_openmetadata_status
+    ;;
+  glossary-certify)
+    # Certify a product's tables from the glossary rules (one level, Certification.Certified),
+    # with a 10-minute admin token; --dry-run prints the plan only.
+    if [[ -z "${2:-}" ]]; then usage; exit 2; fi
+    shift
+    python3 scripts/operations/glossary-certify.py "$@"
     ;;
   stop-openmetadata)
     require_tools

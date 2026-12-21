@@ -230,3 +230,53 @@ The complete audit history through intent `20261218-openmetadata-starrocks-grant
 **Context**: CONSTRUCTION - Code Generation (unit 1) → Functional Design (unit 2)
 **User**: cdiogo1979
 **Email**: cdiogo@gmail.com
+
+---
+
+## Functional Design (unit 2 glossary-mcp): Artifacts
+**Timestamp**: 2026-12-21T19:30:00Z
+**User Input**: (none; continues from the answers above)
+**AI Response**: Wrote construction/glossary-mcp/functional-design/ domain-entities.md, business-rules.md (BR-1 to BR-24, testable properties), business-logic-model.md (tools, glossary-certify, flows, errors). Approval requested.
+**Context**: CONSTRUCTION - Functional Design (unit 2)
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
+
+## Functional Design (unit 2): Approval; Infrastructure Design (unit 2): Answers and Artifacts
+**Timestamp**: 2026-12-21T19:50:00Z
+**User Input**: "approve and continue"; wizard: Q1 "Declare it in both (Recommended)".
+**AI Response**: Unit 2 functional design approved (APG-03). Wrote construction/plans/glossary-mcp-infrastructure-design-plan.md (Q1 A) and construction/glossary-mcp/infrastructure-design/ infrastructure-design.md, deployment-architecture.md. Approval requested.
+**Context**: CONSTRUCTION - Infrastructure Design (unit 2)
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
+
+## Infrastructure Design (unit 2): Approval; Code Generation (unit 2) Part 1: Plan
+**Timestamp**: 2026-12-21T20:05:00Z
+**User Input**: "approve and continue"
+**AI Response**: Unit 2 infrastructure design approved (APG-03). Wrote construction/plans/glossary-mcp-code-generation-plan.md (16 steps; step 1 is the live token trial with a gate and needs one browser sign-in). Approval requested.
+**Context**: CONSTRUCTION - Infrastructure Design (unit 2) → Code Generation Part 1 (unit 2)
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
+
+## Code Generation (unit 2): Plan Approval; Step 1 Token Trial
+**Timestamp**: 2026-12-21T20:30:00Z
+**User Input**: "approve and continue" (plan, including the trial); the user signed in once in the browser.
+**AI Response**: Plan approved (APG-03). Token trial PASS: OpenMetadata MCP OAuth token (OpenMetadata JWT, sub maria-owner, 600 s) accepted on /api/v1 for user, table, profile, sample data and lineage (all 200). MCP tools/list saved as a test fixture. Cleanup: token revoked; two trial OAuth clients deleted from oauth_clients (cascade: 1 refresh token, 1 code); oauth_* tables empty. Gate open; generation continues with step 2.
+**Context**: CONSTRUCTION - Code Generation (unit 2)
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
+
+## Code Generation (unit 2): Generation
+**Timestamp**: 2026-12-21T21:40:00Z
+**User Input**: (continues from the approved plan)
+**AI Response**: Steps 2 to 16 done (construction/glossary-mcp/code/summary.md). Read-only live reads as admin for JSON shapes (table, lineage, profile, sample, term, MV). Tests: tests/glossary_mcp 43 passed (host), 40 passed and 1 skipped in the image; host suite 1354 passed, 6 skipped. Image local/lakehouse-glossary-mcp:1.0.0 built locally (not started). One local commit on om-glossary (not pushed). Approval requested.
+**Context**: CONSTRUCTION - Code Generation (unit 2)
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com

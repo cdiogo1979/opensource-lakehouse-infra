@@ -7,11 +7,11 @@ Unit: `../../inception/application-design/unit-of-work.md` (C4, C5, the compose 
 - Unit 1 objects by name: relation types, `termType`, `coreOf`, `defaultAggregation`, `formula`, `allowedValues`, `LakehouseColumnStatus`, `LakehouseLayer`.
 
 ## Steps
-- [ ] Domain entities: table, column, term, edge, profile, finding, change set item, score
-- [ ] Business logic per tool (inputs, reads, decisions, result, `unknowns`)
-- [ ] Business rules: GR-3 to GR-9 as checks, same-or-derivative decision, entity check, scoring and eligibility, change set build, verification, uat copy, certification
-- [ ] Error handling: a read the person may not do, missing profiles, stale previews, OpenMetadata down
-- [ ] Testable properties (PBT-01 advisory; PBT-02/03/07/08/09 enforced in code)
+- [x] Domain entities: table, column, term, edge, profile, finding, change set item, score
+- [x] Business logic per tool (inputs, reads, decisions, result, `unknowns`)
+- [x] Business rules: GR-3 to GR-9 as checks, same-or-derivative decision, entity check, scoring and eligibility, change set build, verification, uat copy, certification
+- [x] Error handling: a read the person may not do, missing profiles, stale previews, OpenMetadata down
+- [x] Testable properties (PBT-01 advisory; PBT-02/03/07/08/09 enforced in code)
 
 ## Questions
 

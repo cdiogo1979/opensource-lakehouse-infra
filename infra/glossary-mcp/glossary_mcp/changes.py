@@ -1,0 +1,468 @@
+"""Change sets: proposed changes -> the exact OpenMetadata MCP calls, checked before they are offered
+(BR-13 to BR-18; pure, standard library only).
+
+The agent runs the items in order through OpenMetadata's MCP server (``create_entity``,
+``patch_entity``; schemas in tests/glossary_mcp/fixtures/openmetadata-mcp-tools.json) once the
+owner approved the preview, then calls ``verify_changes``. glossary-mcp itself never writes.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import re
+from dataclasses import dataclass, field
+
+from .catalog import NOT_RELEVANT, NOT_RELEVANT_PREFIX, OBSOLETE, LAYER_CLASSIFICATION, LAYERS, Caller, Label, Table, Term, \
+    table_from_json, term_from_json
+from .rules import BLOCK, WARN, Finding, core_finding, table_findings
+
+TERM_TYPES = ("entity", "identifier", "attribute", "code", "measure", "metric", "technical")
+AGGREGATIONS = ("sum", "average", "min", "max", "count", "countDistinct", "none")
+RELATION_TYPES = ("identifies", "identifiedBy", "measureOf", "hasMeasure", "replacedBy", "replaces", "calculatedFrom",
+                  "usedToCalculate", "relatedTo", "synonym", "antonym", "broader", "narrower", "partOf", "hasPart", "seeAlso")
+REQUIRED_RELATION = {"identifier": "identifies", "measure": "measureOf", "metric": "calculatedFrom"}
+EXTENSION_FIELDS = {"term_type": "termType", "core_of": "coreOf", "default_aggregation": "defaultAggregation",
+                    "formula": "formula", "allowed_values": "allowedValues"}
+ENUM_FIELDS = ("termType", "coreOf", "defaultAggregation")
+STATUSES = {"NotRelevant": NOT_RELEVANT, "Obsolete": OBSOLETE}
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _&()'-]*$")  # no dots: a dot splits an FQN
+
+
+@dataclass
+class State:
+    """What the planner reads: raw table and term JSON by FQN, and the caller."""
+
+    tables: dict[str, dict]
+    term_raw: dict[str, dict]
+    caller: Caller
+    terms: dict[str, Term] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.terms = {fqn: term_from_json(raw) for fqn, raw in self.term_raw.items()}
+
+
+# JSON patch (the subset OpenMetadata's patches here use) ---------------------------------------
+def _pointer(path: str) -> list[str]:
+    return [p.replace("~1", "/").replace("~0", "~") for p in path.lstrip("/").split("/")]
+
+
+def apply_ops(document: dict, ops: list[dict]) -> dict:
+    """RFC 6902 ``add``, ``replace`` and ``remove`` on a copy (for planning checks and tests)."""
+    doc = copy.deepcopy(document)
+    for op in ops:
+        *parents, last = _pointer(op["path"])
+        node = doc
+        for part in parents:
+            node = node[int(part)] if isinstance(node, list) else node.setdefault(part, {})
+        if isinstance(node, list):
+            if op["op"] == "remove":
+                node.pop(int(last))
+            elif last == "-":
+                node.append(copy.deepcopy(op["value"]))
+            elif op["op"] == "add":
+                node.insert(int(last), copy.deepcopy(op["value"]))
+            else:
+                node[int(last)] = copy.deepcopy(op["value"])
+        elif op["op"] == "remove":
+            node.pop(last, None)
+        else:
+            node[last] = copy.deepcopy(op["value"])
+    return doc
+
+
+# Summaries compared by verify_changes ----------------------------------------------------------
+def column_summary(table: Table, name: str) -> dict | None:
+    column = table.column(name)
+    if column is None:
+        return None
+    return {"terms": list(column.terms), "status": column.status, "description": column.description}
+
+
+def table_summary(table: Table, columns: list[str], table_level: bool) -> dict:
+    summary: dict = {"columns": {name: column_summary(table, name) for name in columns}}
+    if table_level:
+        summary["entity_terms"] = list(table.entity_terms)
+        summary["layer"] = table.layer
+    return summary
+
+
+def term_summary(raw: dict | None, fields: list[str]) -> dict | None:
+    if raw is None:
+        return None
+    term = term_from_json(raw)
+    values = {"description": term.description, "status": term.status, "relations": sorted(map(list, term.relations)),
+              "displayName": raw.get("displayName"), "synonyms": sorted(raw.get("synonyms") or []),
+              "extension": raw.get("extension") or {}}
+    return {f: values[f] for f in fields}
+
+
+# Planning --------------------------------------------------------------------------------------
+@dataclass
+class _TablePlan:
+    raw: dict
+    columns: dict[str, dict] = field(default_factory=dict)  # name -> {"terms": [...], "status": fqn|None, "description": str|None}
+    entity_terms: list[str] | None = None
+    layer: str | None = None
+    sources: list[int] = field(default_factory=list)
+
+
+def _finding(severity: str, target: str, message: str, rule: str = "change") -> Finding:
+    return Finding(rule, severity, target, (), message)
+
+
+def term_fqn(change: dict) -> str:
+    return f"{change['parent']}.{change['name']}" if change.get("parent") else f"{change['glossary']}.{change['name']}"
+
+
+def _check_create(change: dict, state: State, new_terms: set[str]) -> list[Finding]:
+    """BR-13."""
+    found, target = [], change.get("name") or "?"
+    for key in ("glossary", "name", "description", "term_type"):
+        if not change.get(key):
+            found.append(_finding(BLOCK, target, f"create_term needs {key}", "GR-1"))
+    if found:
+        return found
+    if not NAME.match(change["name"]):
+        found.append(_finding(BLOCK, target, "a term name has letters, digits, spaces, _ & ( ) ' - and no dots", "GR-1"))
+    if change["term_type"] not in TERM_TYPES:
+        found.append(_finding(BLOCK, target, f"term_type is one of {', '.join(TERM_TYPES)}", "GR-1"))
+    fqn = term_fqn(change)
+    if fqn in state.terms:
+        found.append(_finding(BLOCK, fqn, "a term with this name exists; change it with update_term", "GR-1"))
+    if change.get("parent") and change["parent"] not in state.terms and change["parent"] not in new_terms:
+        found.append(_finding(BLOCK, fqn, f"parent {change['parent']} not found", "GR-1"))
+    kinds = {r.get("type") for r in change.get("relations") or []}
+    required = REQUIRED_RELATION.get(change["term_type"])
+    if required and required not in kinds:
+        found.append(_finding(BLOCK, fqn, f"a {change['term_type']} term needs a {required} relation", "GR-1"))
+    if change["term_type"] == "measure" and change.get("default_aggregation") not in AGGREGATIONS:
+        found.append(_finding(BLOCK, fqn, f"a measure needs default_aggregation, one of {', '.join(AGGREGATIONS)}", "GR-1"))
+    if change["term_type"] == "metric" and not change.get("formula"):
+        found.append(_finding(BLOCK, fqn, "a metric needs a formula over term names", "GR-1"))
+    if change["term_type"] == "code" and not change.get("allowed_values"):
+        found.append(_finding(BLOCK, fqn, "a code term needs allowed_values, one `code: meaning` per line", "GR-1"))
+    return found
+
+
+def _relation_value(kind: str, other: Term) -> dict:
+    return {"relationType": kind, "term": {"id": other.id, "type": "glossaryTerm"}}
+
+
+def _relation_ops(fqn: str, relations: list[dict], state: State, current: tuple = ()) -> tuple[list[dict], list[Finding]]:
+    ops, found = [], []
+    for relation in relations:
+        kind, other_fqn = relation.get("type"), relation.get("term")
+        if kind not in RELATION_TYPES:
+            found.append(_finding(BLOCK, fqn, f"relation type {kind} is not one of {', '.join(RELATION_TYPES)}", "GR-1"))
+            continue
+        other = state.terms.get(other_fqn or "")
+        if other is None:
+            found.append(_finding(BLOCK, fqn, f"related term {other_fqn} not found; relate to a term created in this set in a second change set", "GR-1"))
+            continue
+        if (kind, other.fqn) in current:
+            continue
+        ops.append({"op": "add", "path": "/relatedTerms/-", "value": _relation_value(kind, other)})
+    return ops, found
+
+
+def _extension(change: dict, base: dict | None = None) -> dict:
+    extension = dict(base or {})
+    for key, name in EXTENSION_FIELDS.items():
+        if change.get(key) is not None:
+            extension[name] = [change[key]] if name in ENUM_FIELDS else change[key]
+    return extension
+
+
+def plan_changes(changes: list[dict], state: State, refresh_tables: dict[str, dict] | None = None) -> dict:
+    """The change set for ``changes`` (BR-13 to BR-17). ``refresh_tables``: tables to refresh when a term's description changes."""
+    findings: list[Finding] = []
+    unknowns: list[str] = []
+    term_items: list[dict] = []
+    tables: dict[str, _TablePlan] = {}
+    new_terms = {term_fqn(c) for c in changes if c.get("kind") == "create_term" and c.get("glossary") and c.get("name")}
+    new_descriptions: dict[str, str] = {}
+
+    def table_plan(fqn: str, index: int) -> _TablePlan | None:
+        if fqn not in state.tables:
+            findings.append(_finding(BLOCK, fqn, "table not found or not visible to you"))
+            return None
+        plan = tables.setdefault(fqn, _TablePlan(state.tables[fqn]))
+        plan.sources.append(index)
+        return plan
+
+    for index, change in enumerate(changes):
+        kind = change.get("kind")
+        if kind == "create_term":
+            problems = _check_create(change, state, new_terms)
+            findings += problems
+            if problems:
+                continue
+            fqn = term_fqn(change)
+            attributes: dict = {"glossary": {"type": "glossary", "fullyQualifiedName": change["glossary"]}}
+            if change.get("synonyms"):
+                attributes["synonyms"] = list(change["synonyms"])
+            if change.get("parent"):
+                attributes["parent"] = {"type": "glossaryTerm", "fullyQualifiedName": change["parent"]}
+            arguments = {"entityType": "glossaryTerm", "name": change["name"], "description": change["description"],
+                         "attributes": attributes, "extension": _extension(change)}
+            if change.get("display_name"):
+                arguments["displayName"] = change["display_name"]
+            term_items.append({"kind": "create_term", "target": fqn, "target_version": None, "before": None,
+                               "after": {"description": change["description"]},
+                               "tool": "create_entity", "arguments": arguments, "changes": [index]})
+            ops, problems = _relation_ops(fqn, change.get("relations") or [], state)
+            findings += problems
+            if ops:
+                relations = sorted([op["value"]["relationType"], r["term"]] for op, r in zip(ops, change["relations"]))
+                term_items.append({"kind": "relate_terms", "target": fqn, "target_version": None,
+                                   "before": {"relations": []}, "after": {"relations": relations},
+                                   "tool": "patch_entity", "arguments": {"entityType": "glossaryTerm", "fqn": fqn, "patch": json.dumps(ops)},
+                                   "changes": [index]})
+            new_descriptions[fqn] = change["description"]
+        elif kind in ("update_term", "relate_terms", "deprecate_term"):
+            fqn = change.get("term", "")
+            term = state.terms.get(fqn)
+            if term is None:
+                findings.append(_finding(BLOCK, fqn or "?", "term not found or not visible to you", "GR-1"))
+                continue
+            core = core_finding(term, state.caller)
+            if core:
+                findings.append(core)
+                continue
+            raw = state.term_raw.get(fqn, {})
+            ops, fields = [], []
+            if kind == "update_term":
+                if change.get("description") is not None and change["description"] != term.description:
+                    ops.append({"op": "add", "path": "/description", "value": change["description"]})
+                    fields.append("description")
+                    new_descriptions[fqn] = change["description"]
+                if change.get("display_name") is not None:
+                    ops.append({"op": "add", "path": "/displayName", "value": change["display_name"]})
+                    fields.append("displayName")
+                if change.get("synonyms") is not None:
+                    ops.append({"op": "add", "path": "/synonyms", "value": list(change["synonyms"])})
+                    fields.append("synonyms")
+                extension = _extension(change, raw.get("extension"))
+                if extension != (raw.get("extension") or {}):
+                    if change.get("term_type") and change["term_type"] not in TERM_TYPES:
+                        findings.append(_finding(BLOCK, fqn, f"term_type is one of {', '.join(TERM_TYPES)}", "GR-1"))
+                        continue
+                    ops.append({"op": "add", "path": "/extension", "value": extension})
+                    fields.append("extension")
+            else:
+                relations = [{"type": change.get("type"), "term": change.get("other")}] if kind == "relate_terms" else \
+                    [{"type": "replacedBy", "term": t} for t in change.get("replaced_by") or []]
+                if kind == "deprecate_term":
+                    if not relations:
+                        findings.append(_finding(BLOCK, fqn, "deprecate_term needs replaced_by (one or more terms)", "GR-1"))
+                        continue
+                    ops.append({"op": "add", "path": "/entityStatus", "value": "Deprecated"})
+                    fields.append("status")
+                    using = [t for t, raw_table in state.tables.items()
+                             if any(c.term == fqn for c in table_from_json(raw_table).columns)]
+                    if using:
+                        findings.append(_finding(WARN, fqn, f"{len(using)} table(s) still map columns to it; map them to the replacement", "GR-1"))
+                relation_ops, problems = _relation_ops(fqn, relations, state, term.relations)
+                findings += problems
+                if problems:
+                    continue
+                ops += relation_ops
+                fields.append("relations")
+            if not ops:
+                unknowns.append(f"{kind} on {fqn}: nothing to change")
+                continue
+            after_raw = apply_ops(raw, [o for o in ops if o["path"] != "/relatedTerms/-"])
+            after = term_summary(after_raw, fields) or {}
+            if "relations" in fields:
+                added = [[o["value"]["relationType"], next(t.fqn for t in state.terms.values() if t.id == o["value"]["term"]["id"])]
+                         for o in ops if o["path"] == "/relatedTerms/-"]
+                after["relations"] = sorted(map(list, term.relations)) + sorted(added)
+                after["relations"].sort()
+            term_items.append({"kind": kind, "target": fqn, "target_version": term.version, "before": term_summary(raw, fields),
+                               "after": after, "tool": "patch_entity",
+                               "arguments": {"entityType": "glossaryTerm", "fqn": fqn, "patch": json.dumps(ops)}, "changes": [index]})
+        elif kind in ("map_column", "unmap_column", "set_column_status"):
+            plan = table_plan(change.get("table", ""), index)
+            if plan is None:
+                continue
+            table = table_from_json(plan.raw)
+            column = table.column(change.get("column", ""))
+            if column is None:
+                findings.append(_finding(BLOCK, table.fqn, f"column {change.get('column')} not found"))
+                continue
+            current = plan.columns.get(column.name, {}).get("labels", list(column.tags))
+            other = [t for t in current if t.source != "Glossary" and t.fqn not in (NOT_RELEVANT, OBSOLETE)]
+            if kind == "map_column":
+                term_name = change.get("term", "")
+                if term_name not in state.terms and term_name not in new_terms:
+                    findings.append(_finding(BLOCK, table.fqn, f"term {term_name} not found", "GR-3"))
+                    continue
+                description = state.terms[term_name].description if term_name in state.terms else new_descriptions.get(term_name, "")
+                plan.columns[column.name] = {"labels": other + [Label(term_name, "Glossary")], "description": description}
+            elif kind == "unmap_column":
+                plan.columns[column.name] = {"labels": other, "description": None}
+            else:
+                status = STATUSES.get(change.get("status", ""))
+                if status is None:
+                    findings.append(_finding(BLOCK, table.fqn, "status is NotRelevant or Obsolete", "GR-3"))
+                    continue
+                if status == NOT_RELEVANT:
+                    reason = (change.get("reason") or "").strip()
+                    if not reason:
+                        findings.append(_finding(BLOCK, table.fqn, f"a not-relevant column needs a reason ({column.name})", "GR-3"))
+                        continue
+                    plan.columns[column.name] = {"labels": other + [Label(status, "Classification")], "description": f"{NOT_RELEVANT_PREFIX} {reason}"}
+                else:  # obsolete keeps its term and description (GR-5 exception)
+                    keep = [t for t in current if t.source == "Glossary"]
+                    description = plan.columns.get(column.name, {}).get("description", column.description)
+                    plan.columns[column.name] = {"labels": other + keep + [Label(status, "Classification")], "description": description}
+        elif kind in ("set_table_entity", "set_table_layer"):
+            plan = table_plan(change.get("table", ""), index)
+            if plan is None:
+                continue
+            if kind == "set_table_entity":
+                term_name = change.get("term")
+                if term_name and term_name not in state.terms:
+                    findings.append(_finding(BLOCK, plan.raw["fullyQualifiedName"], f"term {term_name} not found", "GR-6"))
+                    continue
+                if term_name and state.terms[term_name].term_type not in (None, "entity"):
+                    findings.append(_finding(BLOCK, plan.raw["fullyQualifiedName"], f"{term_name} is not an entity term", "GR-6"))
+                    continue
+                plan.entity_terms = [term_name] if term_name else []
+            else:
+                layer = change.get("layer")
+                if layer not in LAYERS:
+                    findings.append(_finding(BLOCK, plan.raw["fullyQualifiedName"], f"layer is one of {', '.join(LAYERS)}", "GR-9"))
+                    continue
+                plan.layer = layer
+        else:
+            findings.append(_finding(BLOCK, "?", f"unknown change kind {kind!r}"))
+
+    # Descriptions follow terms (BR-15): refresh columns of terms whose description changes.
+    for fqn, description in new_descriptions.items():
+        for table_fqn, raw in (refresh_tables or {}).items():
+            table = table_from_json(raw)
+            for column in table.columns:
+                if column.term == fqn and column.description != description:
+                    plan = tables.setdefault(table_fqn, _TablePlan(raw))
+                    plan.columns.setdefault(column.name, {"labels": list(column.tags), "description": description})
+
+    table_items = []
+    for fqn, plan in sorted(tables.items()):
+        item, problems = _table_item(fqn, plan, state)
+        findings += problems
+        if item:
+            table_items.append(item)
+    items = term_items + table_items
+    block = [f for f in findings if f.severity == BLOCK]
+    if block:
+        items = []
+    change_set = {"items": items, "findings": [f.json() for f in findings], "blocked": bool(block)}
+    change_set["digest"] = digest(items)
+    return {"change_set": change_set, "unknowns": unknowns}
+
+
+def _table_item(fqn: str, plan: _TablePlan, state: State) -> tuple[dict | None, list[Finding]]:
+    raw = plan.raw
+    table = table_from_json(raw)
+    ops = []
+    for name, wanted in plan.columns.items():
+        column = table.column(name)
+        index = column.index  # type: ignore[union-attr]
+        ops.append({"op": "add", "path": f"/columns/{index}/tags", "value": [label.json() for label in wanted["labels"]]})
+        if wanted["description"] is None:
+            if raw["columns"][index].get("description"):
+                ops.append({"op": "remove", "path": f"/columns/{index}/description"})
+        else:
+            ops.append({"op": "add", "path": f"/columns/{index}/description", "value": wanted["description"]})
+    table_level = plan.entity_terms is not None or plan.layer is not None
+    if table_level:
+        tags = [t for t in table.tags if t.source != "Glossary" and not t.fqn.startswith(LAYER_CLASSIFICATION + ".")]
+        entity = plan.entity_terms if plan.entity_terms is not None else list(table.entity_terms)
+        layer = plan.layer if plan.layer is not None else table.layer
+        tags += [Label(t, "Glossary") for t in entity]
+        if layer:
+            tags.append(Label(f"{LAYER_CLASSIFICATION}.{layer}", "Classification"))
+        ops.append({"op": "add", "path": "/tags", "value": [t.json() for t in tags]})
+    after_table = table_from_json(apply_ops(raw, ops))
+    findings = [f for f in table_findings(after_table, state.terms) if f.severity == BLOCK and f.rule in ("GR-3", "GR-5")]
+    before_findings = {(f.rule, f.columns) for f in table_findings(table, state.terms)}
+    findings = [f for f in findings if (f.rule, f.columns) not in before_findings or set(f.columns) & set(plan.columns)]
+    columns = sorted(plan.columns)
+    before, after = table_summary(table, columns, table_level), table_summary(after_table, columns, table_level)
+    if before == after:
+        return None, findings
+    return ({"kind": "table", "target": fqn, "target_version": table.version, "before": before, "after": after,
+             "tool": "patch_entity", "arguments": {"entityType": "table", "fqn": fqn, "patch": json.dumps(ops)},
+             "changes": sorted(set(plan.sources))}, findings)
+
+
+def digest(items: list[dict]) -> str:
+    return hashlib.sha256(json.dumps(items, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+# Verification ----------------------------------------------------------------------------------
+def observe(item: dict, tables: dict[str, dict], terms: dict[str, dict]) -> dict | None:
+    """The item's summary as OpenMetadata holds it now."""
+    if item["kind"] == "table":
+        raw = tables.get(item["target"])
+        if raw is None:
+            return None
+        before = item["before"] or {}
+        return table_summary(table_from_json(raw), sorted((before.get("columns") or {})), "layer" in before)
+    fields = sorted((item["after"] or {}).keys())
+    return term_summary(terms.get(item["target"]), fields)
+
+
+def verify_changes(change_set: dict, tables: dict[str, dict], terms: dict[str, dict]) -> dict:
+    """BR-17: per item applied, missing (run it again) or changed since preview (plan again)."""
+    items = change_set.get("items") or []
+    if digest(items) != change_set.get("digest"):
+        return {"digest_ok": False, "items": [], "message": "the change set was edited after planning; plan it again"}
+    results = []
+    for number, item in enumerate(items):
+        now = observe(item, tables, terms)
+        if now == item["after"]:
+            status = "applied"
+        elif now == item["before"]:
+            status = "missing"
+        else:
+            status = "changed since preview"
+        results.append({"item": number, "kind": item["kind"], "target": item["target"], "status": status})
+    return {"digest_ok": True, "items": results, "all_applied": all(r["status"] == "applied" for r in results)}
+
+
+# Copy to uat (BR-18) ---------------------------------------------------------------------------
+def uat_fqn(prod_fqn: str) -> str | None:
+    """starrocks_prod.<catalog>.<product>_lh.<table> -> starrocks_uat.<uat catalog>.<product>_lhuat.<table>."""
+    parts = prod_fqn.split(".")
+    if len(parts) != 4 or parts[0] != "starrocks_prod" or not parts[2].endswith("_lh"):
+        return None
+    catalog = "lakehouse_uat" if parts[1] == "lakehouse" else parts[1]
+    return f"starrocks_uat.{catalog}.{parts[2]}uat.{parts[3]}"
+
+
+def copy_to_uat_changes(prod: Table, uat: Table) -> tuple[list[dict], list[str]]:
+    changes, unknowns = [], []
+    for column in prod.columns:
+        if not column.counted or column.state in ("unmapped", "invalid"):
+            continue
+        if uat.column(column.name) is None:
+            unknowns.append(f"{prod.name}.{column.name} has no uat column of that name")
+            continue
+        if column.state == "mapped":
+            changes.append({"kind": "map_column", "table": uat.fqn, "column": column.name, "term": column.term})
+        elif column.state == "not_relevant":
+            changes.append({"kind": "set_column_status", "table": uat.fqn, "column": column.name, "status": "NotRelevant",
+                            "reason": column.description[len(NOT_RELEVANT_PREFIX):].strip() or "as in prod"})
+        else:
+            if column.term:
+                changes.append({"kind": "map_column", "table": uat.fqn, "column": column.name, "term": column.term})
+            changes.append({"kind": "set_column_status", "table": uat.fqn, "column": column.name, "status": "Obsolete"})
+    if prod.entity_terms:
+        changes.append({"kind": "set_table_entity", "table": uat.fqn, "term": prod.entity_terms[0]})
+    if prod.layer:
+        changes.append({"kind": "set_table_layer", "table": uat.fqn, "layer": prod.layer})
+    return changes, unknowns
