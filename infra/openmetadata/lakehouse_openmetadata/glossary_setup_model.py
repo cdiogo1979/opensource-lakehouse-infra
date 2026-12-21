@@ -1,0 +1,310 @@
+"""Glossary setup, pure part (intent 20261221-openmetadata-glossary-stewardship, unit 1, SR-1 to SR-8).
+
+The OpenMetadata objects the glossary rules need (GR-1, GR-2, GR-3, GR-9):
+
+- relation types between glossary terms, each with its inverse (E1), in the system setting
+  ``glossaryTermRelationSettings`` next to OpenMetadata's built-in ones;
+- custom properties on ``glossaryTerm`` (E2): ``termType``, ``coreOf`` (values: the product
+  names), ``defaultAggregation``, ``formula``, ``allowedValues``;
+- classifications ``LakehouseColumnStatus`` (columns) and ``LakehouseLayer`` (tables) (E3).
+
+Everything the platform makes carries ``MANAGED`` at the start of its description; nothing else
+is changed or removed (SR-2). An enum value still used by a term stays (SR-4); tags are never
+removed. Nothing here does I/O; ``glossary_setup.py`` reads and writes OpenMetadata.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+
+from .access_model import MANAGED
+
+RELATION_SETTING = "glossaryTermRelationSettings"
+IRI_BASE = "https://lakehouse.local/ontology/"
+TERM_TYPE = "glossaryTerm"
+
+
+# E1 Relation types ----------------------------------------------------------------------------
+@dataclass(frozen=True)
+class RelationType:
+    name: str
+    display: str
+    meaning: str
+    inverse: str
+    cardinality: str
+    functional: bool
+    color: str
+
+    def setting(self) -> dict:
+        """The entry as OpenMetadata 2.1.1 stores it in ``relationTypes``."""
+        return {
+            "name": self.name, "displayName": self.display, "description": f"{MANAGED}: {self.meaning}",
+            "inverseRelation": self.inverse, "rdfPredicate": IRI_BASE + self.name, "domain": [], "range": [],
+            "cardinality": self.cardinality, "isSymmetric": False, "isTransitive": False,
+            "isFunctional": self.functional, "isInverseFunctional": False, "isReflexive": False,
+            "isIrreflexive": True, "isAsymmetric": True, "isCrossGlossaryAllowed": True,
+            "category": "associative", "isSystemDefined": False, "color": self.color,
+        }
+
+
+RELATION_TYPES = (
+    RelationType("identifies", "Identifies", "this identifier term identifies an entity term (GR-1).",
+                 "identifiedBy", "MANY_TO_ONE", True, "#027a48"),
+    RelationType("identifiedBy", "Identified By", "this entity term is identified by an identifier term (GR-1).",
+                 "identifies", "ONE_TO_MANY", False, "#027a48"),
+    RelationType("measureOf", "Measure Of", "this measure or metric term belongs to an entity term, its home entity (GR-1).",
+                 "hasMeasure", "MANY_TO_ONE", True, "#b54708"),
+    RelationType("hasMeasure", "Has Measure", "this entity term is the home entity of a measure or metric term (GR-1).",
+                 "measureOf", "ONE_TO_MANY", False, "#b54708"),
+    RelationType("replacedBy", "Replaced By", "this deprecated term is replaced by another term; a split has several (GR-1).",
+                 "replaces", "MANY_TO_MANY", False, "#c01048"),
+    RelationType("replaces", "Replaces", "this term replaces a deprecated term (GR-1).",
+                 "replacedBy", "MANY_TO_MANY", False, "#c01048"),
+)
+
+
+# E2 Custom properties on glossaryTerm ----------------------------------------------------------
+TERM_TYPES = ("entity", "identifier", "attribute", "code", "measure", "metric", "technical")
+AGGREGATIONS = ("sum", "average", "min", "max", "count", "countDistinct", "none")
+
+
+@dataclass(frozen=True)
+class PropertySpec:
+    name: str
+    display: str
+    meaning: str
+    type_name: str                       # an OpenMetadata field type: enum, string, markdown
+    values: tuple[str, ...] | None = None  # enum only
+
+    @property
+    def description(self) -> str:
+        return f"{MANAGED}: {self.meaning}"
+
+
+def term_properties(product_names) -> tuple[PropertySpec, ...]:
+    return (
+        PropertySpec("termType", "Term type", "the kind of term (GR-1): entity, identifier, attribute, code, measure, metric or technical.",
+                     "enum", TERM_TYPES),
+        PropertySpec("coreOf", "Core of product", "the product whose core term this is (GR-2). A label: change the term only when that product's owner asks.",
+                     "enum", tuple(sorted(set(product_names)))),
+        PropertySpec("defaultAggregation", "Default aggregation", "how a measure term adds up (GR-1); none: it must not be added up (balances, rates).",
+                     "enum", AGGREGATIONS),
+        PropertySpec("formula", "Formula", "a metric term's formula over term names (GR-1).", "string"),
+        PropertySpec("allowedValues", "Allowed values", "a code term's values, one `code: meaning` per line (GR-1).", "markdown"),
+    )
+
+
+# E3 Classifications ----------------------------------------------------------------------------
+@dataclass(frozen=True)
+class ClassificationSpec:
+    name: str
+    meaning: str
+    tags: tuple[tuple[str, str], ...]  # (name, meaning)
+
+    @property
+    def description(self) -> str:
+        return f"{MANAGED}: {self.meaning}"
+
+
+COLUMN_STATUS = "LakehouseColumnStatus"
+LAYER = "LakehouseLayer"
+CLASSIFICATIONS = (
+    ClassificationSpec(COLUMN_STATUS, "a column without a glossary term that is counted as covered (GR-3).", (
+        ("NotRelevant", "the column needs no term; its description gives the reason as `Not relevant: <reason>`."),
+        ("Obsolete", "the column is kept for compatibility; it may share a term with its replacement (GR-5)."),
+    )),
+    ClassificationSpec(LAYER, "the table's layer, confirmed by the product owner (GR-9); independent of certification.", (
+        ("Bronze", "raw data as it arrives."),
+        ("Silver", "cleaned and conformed data."),
+        ("Gold", "data shaped for use: entities, facts and aggregates."),
+    )),
+)
+
+
+@dataclass(frozen=True)
+class Setup:
+    relation_types: tuple[RelationType, ...]
+    properties: tuple[PropertySpec, ...]
+    classifications: tuple[ClassificationSpec, ...]
+
+
+def desired_setup(product_names) -> Setup:
+    return Setup(RELATION_TYPES, term_properties(product_names), CLASSIFICATIONS)
+
+
+# Current state, as read from OpenMetadata --------------------------------------------------------
+@dataclass(frozen=True)
+class CurrentProperty:
+    type_name: str
+    description: str
+    values: tuple[str, ...] | None = None
+
+    @property
+    def managed(self) -> bool:
+        return self.description.startswith(MANAGED)
+
+
+@dataclass(frozen=True)
+class CurrentClassification:
+    description: str
+    mutually_exclusive: bool
+    tags: frozenset[str] = frozenset()
+
+    @property
+    def managed(self) -> bool:
+        return self.description.startswith(MANAGED)
+
+
+@dataclass(frozen=True)
+class Current:
+    relation_types: tuple[dict, ...]  # the setting's ``relationTypes`` as read, in order
+    properties: dict[str, CurrentProperty] = field(default_factory=dict)
+    classifications: dict[str, CurrentClassification] = field(default_factory=dict)
+
+
+def _managed(entry: dict) -> bool:
+    return not entry.get("isSystemDefined") and (entry.get("description") or "").startswith(MANAGED)
+
+
+def property_from_type(entry: dict) -> CurrentProperty:
+    """A ``customProperties`` entry of ``/v1/metadata/types/name/glossaryTerm`` as the model reads it."""
+    config = (entry.get("customPropertyConfig") or {}).get("config")
+    values = tuple(config.get("values") or ()) if isinstance(config, dict) and "values" in config else None
+    return CurrentProperty((entry.get("propertyType") or {}).get("name", ""), entry.get("description") or "", values)
+
+
+def property_body(spec: PropertySpec, values: tuple[str, ...] | None, type_id: str) -> dict:
+    """The body of ``PUT /v1/metadata/types/{id}`` (add or update one property)."""
+    body: dict[str, object] = {"name": spec.name, "displayName": spec.display, "description": spec.description,
+                               "propertyType": {"id": type_id, "type": "type"}}
+    if spec.type_name == "enum":
+        body["customPropertyConfig"] = {"config": {"values": list(values or ()), "multiSelect": False}}
+    return body
+
+
+# Plan --------------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class SetupChange:
+    kind: str    # relation_type, property, classification, tag
+    name: str
+    action: str  # create, update, keep, conflict
+    detail: str = ""
+
+
+SETUP_WRITES = ("create", "update")
+
+
+def merge_relation_types(current: tuple[dict, ...], desired: tuple[RelationType, ...]) -> list[dict]:
+    """The setting's new list: every entry as read, managed ones replaced, missing managed ones added (SR-2, SR-8)."""
+    wanted = {t.name: t.setting() for t in desired}
+    merged = [wanted[e["name"]] if e.get("name") in wanted and _managed(e) else e for e in current]
+    present = {e.get("name") for e in current}
+    return merged + [wanted[t.name] for t in desired if t.name not in present]
+
+
+def target_values(spec: PropertySpec, have: CurrentProperty | None, used: dict[tuple[str, str], int]) -> tuple[str, ...] | None:
+    """Enum values after the run: the desired ones, then values no longer wanted but still used (SR-4, SR-5)."""
+    if spec.type_name != "enum":
+        return None
+    wanted = tuple(spec.values or ())
+    kept = tuple(v for v in (have.values or ()) if v not in wanted and used.get((spec.name, v), 0)) if have else ()
+    return wanted + kept
+
+
+def plan_setup(desired: Setup, current: Current, used: dict[tuple[str, str], int] | None = None) -> list[SetupChange]:
+    """What a run changes. ``used`` counts terms per (property, value); values missing from it count as unused."""
+    used = used or {}
+    changes: list[SetupChange] = []
+    by_name = {e.get("name"): e for e in current.relation_types}
+    for relation in desired.relation_types:
+        have = by_name.get(relation.name)
+        if have is None:
+            changes.append(SetupChange("relation_type", relation.name, "create"))
+        elif not _managed(have):
+            changes.append(SetupChange("relation_type", relation.name, "conflict", "exists and is not managed"))
+        elif have != relation.setting():
+            changes.append(SetupChange("relation_type", relation.name, "update"))
+    for spec in desired.properties:
+        have = current.properties.get(spec.name)
+        if have is None:
+            changes.append(SetupChange("property", spec.name, "create"))
+            continue
+        if not have.managed:
+            changes.append(SetupChange("property", spec.name, "conflict", "exists and is not managed"))
+            continue
+        if have.type_name != spec.type_name:
+            changes.append(SetupChange("property", spec.name, "conflict", f"type {have.type_name}, wanted {spec.type_name}"))
+            continue
+        values = target_values(spec, have, used)
+        if have.description != spec.description or (values is not None and values != have.values):
+            added = [v for v in values or () if v not in (have.values or ())]
+            removed = [v for v in have.values or () if v not in (values or ())]
+            detail = "; ".join(part for part in (added and f"add {', '.join(added)}", removed and f"remove {', '.join(removed)}") if part)
+            changes.append(SetupChange("property", spec.name, "update", detail))
+        for value in (values or ())[len(spec.values or ()):]:
+            changes.append(SetupChange("property", spec.name, "keep", f"value {value}: {used[(spec.name, value)]} term(s) use it"))
+    for spec in desired.classifications:
+        have = current.classifications.get(spec.name)
+        if have is not None and not have.managed:
+            changes.append(SetupChange("classification", spec.name, "conflict", "exists and is not managed"))
+            continue
+        if have is None:
+            changes.append(SetupChange("classification", spec.name, "create"))
+        elif not have.mutually_exclusive or have.description != spec.description:
+            changes.append(SetupChange("classification", spec.name, "update"))
+        for tag, _ in spec.tags:
+            if have is None or tag not in have.tags:
+                changes.append(SetupChange("tag", f"{spec.name}.{tag}", "create"))
+    return changes
+
+
+def removed_values(desired: Setup, current: Current) -> list[tuple[str, str]]:
+    """(property, value) pairs a run would drop if no term used them: only then must the terms be counted."""
+    pairs = []
+    for spec in desired.properties:
+        have = current.properties.get(spec.name)
+        if spec.type_name == "enum" and have is not None and have.managed and have.type_name == "enum":
+            pairs += [(spec.name, v) for v in have.values or () if v not in (spec.values or ())]
+    return pairs
+
+
+def apply_setup(current: Current, changes: list[SetupChange], desired: Setup, used: dict[tuple[str, str], int] | None = None) -> Current:
+    """The state OpenMetadata holds after the writes of ``changes`` (the model of ``glossary_setup.apply``)."""
+    used = used or {}
+    writes = {(c.kind, c.name) for c in changes if c.action in SETUP_WRITES}
+    relation_types = tuple(merge_relation_types(current.relation_types, desired.relation_types)) \
+        if any(kind == "relation_type" for kind, _ in writes) else current.relation_types
+    properties = dict(current.properties)
+    for spec in desired.properties:
+        if ("property", spec.name) in writes:
+            properties[spec.name] = CurrentProperty(spec.type_name, spec.description, target_values(spec, current.properties.get(spec.name), used))
+    classifications = dict(current.classifications)
+    for spec in desired.classifications:
+        if ("classification", spec.name) in writes:
+            have = classifications.get(spec.name)
+            classifications[spec.name] = CurrentClassification(spec.description, True, have.tags if have else frozenset())
+        added = {tag for tag, _ in spec.tags if ("tag", f"{spec.name}.{tag}") in writes}
+        if added:
+            classifications[spec.name] = replace(classifications[spec.name], tags=classifications[spec.name].tags | added)
+    return Current(relation_types, properties, classifications)
+
+
+def change_line(change: SetupChange) -> str:
+    return f"{change.action} glossary {change.kind.replace('_', ' ')} {change.name}" + (f" ({change.detail})" if change.detail else "")
+
+
+def status_line(current: Current) -> str:
+    """``openmetadata-status``: what is missing or in conflict, ignoring which products ``coreOf`` lists."""
+    core = current.properties.get("coreOf")
+    products = core.values if core is not None and core.managed and core.values else ()
+    changes = plan_setup(desired_setup(products), current, {("coreOf", v): 1 for v in products})
+    missing = [c for c in changes if c.action in SETUP_WRITES]
+    conflicts = [c for c in changes if c.action == "conflict"]
+    if not missing and not conflicts:
+        return "Glossary setup: ok (relation types, term properties, column status and layer tags)"
+    parts = []
+    if missing:
+        parts.append(f"{len(missing)} item(s) to create or update at the next access sync")
+    if conflicts:
+        parts.append("conflicts: " + ", ".join(c.name for c in conflicts))
+    return "Glossary setup: " + "; ".join(parts)

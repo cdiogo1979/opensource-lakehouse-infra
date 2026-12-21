@@ -2,24 +2,27 @@
 
 ## Project Information
 - Project Type: Brownfield
-- Start Date: 2026-12-18T18:20:24Z
-- Lifecycle Phase: CLOSURE
-- Lifecycle Status: COMPACTION
-- Current Stage: CLOSURE - Artifact compaction
-- Intent: Show the live StarRocks access grants on schemas and on tables, views and materialized views in OpenMetadata.
-- Intent ID: 20261218-openmetadata-starrocks-grants
-- Previous Intent: aidlc-docs/archive/20261218-openmetadata-data-products (closed)
+- Start Date: 2026-12-21T15:27:47Z
+- Lifecycle Phase: INCEPTION
+- Lifecycle Status: ACTIVE
+- Current Stage: CONSTRUCTION - Code Generation (unit 1 openmetadata-glossary-setup) done, awaiting approval
+- Intent: A proof of concept for the data product owner's glossary work in OpenMetadata: an agent with skills that helps the owner build the glossary (terms with types, hierarchy and relations) and map every column of the product's tables to a term, propagating terms over the lineage, with coverage measured per table and a certification threshold.
+- Intent ID: 20261221-openmetadata-glossary-stewardship
+- Previous Intent: aidlc-docs/archive/20261218-openmetadata-starrocks-grants (closed). Intent 20261221-openmetadata-ai-agents is PAUSED on its own branch `om-ai-agents` (not merged, not deployed); this intent starts from main and does not depend on it.
 - Depth: Standard
 
 ## Workspace State
 - Existing Code: Yes (Python, shell, Compose; docs in Markdown)
-- Worktree `../infra-om-grants`, branch `om-grants` from main (9190749); the platform keeps running from the main checkout.
-- Reverse engineering: not needed; canonical knowledge (`knowledge/opensource-lakehouse-infra/`) is current after the data products closure.
-- Facts found at intake:
-  - `docs/future-work.md` row agreed 2026-12-18: the actual grants (hand-made ones included), not the product files' intended state; a read-only StarRocks user `srv-openmetadata-grants` with `SELECT` on `sys.grants_to_roles`, `sys.grants_to_users`, `sys.role_edges` instead of `user_admin` (to verify on 4.1.7, with external-catalog grants); StarRocks only.
-  - Product roles (`role_<product>_<role>`, plus `role_platform_admin`) are managed by `infra/starrocks/bootstrap-starrocks.py`; grants are database-scoped (`USAGE ON CATALOG`, `SELECT ON ALL TABLES IN DATABASE d`, `... ALL MATERIALIZED VIEWS IN DATABASE d`), so a table's access mostly comes from its schema's grants. Unmanaged roles and unparsable grant forms are left alone and reported.
-  - OpenMetadata services `starrocks_prod`, `starrocks_uat`: databases are catalogs, schemas are namespaces or MV databases; the daily DAG `platform-openmetadata_sync` and the product scripts run the access sync; everyone reads all metadata.
-  - The StarRocks service users for OpenMetadata (`srv-openmetadata`, `srv-openmetadata-lineage`) are created by the user reconciler with a host pattern for the ingestion containers.
+- Worktree `../infra-om-glossary`, branch `om-glossary` from origin/main (449bab2); `.env` and `.runtime` linked from the main checkout, never committed (`.runtime` shows as untracked: do not add it). The platform keeps running from the main checkout.
+- Reverse engineering: not needed; canonical knowledge (`knowledge/opensource-lakehouse-infra/`) is current after the grants closure.
+- Facts found at intake (2026-12-21):
+  - Decisions from the brainstorm (2026-12-21, recorded in audit.md): OpenMetadata is the working store and truth for meaning (terms, column-to-term mappings) for the PoC; Git versioning of the glossary is deferred. Rules: some terms are core; every column maps to a term; a column's description is its term's description; no two live columns of one table share a term unless one is obsolete; terms propagate upstream and downstream over the lineage; in doubt the agent uses the data profile to decide same versus derivative; a column with two or more upstream columns gets a proposal (the real upstream column or a new term); the owner may ask for a new term's description; the agent checks whether a table is itself a term. Unmapped columns are allowed but measured: a table is certified when at least 90% of its columns have a term or are marked not relevant or obsolete.
+  - Out of this intent (later intents): the developer's model agent that builds and commits the Ossie model from OpenMetadata plus common queries, model drift measurement, Metabase, Git snapshots of the glossary, Semantica.
+  - Glossaries today (`functional-design/openmetadata-catalog.md`): one per domain, created by the access sync, owned by the users of the domain's `<product>-owner` groups; role `lakehouse-glossary-owner` gives them `Create`/`EditAll` on the glossary and `Create`/`EditAll`/`Delete` on its terms. Developers edit description, tags, owners and glossary terms on their product's assets through `<product>-editor`; owners through `OrganizationPolicy-Owner-Rule`.
+  - Data values: profiles and sample rows are denied to everyone except bots and holders of `<product>-values-<env>` (BR-4.4); an agent acting as a person sees only what that person sees. Profiler: 10% static sample, no median, quartiles or histogram on StarRocks; sample rows: 20 per table.
+  - OpenMetadata 2.1.1 tables carry a `certification` field (the UI asks for it; mapped to `ViewAll`).
+  - Lineage: the latest table and column lineage from Spark (OpenLineage), plus view and MV lineage from their definitions. Whether column edges keep OpenLineage transformation types is unverified.
+  - Sample product `opensource-lakehouse-sample-dp`: tpch subproject, 8 silver tables, 77 modelled fields, 10 relationships, 20 metrics in `semantic_models/tpch/tpch.yml` (Ossie 0.3.0.dev0), Spark workflows and an `AGENTS.md`.
 
 ## Code Location Rules
 - Application Code: workspace root (never in aidlc-docs/)
@@ -29,38 +32,25 @@
 ### INCEPTION PHASE
 - [x] Workspace Detection
 - [x] Reverse Engineering: SKIP (canonical knowledge current)
-- [x] Requirements Analysis (`inception/requirements/requirements.md`; answers in `requirement-verification-questions.md`), approved 2026-12-18
-- [x] User Stories: SKIP
-- [x] Workflow Planning (`inception/plans/execution-plan.md`), approved 2026-12-18
-- [ ] Application Design: SKIP (planned)
-- [ ] Units Generation: SKIP (planned; one unit `openmetadata-starrocks-grants`)
+- [x] Requirements Analysis (`inception/requirements/requirements.md`; answers in `requirement-verification-questions.md` and `requirement-clarification-questions.md`), approved 2026-12-21
+- [x] User Stories: SKIP (one persona; acceptance in the requirements)
+- [x] Workflow Planning (`inception/plans/execution-plan.md`), approved 2026-12-21
+- [x] Probes T-1 to T-7 (`inception/probes/probe-findings.md`; decisions in `inception/probes/probe-decision-questions.md`), done 2026-12-21, gate approved 2026-12-21
+- [x] Application Design (`inception/application-design/`; answers in `inception/plans/application-design-plan.md`), approved 2026-12-21
+- [x] Units Generation (`inception/application-design/unit-of-work*.md`; approved 2026-12-21; one PR, a commit per unit)
 ### CONSTRUCTION PHASE
-- [ ] Functional Design (`construction/openmetadata-starrocks-grants/functional-design/`; answers in `construction/plans/openmetadata-starrocks-grants-functional-design-plan.md`), approved 2026-12-18
-- [ ] NFR Requirements, NFR Design, Infrastructure Design: SKIP (planned)
-- [ ] Code Generation (`construction/plans/openmetadata-starrocks-grants-code-generation-plan.md`, 6 steps; step 2 trial with a gate), plan approved 2026-12-18; steps 1-6 done (trial decision D-1: drop scope), approved 2026-12-18
-- [ ] Build and Test (`construction/build-and-test/build-and-test-summary.md`), approved 2026-12-18
+- [ ] Functional Design (unit 1 approved 2026-12-21: `construction/openmetadata-glossary-setup/functional-design/`; units 2, 3 pending)
+- [ ] NFR Requirements, NFR Design: SKIP (planned)
+- [ ] Infrastructure Design (planned; units glossary-mcp and glossary-steward-agent)
+- [ ] Code Generation (unit 1 generated and committed 2026-12-21, awaiting approval; units 2, 3 pending)
+- [ ] Build and Test
 ### DEPLOY PHASE
-- [x] Deploy handoff (`deploy/pr_request.md`, `deploy/deploy_instructions.md`), approved 2026-12-18; #31 and fix #32 merged and deployed, verified 2026-12-18; closure approved 2026-12-18
+- [ ] Deploy handoff
 
 ## Extension Configuration
 | Extension | Enabled | Decided At |
 |---|---|---|
+| Workflow Conventions | Yes (always on) | Workflow start |
 | Security Baseline | No | Requirements Analysis |
 | Property-Based Testing | Partial (PBT-02, 03, 07, 08, 09 enforced) | Requirements Analysis |
 | Resiliency Baseline | No | Requirements Analysis |
-
-## Intent Lifecycle
-<!-- intent-lifecycle:start -->
-```json
-{
-  "archive": "aidlc-docs/archive/20261218-openmetadata-starrocks-grants",
-  "current_stage": "CLOSURE - Artifact compaction",
-  "intent_id": "20261218-openmetadata-starrocks-grants",
-  "name": "OpenMetadata StarRocks grants",
-  "previous_intent": "aidlc-docs/archive/20261218-openmetadata-data-products",
-  "status": "CLOSED",
-  "summary": "aidlc-docs/archive/20261218-openmetadata-starrocks-grants/intent-summary.md",
-  "verification_outcome": "passed: grants tests and host suite (1 pre-existing unrelated failure); live DAG run after #32: 124 objects, 0 failed"
-}
-```
-<!-- intent-lifecycle:end -->

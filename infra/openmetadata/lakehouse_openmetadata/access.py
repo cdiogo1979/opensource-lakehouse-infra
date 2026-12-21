@@ -17,6 +17,8 @@ import urllib.request
 from dataclasses import replace
 
 from . import access_model as model
+from . import glossary_setup_model as gsm
+from .glossary_setup import GlossarySetup
 from .om_client import OpenMetadata, OpenMetadataError, quote_fqn
 
 LOGGER = logging.getLogger("lakehouse_openmetadata.access")
@@ -132,6 +134,7 @@ class AccessSync:
         if self.dry_run:
             return self.plan()
         self.ensure_classifications()
+        self.apply_glossary_setup()
         self.narrow_default_rules()
         self.ensure_read_all()
         self.ensure_glossary_owner_role()
@@ -155,6 +158,7 @@ class AccessSync:
         catalog, _, _ = current_catalog(self.om)
         catalog_changes = model.plan_catalog(self.catalog, catalog)
         glossary_changes = self.plan_glossaries()
+        setup_changes = GlossarySetup(self.om, self.by_name).plan()
         organization_roles = {r["name"] for r in self.om.get(f"/v1/teams/name/{ORGANIZATION}", fields="defaultRoles").get("defaultRoles") or []}  # type: ignore[union-attr]
         def line(c: model.CatalogChange) -> str:
             return f"{c.action} {c.kind.replace('_', ' ')} {c.name}" + (f" ({c.detail})" if c.detail else "")
@@ -165,6 +169,8 @@ class AccessSync:
             "department_teams_to_remove": sorted(n for n, t in teams.items() if t.get("teamType") == "Department"),
             "glossary_changes": [line(c) for c in glossary_changes if c.action in model.CATALOG_WRITES],
             "glossary_notes": [line(c) for c in glossary_changes if c.action not in model.CATALOG_WRITES],
+            "glossary_setup_changes": [gsm.change_line(c) for c in setup_changes if c.action in gsm.SETUP_WRITES],
+            "glossary_setup_notes": [gsm.change_line(c) for c in setup_changes if c.action not in gsm.SETUP_WRITES],
             "read_all_missing": model.READ_ALL not in organization_roles,
             "glossary_role_missing": model.GLOSSARY_OWNER not in organization_roles,
             "table_read_missing": model.TABLE_READ not in organization_roles,
@@ -185,6 +191,13 @@ class AccessSync:
             for name, tag in existing.items():
                 if name not in names and classification == model.PRODUCT_CLASSIFICATION and _managed(tag):
                     self.om.delete(f"/v1/tags/{tag['id']}", hardDelete="true")
+
+    def apply_glossary_setup(self) -> None:
+        """Relation types, term properties and the column status and layer tags the glossary rules need (FR-14)."""
+        changes = GlossarySetup(self.om, self.by_name).apply()
+        self.report["glossary_setup_changes"] = sum(1 for c in changes if c.action in gsm.SETUP_WRITES)
+        notes = [gsm.change_line(c) for c in changes if c.action not in gsm.SETUP_WRITES]
+        self.report["catalog_notes"] = [*self.report.get("catalog_notes", []), *notes]  # type: ignore[misc]
 
     def narrow_default_rules(self) -> None:
         """OpenMetadata's default rules, narrowed so nobody sees values or edits by default (BR-4)."""

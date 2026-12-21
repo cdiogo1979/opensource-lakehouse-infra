@@ -35,11 +35,21 @@ RESOURCES = [{"name": n, "operations": ["ViewAll", "ViewBasic", *extra]} for n, 
     ("query", []), ("entityProfile", []))]
 
 
+# OpenMetadata 2.1.1's built-in relation types (trial T-3) and field types (unit 1, read live 2026-12-21).
+BUILT_IN_RELATIONS = [{"name": n, "displayName": n, "description": f"Built-in {n}.", "inverseRelation": inv, "cardinality": "MANY_TO_MANY",
+                       "isSystemDefined": True} for n, inv in (("relatedTo", None), ("synonym", None), ("antonym", None),
+                       ("broader", "narrower"), ("narrower", "broader"), ("partOf", "hasPart"), ("hasPart", "partOf"),
+                       ("calculatedFrom", "usedToCalculate"), ("usedToCalculate", "calculatedFrom"), ("seeAlso", None))]
+FIELD_TYPES = {"enum": "type-enum", "string": "type-string", "markdown": "type-markdown", "table-cp": "type-table-cp"}
+
+
 class FakeOpenMetadata:
     def __init__(self) -> None:
         self.ids = (f"id-{n}" for n in itertools.count())
         self.store: dict[str, dict[str, dict]] = {kind: {} for kind in KINDS}
         self.writes: list[tuple[str, str]] = []
+        self.relation_setting = {"config_type": "glossaryTermRelationSettings", "config_value": {"relationTypes": copy.deepcopy(BUILT_IN_RELATIONS)}}
+        self.entity_types = {"glossaryTerm": {"id": "type-glossaryTerm", "name": "glossaryTerm", "customProperties": []}}
         self.add("teams", {"name": "Organization", "teamType": "Organization"})
         for policy, rule in am.DEFAULT_RULES:
             existing = self.find("policies", policy) or self.add("policies", {"name": policy, "rules": []})
@@ -91,6 +101,8 @@ class FakeOpenMetadata:
         return items
 
     def get(self, path: str, **query) -> dict:
+        if path == "/v1/metadata/types" and query.get("category") == "field":
+            return {"data": [{"id": i, "name": n, "category": "field"} for n, i in FIELD_TYPES.items()]}
         found = self.get_or_none(path, **query)
         if found is None:
             raise OpenMetadataError("GET", path, 404)
@@ -99,6 +111,11 @@ class FakeOpenMetadata:
     def get_or_none(self, path: str, **query) -> dict | None:
         parts = path.split("/")
         kind = parts[2]
+        if path == "/v1/system/settings/glossaryTermRelationSettings":
+            return copy.deepcopy(self.relation_setting)
+        if path.startswith("/v1/metadata/types/name/"):
+            found = self.entity_types.get(parts[-1])
+            return copy.deepcopy(found) if found else None
         if path == "/v1/policies/resources":
             return {"data": copy.deepcopy(RESOURCES)}
         if path == "/v1/glossaryTerms":
@@ -116,6 +133,18 @@ class FakeOpenMetadata:
         kind = path.split("/")[2]
         self.writes.append(("PUT", kind))
         body = copy.deepcopy(body)
+        if path == "/v1/system/settings":
+            assert body["config_type"] == "glossaryTermRelationSettings"
+            names = [t["name"] for t in body["config_value"]["relationTypes"]]
+            assert len(names) == len(set(names)) and all(t["name"] in names for t in BUILT_IN_RELATIONS)
+            self.relation_setting = body
+            return copy.deepcopy(body)
+        if path.startswith("/v1/metadata/types/"):  # add or update one custom property
+            entity_type = next(t for t in self.entity_types.values() if t["id"] == path.split("/")[-1])
+            type_name = next(n for n, i in FIELD_TYPES.items() if i == body["propertyType"]["id"])
+            prop = {**body, "propertyType": {**body["propertyType"], "name": type_name}}
+            entity_type["customProperties"] = [p for p in entity_type["customProperties"] if p["name"] != body["name"]] + [prop]
+            return copy.deepcopy(entity_type)
         if kind == "teams":
             body["parents"] = [self.ref("teams", i) for i in body.get("parents", [])]
             body["users"] = [self.ref("users", i) for i in body.get("users", [])]
