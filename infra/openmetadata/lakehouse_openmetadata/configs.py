@@ -203,6 +203,17 @@ def metabase_config(products, secrets: Secrets, endpoints: Endpoints = Endpoints
     }
 
 
+def mcp_config(connection: dict, secrets: Secrets, endpoints: Endpoints = Endpoints()) -> dict:
+    """OpenMetadata's MCP connector on the LibreChat MCP servers (BR-A1): no key, no person's header (BR-A2)."""
+    return {
+        "source": {"type": "mcp", "serviceName": "librechat_mcp",
+                   "serviceConnection": {"config": connection},
+                   "sourceConfig": {"config": {"type": "McpMetadata"}}},
+        "sink": {"type": "metadata-rest", "config": {}},
+        "workflowConfig": {"loggerLevel": "INFO", "openMetadataServerConfig": _server(endpoints, secrets)},
+    }
+
+
 def airflow_config(secrets: Secrets, endpoints: Endpoints = Endpoints()) -> dict:
     return {
         "source": {"type": "airflow", "serviceName": "airflow",

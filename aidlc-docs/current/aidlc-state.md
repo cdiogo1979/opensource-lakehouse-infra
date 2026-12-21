@@ -2,24 +2,26 @@
 
 ## Project Information
 - Project Type: Brownfield
-- Start Date: 2026-12-18T18:20:24Z
-- Lifecycle Phase: CLOSURE
-- Lifecycle Status: COMPACTION
-- Current Stage: CLOSURE - Artifact compaction
-- Intent: Show the live StarRocks access grants on schemas and on tables, views and materialized views in OpenMetadata.
-- Intent ID: 20261218-openmetadata-starrocks-grants
-- Previous Intent: aidlc-docs/archive/20261218-openmetadata-data-products (closed)
+- Start Date: 2026-12-21T09:58:40Z
+- Lifecycle Phase: CONSTRUCTION
+- Lifecycle Status: PAUSED (2026-12-21, user decision; not deployed)
+- Current Stage: CONSTRUCTION - Build and Test (paused before approval)
+- Intent: Catalog the LibreChat data agent and its two MCP servers in OpenMetadata, in the platform's governance (no agent or MCP runs).
+- Intent ID: 20261221-openmetadata-ai-agents
+- Previous Intent: aidlc-docs/archive/20261218-openmetadata-starrocks-grants (closed)
 - Depth: Standard
 
 ## Workspace State
 - Existing Code: Yes (Python, shell, Compose; docs in Markdown)
-- Worktree `../infra-om-grants`, branch `om-grants` from main (9190749); the platform keeps running from the main checkout.
-- Reverse engineering: not needed; canonical knowledge (`knowledge/opensource-lakehouse-infra/`) is current after the data products closure.
-- Facts found at intake:
-  - `docs/future-work.md` row agreed 2026-12-18: the actual grants (hand-made ones included), not the product files' intended state; a read-only StarRocks user `srv-openmetadata-grants` with `SELECT` on `sys.grants_to_roles`, `sys.grants_to_users`, `sys.role_edges` instead of `user_admin` (to verify on 4.1.7, with external-catalog grants); StarRocks only.
-  - Product roles (`role_<product>_<role>`, plus `role_platform_admin`) are managed by `infra/starrocks/bootstrap-starrocks.py`; grants are database-scoped (`USAGE ON CATALOG`, `SELECT ON ALL TABLES IN DATABASE d`, `... ALL MATERIALIZED VIEWS IN DATABASE d`), so a table's access mostly comes from its schema's grants. Unmanaged roles and unparsable grant forms are left alone and reported.
-  - OpenMetadata services `starrocks_prod`, `starrocks_uat`: databases are catalogs, schemas are namespaces or MV databases; the daily DAG `platform-openmetadata_sync` and the product scripts run the access sync; everyone reads all metadata.
-  - The StarRocks service users for OpenMetadata (`srv-openmetadata`, `srv-openmetadata-lineage`) are created by the user reconciler with a host pattern for the ingestion containers.
+- Worktree `../infra-om-ai-agents`, branch `om-ai-agents` from main (449bab2); the platform keeps running from the main checkout.
+- Reverse engineering: not needed; canonical knowledge (`knowledge/opensource-lakehouse-infra/`) is current after the grants closure.
+- Facts found at intake (2026-12-21):
+  - `docs/future-work.md` row agreed 2026-12-18: an `mcp` sync task with OpenMetadata's MCP connector (streamable HTTP; skipped when LibreChat isn't running), and a push of `aiApplication` and `llmModel` entities from `librechat.yaml`, in the platform domain; agent and MCP runs stay out (people's questions and SQL).
+  - OpenMetadata 2.1.1 (live server): entity types `aiApplication`, `llmModel`, `mcpServer`, `promptTemplate`, `aiGovernancePolicy`, `aiGovernanceFramework`, `aiFrameworkControl`, `agentExecution`, `mcpExecution`; services `mcpServices` and `llmServices`. All are empty today.
+  - Ingestion image 2.1.1: source `mcp` (`McpConnection`: discovery `DirectConnection|ConfigFile|Registry`, `servers[]` with `name, transport (SSE|StreamableHTTP; Stdio unsupported), url, apiKey`, `fetchTools|Resources|Prompts`, filter pattern). No custom headers, only a bearer `apiKey`. No LLM ingestion source (the Anthropic connection exists as a schema only).
+  - `AIApplication` fields include `applicationType` (Chatbot, Agent, Assistant, DataAnalyst, ...), `primaryModel`, `modelConfigurations`, `promptTemplates`, `mcpServers`, `dataSources` (entity references), `owners`, `domains`. `McpServer` has `tools`, `resources`, `prompts`, `dataAccessSummary`, `usedByApplications`. `LlmModel` has `modelProvider`, `providerModelId`, `usedByAgents`.
+  - LibreChat (`infra/librechat/librechat.yaml`): one model spec `lakehouse-data-agent` (endpoint anthropic, model `claude-sonnet-5-5`, title model `claude-haiku-5-5`, `promptPrefix` instructions), MCP servers `semantic-models` (`http://semantic-models-mcp:8000/mcp`) and `starrocks` (`http://starrocks-mcp:8000/mcp`, header `X-Lakehouse-User`). LibreChat is an optional module and is not running now.
+  - The StarRocks MCP server needs the user header only in `oauth2_login`; `tools/list` works without it. The semantic-model server accepts Host `semantic-models-mcp:8000` (DNS-rebinding guard). Both are on the internal network `lakehouse-local_librechat`; the sync DAG's containers use `lakehouse-local_openmetadata-ingest` (plus identity for `access`).
 
 ## Code Location Rules
 - Application Code: workspace root (never in aidlc-docs/)
@@ -29,18 +31,18 @@
 ### INCEPTION PHASE
 - [x] Workspace Detection
 - [x] Reverse Engineering: SKIP (canonical knowledge current)
-- [x] Requirements Analysis (`inception/requirements/requirements.md`; answers in `requirement-verification-questions.md`), approved 2026-12-18
+- [x] Requirements Analysis (`inception/requirements/requirements.md`; answers in `requirement-verification-questions.md`), approved 2026-12-21
 - [x] User Stories: SKIP
-- [x] Workflow Planning (`inception/plans/execution-plan.md`), approved 2026-12-18
+- [x] Workflow Planning (`inception/plans/execution-plan.md`), approved 2026-12-21
 - [ ] Application Design: SKIP (planned)
-- [ ] Units Generation: SKIP (planned; one unit `openmetadata-starrocks-grants`)
+- [ ] Units Generation: SKIP (planned; one unit `openmetadata-ai-agents`)
 ### CONSTRUCTION PHASE
-- [ ] Functional Design (`construction/openmetadata-starrocks-grants/functional-design/`; answers in `construction/plans/openmetadata-starrocks-grants-functional-design-plan.md`), approved 2026-12-18
+- [ ] Functional Design (`construction/openmetadata-ai-agents/functional-design/`; answers in `construction/plans/openmetadata-ai-agents-functional-design-plan.md`), approved 2026-12-21
 - [ ] NFR Requirements, NFR Design, Infrastructure Design: SKIP (planned)
-- [ ] Code Generation (`construction/plans/openmetadata-starrocks-grants-code-generation-plan.md`, 6 steps; step 2 trial with a gate), plan approved 2026-12-18; steps 1-6 done (trial decision D-1: drop scope), approved 2026-12-18
-- [ ] Build and Test (`construction/build-and-test/build-and-test-summary.md`), approved 2026-12-18
+- [ ] Code Generation (`construction/plans/openmetadata-ai-agents-code-generation-plan.md`, 6 steps; step 1 trial with a gate), plan approved 2026-12-21; steps 1-6 done (gate decisions D-1, D-2), approved 2026-12-21
+- [ ] Build and Test (`construction/build-and-test/build-and-test-summary.md`), done; approval not given: intent paused
 ### DEPLOY PHASE
-- [x] Deploy handoff (`deploy/pr_request.md`, `deploy/deploy_instructions.md`), approved 2026-12-18; #31 and fix #32 merged and deployed, verified 2026-12-18; closure approved 2026-12-18
+- [ ] Deploy handoff
 
 ## Extension Configuration
 | Extension | Enabled | Decided At |
@@ -53,14 +55,18 @@
 <!-- intent-lifecycle:start -->
 ```json
 {
-  "archive": "aidlc-docs/archive/20261218-openmetadata-starrocks-grants",
-  "current_stage": "CLOSURE - Artifact compaction",
-  "intent_id": "20261218-openmetadata-starrocks-grants",
-  "name": "OpenMetadata StarRocks grants",
-  "previous_intent": "aidlc-docs/archive/20261218-openmetadata-data-products",
-  "status": "CLOSED",
-  "summary": "aidlc-docs/archive/20261218-openmetadata-starrocks-grants/intent-summary.md",
-  "verification_outcome": "passed: grants tests and host suite (1 pre-existing unrelated failure); live DAG run after #32: 124 objects, 0 failed"
+  "current_stage": "CONSTRUCTION - Build and Test",
+  "intent_id": "20261221-openmetadata-ai-agents",
+  "name": "OpenMetadata AI agents and MCP servers",
+  "previous_intent": "aidlc-docs/archive/20261218-openmetadata-starrocks-grants",
+  "status": "PAUSED",
+  "paused_reason": "OpenMetadata 2.1.1 open-source UI cannot list or open aiApplication, llmModel or mcpServer (not in the dataAsset index that Explore and search use; no entity pages). Resume with an OpenMetadata release whose UI shows them."
 }
 ```
 <!-- intent-lifecycle:end -->
+
+## Pause (2026-12-21)
+- **Why:** the entities are written correctly, and the REST API and the `all` search index hold them. But the 2.1.1 UI's Explore and search use the `dataAsset` index, which doesn't include `aiApplication`, `llmModel` or `mcpServer`, and the UI has no pages for them. Neither admins nor owners can see them.
+- **Decision (user):** pause the intent and keep the work on branch `om-ai-agents`, undeployed.
+- **To resume:** check an OpenMetadata release whose UI lists AI applications. Rerun the trial (connector, references), Build and Test, then Deploy. Alternative not chosen: also show the agent on the data products.
+- **Live state:** the catalog holds the entities written by the Build and Test runs (`librechat_mcp`, `anthropic` and `lakehouse-data-agent`), and `main` doesn't manage them.

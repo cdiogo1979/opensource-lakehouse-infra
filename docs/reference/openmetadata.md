@@ -66,9 +66,10 @@ flowchart LR
     MU --> LN
     AF --> LN
     AC --> GR["grants"]
+    AC --> AG["agents"]
 ```
 
-Text alternative: the StarRocks metadata tasks (prod, uat) and the Airflow task run first. The Metabase task runs after the StarRocks metadata. The access task runs after all of them, unless one failed. Each environment's view lineage task runs after its metadata task. Each environment's sample task runs only after the access task succeeded, and its profiler task after the sample task succeeded or was skipped. The lineage task runs after the StarRocks metadata and Airflow tasks. The grants task runs after the access task, unless it failed.
+Text alternative: the StarRocks metadata tasks (prod, uat) and the Airflow task run first. The Metabase task runs after the StarRocks metadata. The access task runs after all of them, unless one failed. Each environment's view lineage task runs after its metadata task. Each environment's sample task runs only after the access task succeeded, and its profiler task after the sample task succeeded or was skipped. The lineage task runs after the StarRocks metadata and Airflow tasks. The grants and agents tasks run after the access task, unless it failed.
 
 | Task | Does | As |
 |---|---|---|
@@ -81,6 +82,7 @@ Text alternative: the StarRocks metadata tasks (prod, uat) and the Airflow task 
 | `starrocks_profiler_<env>` | Table and column statistics, per changed table, on a 10% sample: counts, nulls, distinct, min, max, mean, sum, standard deviation, lengths. No median, quartiles or histograms (they fail on StarRocks external catalogs). | `srv-openmetadata` |
 | `lineage` | The latest lineage (below). | StarRocks `srv-openmetadata-lineage`, `lakehouse-sync-bot` |
 | `grants` | The live StarRocks access grants on the products' prod and uat schemas, tables and MVs (below). | StarRocks `srv-openmetadata-grants`, `lakehouse-sync-bot` |
+| `agents` | The LibreChat data agent, its MCP servers with their tools, and its models (below). It is skipped (not failed) when LibreChat isn't running. | `lakehouse-sync-bot`; the MCP servers are read without a person |
 
 **Changed tables.** The sample and profiler tasks read only tables written since their latest profile (newest Iceberg snapshot, or the MV's last refresh), tables never profiled, and tables last profiled more than 7 days ago. MVs refresh hourly, so they are read every run. A task with nothing to read is skipped. The metadata tasks always read every table.
 
@@ -139,6 +141,26 @@ The `lineage` task reads the audit product's prod gold tables `lineage_table_lat
 - **Safety**: if the gold read fails or returns no rows, nothing changes and the task fails.
 - Inputs outside the products' prod and uat namespaces (for example dev) are skipped. Tables not yet in OpenMetadata are skipped and reported.
 
+## AI agents and MCP servers
+
+The LibreChat data agent is in the catalog next to the data it answers about. The `agents` task writes it each day from `infra/librechat/librechat.yaml` and from the MCP servers themselves:
+
+| Entity | Name | Holds |
+|---|---|---|
+| AI application | `lakehouse-data-agent` ("Lakehouse Data Agent") | The model spec: type Data Analyst, its primary model, its title model, its two MCP servers, and its data sources, which are the data products whose semantic models it serves (the products with a `repo`). |
+| MCP service and servers | `librechat_mcp`: `semantic-models`, `starrocks` | Each server's tools, resources and prompts, as the server lists them (OpenMetadata's MCP connector, streamable HTTP). |
+| LLM service and models | `anthropic`: `claude-sonnet-5-5` (answers), `claude-haiku-5-5` (conversation titles) | The models the agent uses. The service has no API key. |
+
+- **Never in the catalog**: people's questions, the SQL the agent runs, results, agent or MCP runs, the agent's instructions and its conversation starters. The MCP servers are read without a person's identity; the StarRocks server lists its tools without signing anyone in.
+- **Owners**: the platform admins own every one of these entities. None has a domain.
+- **Who sees them**: everyone signed in sees the application, the servers and the models. The two services, like all services, are for admins.
+- **People's edits**: descriptions and tags are yours. The task writes a description only when there is none, or when it is still the connector's or the task's own default. Owners, links, models and tools follow `librechat.yaml` and the servers again on the next run.
+- **When**: daily, and with `openmetadata-status --sync-now`. While LibreChat isn't running the task is skipped and the catalog keeps the last state; stopping LibreChat removes nothing.
+- **Removals**: a server, model spec or model removed from `librechat.yaml` is soft-deleted on the next run, and its links disappear from the application. An application you create yourself is never touched; the task manages only those with source `infra/librechat/librechat.yaml`.
+- **Network**: only the `agents` container also joins the internal LibreChat network, to reach the two MCP servers.
+- **If something is wrong**: when one MCP server answers and the other doesn't, or `librechat.yaml` names an unknown server, the task fails without writing anything. A server the connector can't list fails the task after the other writes.
+- `openmetadata-status` shows the agent, the number of MCP servers and tools, and the models.
+
 ## Configuration
 
 | What | Where |
@@ -148,6 +170,7 @@ The `lineage` task reads the audit product's prod gold tables `lineage_table_lat
 | Disk | OpenSearch uses absolute disk watermarks (low 3 GB, high 2 GB, flood 1 GB free). Its default percentages blocked index creation on a Docker disk at 92%. The ingestion image is 6.8 GB. |
 | Secrets | `.runtime/credentials/` (0600): `openmetadata-db-password`, `openmetadata-oidc-client-secret`, `openmetadata-sync-client-secret`, `starrocks-openmetadata-password`, `starrocks-openmetadata-lineage-password`, `starrocks-openmetadata-grants-password`, `openmetadata-airflow-password`, `openmetadata-metabase-api-key` (made by the Metabase bootstrap), `openmetadata-jwt-private.der`, `openmetadata-jwt-public.der` and `openmetadata-jwt-key-id` (the server's token signing key), `openmetadata-ingestion-bot-token`, `openmetadata-sync-bot-token`. Containers mount read-only copies from `.runtime/container-mounts/openmetadata/`; the server's environment values are in `.runtime/container-mounts/openmetadata.env` (0600). Never printed. |
 | Images | `docker.getcollate.io/openmetadata/server:2.1.1` and `.../ingestion:2.1.1`, `opensearchproject/opensearch:3.4.0`, `postgres:17.11-alpine3.24`, all pinned by digest and in the vulnerability scan |
+| LibreChat | `infra/librechat/librechat.yaml`, mounted read-only into the `agents` container, which also joins network `lakehouse-local_librechat` when it exists. No key or account. |
 | StarRocks | `'srv-openmetadata'@'<subnet pattern>'`, role `openmetadata_reader`: read on every product's prod and uat namespaces and MV databases. `'srv-openmetadata-lineage'@'<subnet pattern>'`, role `openmetadata_lineage`: read on the two gold tables only. `'srv-openmetadata-grants'@'<subnet pattern>'`, role `openmetadata_grants`: read on the three grant views only. |
 
 **Break-glass admin**: there is no password sign-in. To get a 10-minute admin token for the API:
@@ -170,6 +193,8 @@ The script signs the token with the server's key. Use it as `Authorization: Bear
 | Search shows nothing new; the server logs "Forbidden access" for search updates | The Docker disk is nearly full. Free space (for example `docker builder prune`); the watermarks release the block by themselves. |
 | A task fails with an OOM kill (exit 137) | Docker's memory is short: stop modules you don't need, or give Docker more memory. |
 | `metabase` is skipped | Metabase isn't running. Start it, then run `start-openmetadata` again once, so its ingestion key exists. |
+| `agents` is skipped | LibreChat isn't running: `./scripts/lakehouse.sh start-librechat`, then `openmetadata-status --sync-now`. |
+| `agents` fails with "not reachable" | Only one MCP server answers. Check `librechat-status`; restart LibreChat. Nothing was written. |
 | `lineage` fails with "no rows" | The audit product's gold lineage tables are empty or unreadable. Nothing was changed; check the audit product's `lineage_audit` runs. |
 | You see no sample rows or profiles | Your role doesn't read that environment, or the profiler and sample tasks haven't run since the access task. |
-| Tests | `tests/openmetadata/` (configurations, access, lineage, runner, DAG, bootstrap token) and the module's contract tests. |
+| Tests | `tests/openmetadata/` (configurations, access, lineage, grants, agents, runner, DAG, bootstrap token) and the module's contract tests. |

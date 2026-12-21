@@ -50,6 +50,7 @@ It is a separate module: `start` never starts it, and it uses about 1.5 GiB whil
   - The user sync creates, updates and drops agent logins together with the people's users ([StarRocks — Users](starrocks.md#users)); product writers get none.
 - **Read only, twice over**: StarRocks privileges are the boundary. In addition, the server keeps only the read tools, and `read_query` refuses anything but one `SELECT`, `WITH`, `SHOW`, `DESCRIBE` or `EXPLAIN` statement, including `INTO OUTFILE`. It returns at most 500 rows (`STARROCKS_MCP_MAX_ROWS`).
 - **What the model provider sees**: your questions, the semantic models, the SQL and the rows the agent reads go to the Anthropic API.
+- **In the catalog**: when OpenMetadata runs, its daily `agents` task shows the agent, its two MCP servers with their tools, and its models ([OpenMetadata — AI agents and MCP servers](openmetadata.md#ai-agents-and-mcp-servers)). It reads `librechat.yaml` and lists the servers' tools without signing anyone in. Your questions, the SQL, the results and the agent's instructions never go to the catalog.
 
 ## The semantic models
 

@@ -255,6 +255,7 @@ def test_dag_order_limits_and_names():
         assert tasks[f"starrocks_lineage_{env}"].upstream == {f"starrocks_metadata_{env}"}
     assert tasks["lineage"].upstream == {"starrocks_metadata_prod", "starrocks_metadata_uat", "airflow"}
     assert tasks["grants"].upstream == {"access"} and tasks["grants"].trigger_rule == "none_failed"
+    assert tasks["agents"].upstream == {"access"} and tasks["agents"].trigger_rule == "none_failed"  # data products first (BR-A1)
     name = module.container_name("starrocks_metadata", "prod", "manual__2026")
     assert name.startswith("lakehouse-om-starrocks-metadata-prod-") and len(name.rsplit("-", 1)[1]) == 12
 
@@ -266,12 +267,16 @@ def test_each_task_mounts_only_its_secrets(task):
     secrets = sorted(v["bind"].rsplit("/", 1)[1] for v in volumes.values() if v["bind"].startswith("/run/secrets/"))
     assert secrets == sorted(module.TASK_SECRETS[task])
     assert all(v["mode"] == "ro" for v in volumes.values())
-    assert ("sync-bot-token" in secrets) == (task in ("access", "lineage", "grants"))  # only these act as the admin bot
+    assert ("sync-bot-token" in secrets) == (task in ("access", "lineage", "grants", "agents"))  # only these act as the admin bot
     starrocks_code = {v["bind"] for v in volumes.values() if v["bind"].startswith("/opt/lakehouse/infra/")}
     assert starrocks_code == ({"/opt/lakehouse/infra/starrocks", "/opt/lakehouse/infra/products"} if task == "grants" else set())
     # Every task imports the product model next to the package (a duplicate host key once dropped it).
     assert "/opt/lakehouse/openmetadata/data_products.py" in {v["bind"] for v in volumes.values()}
-    assert module.networks(task) == ([module.INGEST_NETWORK, module.IDENTITY_NETWORK] if task == "access" else [module.INGEST_NETWORK])
+    librechat = {v["bind"] for v in volumes.values() if v["bind"].startswith("/opt/lakehouse/librechat/")}
+    assert librechat == ({"/opt/lakehouse/librechat/librechat.yaml"} if task == "agents" else set())
+    assert len({v["bind"] for v in volumes.values()}) == len(volumes)  # one host path per bind, none replaced
+    extra = {"access": [module.IDENTITY_NETWORK], "agents": [module.LIBRECHAT_NETWORK]}.get(task, [])
+    assert module.networks(task) == [module.INGEST_NETWORK, *extra]  # only agents reaches the MCP servers (BR-A8)
 
 
 # ---- Bootstrap admin token (trial T-3) -----------------------------------------------------------
@@ -433,7 +438,7 @@ def test_any_failed_record_fails_the_workflow(tmp_path, monkeypatch):
         runner.run_workflows([config], "samples")
 
 
-def _fake_docker(record: list[str]):
+def _fake_docker(record: list[str], missing_networks: frozenset[str] = frozenset()):
     docker = types.ModuleType("docker")
     errors = types.ModuleType("docker.errors")
     errors.DockerException = type("DockerException", (Exception,), {})
@@ -467,9 +472,21 @@ def _fake_docker(record: list[str]):
         def create(self, name, **kwargs):
             return Container(name)
 
+    class Network:
+        def __init__(self, name):
+            self.name = name
+
+        def connect(self, container):
+            record.append(f"connect {self.name}")
+
+    def get_network(name):
+        if name in missing_networks:
+            raise errors.NotFound(name)
+        return Network(name)
+
     class Client:
         def __init__(self, base_url):
-            self.containers, self.networks = Containers(), types.SimpleNamespace(get=lambda name: None)
+            self.containers, self.networks = Containers(), types.SimpleNamespace(get=get_network)
 
         def close(self):
             pass
@@ -489,3 +506,28 @@ def test_a_task_removes_leftover_sync_containers_first(monkeypatch):
     assert record[0] == f"list ['lakehouse-local.dag-id={module.DAG_ID}', 'lakehouse-local.role={module.ROLE_LABEL}']"
     assert record[1] == "remove lakehouse-om-starrocks-profiler-prod-orphan"
     assert record[-2:] == [f"start {name}", f"remove {name}"]
+
+
+def test_agents_runs_without_the_librechat_network_until_it_exists(monkeypatch):
+    # LibreChat never started: no network yet; the task still runs and skips by itself (BR-A7).
+    module = load_dag_module()
+    record: list[str] = []
+    monkeypatch.setitem(sys.modules, "docker", _fake_docker(record, frozenset({module.LIBRECHAT_NETWORK})))
+    monkeypatch.setenv("LAKEHOUSE_HOST_ROOT", "/repo")
+    module.run_task("agents", run_id="manual__x")
+    assert record[-2:] == [f"start {module.container_name('agents', None, 'manual__x')}",
+                           f"remove {module.container_name('agents', None, 'manual__x')}"]
+    record.clear()
+    monkeypatch.setitem(sys.modules, "docker", _fake_docker(record))
+    module.run_task("agents", run_id="manual__y")
+    assert f"connect {module.LIBRECHAT_NETWORK}" in record
+
+
+def test_a_missing_required_network_still_fails(monkeypatch):
+    module = load_dag_module()
+    record: list[str] = []
+    fake = _fake_docker(record, frozenset({module.IDENTITY_NETWORK}))
+    monkeypatch.setitem(sys.modules, "docker", fake)
+    monkeypatch.setenv("LAKEHOUSE_HOST_ROOT", "/repo")
+    with pytest.raises(fake.errors.NotFound):
+        module.run_task("access", run_id="manual__z")

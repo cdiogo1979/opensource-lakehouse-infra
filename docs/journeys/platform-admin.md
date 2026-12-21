@@ -126,6 +126,7 @@ The file format and access levels: [Data products](../reference/data-products.md
 | LibreChat data agent: start, status, the Anthropic key | [LibreChat data agent](../reference/librechat-agent.md) |
 | Metabase: start, status, sync now, rotate a BI password | [Metabase BI](../reference/metabase.md) |
 | OpenMetadata: start, status, sync now, break-glass admin token; StarRocks grants made by hand (`manual` rows of the Access grants property) | [OpenMetadata catalog](../reference/openmetadata.md), [Access grants](../reference/openmetadata.md#access-grants) |
+| The LibreChat data agent in the catalog: you own the agent, its MCP servers and models; what changes when `librechat.yaml` changes | [AI agents and MCP servers](../reference/openmetadata.md#ai-agents-and-mcp-servers) |
 | Upgrade to a new release | [Changelog](../../CHANGELOG.md): each release's upgrade steps |
 | Change the platform itself (code, configuration, components) | [AI-DLC: the change workflow](../reference/aidlc.md) |
 

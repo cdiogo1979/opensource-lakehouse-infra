@@ -26,7 +26,7 @@ from .workflows import describe, run_workflows
 EXIT_DONE, EXIT_FAILED, EXIT_SKIP = 0, 1, 3
 SECRETS_DIR = Path(os.environ.get("LAKEHOUSE_OM_SECRETS", "/run/secrets/openmetadata"))
 PRODUCTS_DIR = Path(os.environ.get("LAKEHOUSE_DATA_PRODUCTS_DIR", "/opt/lakehouse/data-products"))
-TASKS = ("starrocks_metadata", "starrocks_lineage", "starrocks_profiler", "starrocks_samples", "metabase", "airflow", "access", "lineage", "grants")
+TASKS = ("starrocks_metadata", "starrocks_lineage", "starrocks_profiler", "starrocks_samples", "metabase", "airflow", "access", "lineage", "grants", "agents")
 ENVIRONMENT_TASKS = {"starrocks_metadata", "starrocks_lineage", "starrocks_profiler", "starrocks_samples"}
 VALUE_MODES = {"profiler", "samples"}
 LOGGER = logging.getLogger("lakehouse_openmetadata")
@@ -152,6 +152,22 @@ def main(argv: list[str] | None = None) -> int:
             LOGGER.info("Access grants: %s", json.dumps(report, sort_keys=True))
             if report["failed"]:
                 raise RuntimeError(f"{len(report['failed'])} object(s) could not be written")
+        elif args.task == "agents":
+            from . import agents
+            from .om_client import OpenMetadata
+
+            token = secret("sync-bot-token")
+            sync = agents.AgentsSync(
+                OpenMetadata(endpoints.openmetadata, token), agents.load_config(),
+                sorted(p.name for p in products if p.repo is not None),
+                lambda connection: run_workflows([configs.mcp_config(connection, configs.Secrets(token), endpoints)], "metadata"))
+            try:
+                report = sync.run()
+            except agents.Skipped as reason:
+                raise Skip(str(reason)) from None
+            LOGGER.info("Agent catalog: %s", json.dumps(report, sort_keys=True))
+            if report["failed"]:
+                raise RuntimeError(f"{len(report['failed'])} agent catalog problem(s): {'; '.join(report['failed'])}")
     except Skip as reason:
         LOGGER.info("SKIP: %s", reason)
         return EXIT_SKIP

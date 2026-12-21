@@ -4,7 +4,7 @@ Each task runs one ``python -m lakehouse_openmetadata <task>`` in a one-off cont
 pinned OpenMetadata ingestion image, started through the scheduler's Docker socket. A container
 gets only the secret files its task needs (BR-10.1), the product files and the runner package
 read-only, and the networks it needs; it is limited to 1536 MiB, and the DAG runs one task at a
-time (trial T-9). Exit 0: success; 3: skip (Metabase not running); other: failure. Logs are
+time (trial T-9). Exit 0: success; 3: skip (Metabase or LibreChat not running); other: failure. Logs are
 redacted before they reach Airflow (BR-10.2).
 
 The DAG is created paused; ``start-openmetadata`` unpauses it and ``stop-openmetadata`` pauses
@@ -34,6 +34,9 @@ IMAGE = os.environ.get(
 DOCKER_URL = "unix:///var/run/docker.sock"
 INGEST_NETWORK = "lakehouse-local_openmetadata-ingest"
 IDENTITY_NETWORK = "lakehouse-local_openmetadata-identity"
+# The LibreChat MCP servers, for task agents only (BR-A8); absent until LibreChat first starts.
+LIBRECHAT_NETWORK = "lakehouse-local_librechat"
+OPTIONAL_NETWORKS = frozenset({LIBRECHAT_NETWORK})
 MEMORY_LIMIT = os.environ.get("LAKEHOUSE_OPENMETADATA_TASK_MEMORY", "1536m")
 EXIT_SKIP = 3
 ROLE_LABEL = "openmetadata-ingestion"
@@ -48,6 +51,7 @@ TASK_SECRETS = {
     "access": ("sync-bot-token", "keycloak-sync-secret"),
     "lineage": ("sync-bot-token", "starrocks-lineage-password"),
     "grants": ("sync-bot-token", "starrocks-grants-password"),
+    "agents": ("sync-bot-token",),
 }
 LOGGER = logging.getLogger(__name__)
 
@@ -78,13 +82,16 @@ def mounts(task: str, host_root: Path) -> dict[str, dict[str, str]]:
         # The directory, not the file: volumes are keyed by host path, and data_products.py is already
         # bound next to the package (a second bind of the same file replaced the first; 2026-12-18).
         volumes[str(host_root / "infra/products")] = {"bind": "/opt/lakehouse/infra/products", "mode": "ro"}
+    if task == "agents":  # the agent, its MCP servers and models come from LibreChat's own file (BR-A1)
+        volumes[str(host_root / "infra/librechat/librechat.yaml")] = {"bind": "/opt/lakehouse/librechat/librechat.yaml", "mode": "ro"}
     for name in TASK_SECRETS[task]:
         volumes[str(staging / "openmetadata" / name)] = {"bind": f"/run/secrets/openmetadata/{name}", "mode": "ro"}
     return volumes
 
 
 def networks(task: str) -> list[str]:
-    return [INGEST_NETWORK, IDENTITY_NETWORK] if task == "access" else [INGEST_NETWORK]
+    extra = {"access": [IDENTITY_NETWORK], "agents": [LIBRECHAT_NETWORK]}.get(task, [])
+    return [INGEST_NETWORK, *extra]
 
 
 def redact(output: bytes | str) -> str:
@@ -125,7 +132,13 @@ def run_task(task: str, environment: str | None = None, **context: object) -> No
             labels={"lakehouse-local.role": ROLE_LABEL, "lakehouse-local.dag-id": DAG_ID, "lakehouse-local.run-id": run_id},
         )
         for network in wanted[1:]:
-            client.networks.get(network).connect(container)
+            try:
+                client.networks.get(network).connect(container)
+            except docker.errors.NotFound:
+                if network not in OPTIONAL_NETWORKS:
+                    raise
+                # LibreChat never started: its servers can't answer, and the task skips (BR-A7).
+                LOGGER.info("Network %s doesn't exist yet; %s runs without it.", network, task)
         previous = signal.getsignal(signal.SIGTERM)
 
         def stop_container(signum, frame):  # Airflow terminates the task: don't leave the container running
@@ -168,7 +181,7 @@ def _task(dag: DAG, task: str, environment: str | None = None, trigger_rule: str
 
 with DAG(
     dag_id=DAG_ID,
-    description="OpenMetadata: StarRocks, Metabase and Airflow metadata, access, data values, latest lineage and StarRocks access grants.",
+    description="OpenMetadata: StarRocks, Metabase and Airflow metadata, access, data values, latest lineage, StarRocks access grants and the LibreChat data agent.",
     schedule="0 3 * * *",
     start_date=datetime(2026, 12, 1, tzinfo=timezone.utc),
     catchup=False,
@@ -199,3 +212,5 @@ with DAG(
     [*metadata, airflow_task] >> lineage
     # Live StarRocks grants on the product schemas and tables, once the catalog holds them (BR-G6.5).
     access >> access_grants
+    # The LibreChat data agent, its MCP servers and models, linked to the data products (BR-A1).
+    access >> _task(dag, "agents", trigger_rule=TriggerRule.NONE_FAILED)

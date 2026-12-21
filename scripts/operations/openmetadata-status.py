@@ -78,6 +78,9 @@ def catalog_counts() -> list[str]:
         lines.append(f"  Airflow: {len(pipelines)} pipelines ({sum(1 for p in pipelines if not p.get('domains'))} without a product, platform DAGs included)")
         lines.append(f"  Tables and dashboards without a product domain: {unassigned}")
         lines.append(access_grants_line(with_grants))
+        servers = om.list_all("/v1/mcpServers", service="librechat_mcp", fields="tools")
+        applications = [a for a in om.list_all("/v1/aiApplications") if a.get("sourceCode") == "infra/librechat/librechat.yaml"]
+        lines.append(agent_catalog_line(servers, applications, om.list_all("/v1/llmModels", service="anthropic")))
         lines += data_product_lines(om)
         return lines
     except Exception as error:  # noqa: BLE001 - a safe message only
@@ -92,6 +95,15 @@ def access_grants_line(entities: list[dict]) -> str:
     if not held:
         return "  Access grants: not written yet (task grants)"
     return f"  Access grants: on {len(held)} schemas and tables; {manual} manual row(s) (grants not made by the platform)"
+
+
+def agent_catalog_line(servers: list[dict], applications: list[dict], models: list[dict]) -> str:
+    """BR-A9: the LibreChat data agent, its MCP servers with their tools, and its models."""
+    if not servers and not applications:
+        return "  Agent catalog: not written yet (task agents; it skips while LibreChat isn't running)"
+    tools = sum(len(s.get("tools") or []) for s in servers)
+    names = ", ".join(sorted(a.get("displayName") or a["name"] for a in applications)) or "no agent"
+    return f"  Agent catalog: {names}; {len(servers)} MCP server(s) with {tools} tool(s); {len(models)} model(s)"
 
 
 def data_product_lines(om) -> list[str]:
