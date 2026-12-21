@@ -149,3 +149,13 @@ The complete audit history through intent `20261218-openmetadata-starrocks-grant
 **Context**: CONSTRUCTION - Build and Test (paused)
 **User**: cdiogo1979
 **Email**: cdiogo@gmail.com
+
+---
+
+## Pause: Branch Pushed and Test Entities Deleted
+**Timestamp**: 2026-12-21T14:30:00Z
+**User Input**: "yes, push the branch and delete the test entries"
+**AI Response**: Pushed om-ai-agents to origin with no PR. Hard-deleted aiApplication lakehouse-data-agent, then mcpService librechat_mcp and llmService anthropic (recursive: 2 MCP servers, 2 LLM models) with the sync bot. The catalog now lists no MCP services, LLM services, MCP servers, LLM models or AI applications. State file Pause section updated.
+**Context**: CONSTRUCTION - Build and Test (paused)
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com

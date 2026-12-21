@@ -69,4 +69,5 @@
 - **Why:** the entities are written correctly, and the REST API and the `all` search index hold them. But the 2.1.1 UI's Explore and search use the `dataAsset` index, which doesn't include `aiApplication`, `llmModel` or `mcpServer`, and the UI has no pages for them. Neither admins nor owners can see them.
 - **Decision (user):** pause the intent and keep the work on branch `om-ai-agents`, undeployed.
 - **To resume:** check an OpenMetadata release whose UI lists AI applications. Rerun the trial (connector, references), Build and Test, then Deploy. Alternative not chosen: also show the agent on the data products.
-- **Live state:** the catalog holds the entities written by the Build and Test runs (`librechat_mcp`, `anthropic` and `lakehouse-data-agent`), and `main` doesn't manage them.
+- **Live state:** the Build and Test entities (`lakehouse-data-agent`, and the `librechat_mcp` and `anthropic` services with their servers and models) were permanently deleted on 2026-12-21, so the catalog holds no AI entities from this intent. Resuming recreates them in one run.
+- **Branch:** `om-ai-agents` is pushed to GitHub with no PR.
