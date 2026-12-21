@@ -203,6 +203,12 @@ class SetupChange:
 SETUP_WRITES = ("create", "update")
 
 
+def _same_relation(have: dict, relation: RelationType) -> bool:
+    """Every field the platform sets is as wanted. OpenMetadata adds fields of its own (``sourceMax``,
+    ``targetMax`` from the cardinality), which are not compared."""
+    return all(have.get(key) == value for key, value in relation.setting().items())
+
+
 def merge_relation_types(current: tuple[dict, ...], desired: tuple[RelationType, ...]) -> list[dict]:
     """The setting's new list: every entry as read, managed ones replaced, missing managed ones added (SR-2, SR-8)."""
     wanted = {t.name: t.setting() for t in desired}
@@ -231,7 +237,7 @@ def plan_setup(desired: Setup, current: Current, used: dict[tuple[str, str], int
             changes.append(SetupChange("relation_type", relation.name, "create"))
         elif not _managed(have):
             changes.append(SetupChange("relation_type", relation.name, "conflict", "exists and is not managed"))
-        elif have != relation.setting():
+        elif not _same_relation(have, relation):
             changes.append(SetupChange("relation_type", relation.name, "update"))
     for spec in desired.properties:
         have = current.properties.get(spec.name)
@@ -245,7 +251,8 @@ def plan_setup(desired: Setup, current: Current, used: dict[tuple[str, str], int
             changes.append(SetupChange("property", spec.name, "conflict", f"type {have.type_name}, wanted {spec.type_name}"))
             continue
         values = target_values(spec, have, used)
-        if have.description != spec.description or (values is not None and values != have.values):
+        # OpenMetadata stores enum values sorted: compare them as sets.
+        if have.description != spec.description or (values is not None and set(values) != set(have.values or ())):
             added = [v for v in values or () if v not in (have.values or ())]
             removed = [v for v in have.values or () if v not in (values or ())]
             detail = "; ".join(part for part in (added and f"add {', '.join(added)}", removed and f"remove {', '.join(removed)}") if part)

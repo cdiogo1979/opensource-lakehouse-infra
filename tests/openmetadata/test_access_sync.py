@@ -140,12 +140,20 @@ class FakeOpenMetadata:
             assert body["config_type"] == "glossaryTermRelationSettings"
             names = [t["name"] for t in body["config_value"]["relationTypes"]]
             assert len(names) == len(set(names)) and all(t["name"] in names for t in BUILT_IN_RELATIONS)
+            # As OpenMetadata 2.1.1: the cardinality's bound is stored as sourceMax or targetMax.
+            for entry in body["config_value"]["relationTypes"]:
+                bound = {"MANY_TO_ONE": "sourceMax", "ONE_TO_MANY": "targetMax"}.get(entry.get("cardinality"))
+                if bound:
+                    entry[bound] = 1
             self.relation_setting = body
             return copy.deepcopy(body)
         if path.startswith("/v1/metadata/types/"):  # add or update one custom property
             entity_type = next(t for t in self.entity_types.values() if t["id"] == path.split("/")[-1])
             type_name = next(n for n, i in FIELD_TYPES.items() if i == body["propertyType"]["id"])
             prop = {**body, "propertyType": {**body["propertyType"], "name": type_name}}
+            config = (prop.get("customPropertyConfig") or {}).get("config")
+            if isinstance(config, dict) and "values" in config:  # OpenMetadata keeps enum values sorted
+                config["values"] = sorted(config["values"])
             entity_type["customProperties"] = [p for p in entity_type["customProperties"] if p["name"] != body["name"]] + [prop]
             return copy.deepcopy(entity_type)
         if kind == "teams":
