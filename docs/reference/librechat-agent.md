@@ -9,7 +9,9 @@ The agent is LibreChat with one model spec, **Lakehouse Data Agent** (Anthropic 
 | `semantic-models` | Serves each data product's semantic models (`semantic_models/**/*.yml` in the product repository, Apache Ossie format): datasets, fields, joins, metrics, instructions and known-good SQL, with table names rewritten to the chosen environment. Tools `list_models` and `describe_model`. | The product repositories on GitHub (read only); no database |
 | `starrocks` | Runs one read statement at a time in StarRocks as the person in the chat, with their own roles. Tools `oauth2_login`, `oauth2_logout`, `read_query`, `table_overview`, `db_summary`, `set_session_db`. | StarRocks only, from the agent subnet |
 
-It is a separate module: `start` never starts it, and it uses about 1.5 GiB while running.
+The module also has a second model spec, the **Glossary Steward**, for data product owners. It keeps a product's glossary in OpenMetadata and maps columns to terms, with its own two MCP servers (`openmetadata`, `glossary`): see [Glossary Steward](glossary-steward.md).
+
+It is a separate module: `start` never starts it, and it uses about 1.75 GiB while running.
 
 ## Start, use, stop
 
@@ -63,7 +65,7 @@ It is a separate module: `start` never starts it, and it uses about 1.5 GiB whil
 |---|---|
 | Agent instructions, MCP servers and their allow-list (`mcpSettings.allowedDomains`), trimmed interface | `infra/librechat/librechat.yaml` (read-only mount; restart `librechat` after a change). A new MCP server must also be added to the allow-list, or LibreChat refuses it with "Domain ... is not allowed" |
 | Port, subnet | `.env`: `LIBRECHAT_HOST_PORT` (3080), `STARROCKS_AGENT_SUBNET` (a /8, /16 or /24) |
-| Memory limits | `LIBRECHAT_MEMORY_LIMIT` 640m, `LIBRECHAT_MONGODB_MEMORY_LIMIT` 384m, `SEMANTIC_MODELS_MCP_MEMORY_LIMIT` 256m, `STARROCKS_MCP_MEMORY_LIMIT` 256m |
+| Memory limits | `LIBRECHAT_MEMORY_LIMIT` 640m, `LIBRECHAT_MONGODB_MEMORY_LIMIT` 384m, `SEMANTIC_MODELS_MCP_MEMORY_LIMIT` 256m, `STARROCKS_MCP_MEMORY_LIMIT` 256m, `GLOSSARY_MCP_MEMORY_LIMIT` 256m |
 | Secrets | `.runtime/container-mounts/librechat.env` (0600), written by `scripts/setup/prepare-librechat.py` from `.runtime/credentials/` (LibreChat keys, the `librechat` client secret, the Anthropic key); never printed |
 | Images | `local/lakehouse-librechat:v0.8.9` (upstream, pinned, plus a patch so LibreChat accepts the platform's HTTP Keycloak issuer), `local/lakehouse-semantic-models-mcp:1.0.0`, `local/lakehouse-starrocks-mcp:058051b` (the StarRocks MCP server at that commit, with the read-only launcher), `mongo:8.0.20` |
 

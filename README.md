@@ -15,7 +15,7 @@
 7. [Security](#security) ([full page](docs/security.md))
 8. [All documentation](#all-documentation)
    - [Components in depth](docs/components.md)
-   - Reference: [Data products](docs/reference/data-products.md), [AI-DLC](docs/reference/aidlc.md), [Identity](docs/reference/identity.md), [Polaris](docs/reference/polaris.md), [RustFS](docs/reference/rustfs.md), [JupyterHub](docs/reference/jupyterhub.md), [Airflow](docs/reference/airflow.md), [StarRocks](docs/reference/starrocks.md), [LibreChat data agent](docs/reference/librechat-agent.md), [Jenkins](docs/reference/jenkins.md), [Metabase BI](docs/reference/metabase.md), [OpenMetadata catalog](docs/reference/openmetadata.md), [Workload Python](docs/reference/workload-python.md), [Streaming checkpoints](docs/reference/streaming-checkpoints.md), [Spark lineage](docs/reference/spark-lineage.md), [Observability](docs/reference/observability.md), [Operations](docs/reference/operations.md), [Scripts](docs/reference/scripts.md), [Vulnerability alerts](docs/reference/vulnerability-alerts.md), [Known limitations](docs/reference/limitations.md)
+   - Reference: [Data products](docs/reference/data-products.md), [AI-DLC](docs/reference/aidlc.md), [Identity](docs/reference/identity.md), [Polaris](docs/reference/polaris.md), [RustFS](docs/reference/rustfs.md), [JupyterHub](docs/reference/jupyterhub.md), [Airflow](docs/reference/airflow.md), [StarRocks](docs/reference/starrocks.md), [LibreChat data agent](docs/reference/librechat-agent.md), [Glossary Steward](docs/reference/glossary-steward.md), [Jenkins](docs/reference/jenkins.md), [Metabase BI](docs/reference/metabase.md), [OpenMetadata catalog](docs/reference/openmetadata.md), [Workload Python](docs/reference/workload-python.md), [Streaming checkpoints](docs/reference/streaming-checkpoints.md), [Spark lineage](docs/reference/spark-lineage.md), [Observability](docs/reference/observability.md), [Operations](docs/reference/operations.md), [Scripts](docs/reference/scripts.md), [Vulnerability alerts](docs/reference/vulnerability-alerts.md), [Known limitations](docs/reference/limitations.md)
    - [Changelog](CHANGELOG.md) and [Platform evolution](docs/evolution.md)
 9. [Known limitations](#known-limitations) ([full list](docs/reference/limitations.md))
 10. [Future work](#future-work) ([details](docs/future-work.md))
@@ -233,6 +233,7 @@ It's meant for one machine: see [Security](docs/security.md) for every layer, th
   - [Polaris](docs/reference/polaris.md), [RustFS](docs/reference/rustfs.md)
   - [JupyterHub](docs/reference/jupyterhub.md), [Airflow and the DAG factory](docs/reference/airflow.md), [StarRocks](docs/reference/starrocks.md), [Jenkins](docs/reference/jenkins.md)
   - [LibreChat data agent: questions answered from the semantic models, queried as you](docs/reference/librechat-agent.md)
+  - [Glossary Steward: glossary terms and column mapping in OpenMetadata, as you](docs/reference/glossary-steward.md)
   - [Metabase BI: dashboards on the products' tables, metrics from the semantic models](docs/reference/metabase.md)
   - [OpenMetadata catalog: tables, dashboards, DAGs and the latest lineage](docs/reference/openmetadata.md)
   - [Workload Python environment](docs/reference/workload-python.md), [Streaming checkpoints](docs/reference/streaming-checkpoints.md), [Spark lineage](docs/reference/spark-lineage.md)
@@ -255,7 +256,7 @@ The most important ones; all of them, with workarounds, are in [Known limitation
 - **StarRocks**: no Iceberg table drops through it; after a restart, password logins recover within five minutes; a materialized view stops refreshing if its author leaves every product group.
 - **Repositories and packages**: product repositories must be public; a product's extra packages come from public PyPI on every run and need aarch64 wheels.
 - **Jenkins**: no webhooks (scans every 5 and 30 minutes), and pull request discovery is github.com only and unauthenticated.
-- **LibreChat data agent**: questions, models, SQL and the rows it reads go to the Anthropic API; open it at `127.0.0.1`, not `localhost`; it needs StarRocks and about 1.5 GiB.
+- **LibreChat data agent**: questions, models, SQL and the rows it reads go to the Anthropic API; open it at `127.0.0.1`, not `localhost`; it needs StarRocks and about 1.75 GiB. Its Glossary Steward needs OpenMetadata and writes only what the owner approves.
 - **Metabase BI**: it queries StarRocks as one service user per product and environment, not as you (each query is tagged with the Metabase user); Metabase's own password sign-in stays on; it needs StarRocks and about 2.2 GiB.
 - **OpenMetadata catalog**: it is refreshed once a day (or on demand), so it lags the platform; lineage shows only each table's latest write; it needs StarRocks, Airflow, about 2.8 GiB at rest plus 1.5 GiB while syncing, and an 8 GB image download.
 - **RustFS console**: the bucket-list page keeps reloading for Keycloak users (upstream bug); open a bucket directly.

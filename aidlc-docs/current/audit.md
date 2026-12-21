@@ -280,3 +280,43 @@ The complete audit history through intent `20261218-openmetadata-starrocks-grant
 **Context**: CONSTRUCTION - Code Generation (unit 2)
 **User**: cdiogo1979
 **Email**: cdiogo@gmail.com
+
+---
+
+## Code Generation (unit 2): Approval; Functional Design (unit 3): Answers and Artifacts
+**Timestamp**: 2026-12-21T21:55:00Z
+**User Input**: "approve and continue"; wizard: Q1 "Sonnet 5.5 (Recommended)", Q2 "Type apply + code (Recommended)", Q3 "Show my work queue (Recommended)".
+**AI Response**: Unit 2 code approved (APG-03). Unit 3 plan construction/plans/glossary-steward-agent-functional-design-plan.md (A, A, A); artifacts construction/glossary-steward-agent/functional-design/ domain-entities.md, business-rules.md (AR-1 to AR-14), business-logic-model.md. Approval requested.
+**Context**: CONSTRUCTION - Functional Design (unit 3)
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
+
+## Functional Design (unit 3): Approval; Infrastructure Design (unit 3): Artifacts
+**Timestamp**: 2026-12-21T22:10:00Z
+**User Input**: "approve and continue"
+**AI Response**: Unit 3 functional design approved. Infrastructure design plan construction/plans/glossary-steward-agent-infrastructure-design-plan.md (no questions: decided in functional design and unit 2); artifacts construction/glossary-steward-agent/infrastructure-design/ infrastructure-design.md, deployment-architecture.md. Approval requested.
+**Context**: CONSTRUCTION - Infrastructure Design (unit 3)
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
+
+## Infrastructure Design (unit 3): Approval; Code Generation (unit 3): Plan
+**Timestamp**: 2026-12-21T22:20:00Z
+**User Input**: "approve and continue"
+**AI Response**: Unit 3 infrastructure design approved. Code generation plan construction/plans/glossary-steward-agent-code-generation-plan.md (9 steps). Approval requested.
+**Context**: CONSTRUCTION - Code Generation (unit 3), Part 1 Planning
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---
+
+## Code Generation (unit 3): Plan Approval and Generation
+**Timestamp**: 2026-12-21T23:05:00Z
+**User Input**: "approve and continue"
+**AI Response**: Plan approved; steps 1 to 9 done: skill files, assembler with --check, librechat.yaml (two OAuth MCP servers, allow-list, glossary-steward spec), sign-in client registration, prepare/start/status, compose, tests (host 1371 passed, 6 skipped), docs (glossary-steward.md and updates), summary construction/glossary-steward-agent/code/summary.md; one local commit on om-glossary. Approval requested.
+**Context**: CONSTRUCTION - Code Generation (unit 3), Part 2 Generation
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com

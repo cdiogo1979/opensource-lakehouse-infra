@@ -3,7 +3,8 @@
 
 Reads the Anthropic API key the operator put in .runtime/credentials/anthropic-api-key,
 creates LibreChat's own keys and the Keycloak client secret once (in
-.runtime/credentials, mode 0600), and writes them to
+.runtime/credentials, mode 0600), adds the Glossary Steward's OpenMetadata sign-in client id
+(a public client, not a secret; "not-registered" until it is), and writes them to
 .runtime/container-mounts/librechat.env (mode 0600). No value is ever printed.
 Everything that is not a secret is in compose.librechat.yml.
 
@@ -13,6 +14,7 @@ Exit codes: 0 written (or unchanged), 2 the Anthropic API key is missing or inva
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
 import secrets
@@ -25,6 +27,9 @@ CREDENTIALS = ROOT / ".runtime" / "credentials"
 CONTAINER_MOUNTS = ROOT / ".runtime" / "container-mounts"
 ANTHROPIC_KEY_FILE = CREDENTIALS / "anthropic-api-key"
 ENV_FILE = CONTAINER_MOUNTS / "librechat.env"
+# The Glossary Steward's sign-in client (scripts/setup/register-openmetadata-mcp-client.py).
+OAUTH_CLIENT_FILE = CREDENTIALS / "openmetadata-librechat-oauth-client.json"
+NOT_REGISTERED = "not-registered"
 CLIENT_SECRET_FILE = "keycloak-librechat-client-secret"
 
 # Environment variable -> (credential file, byte length of a new random value).
@@ -62,6 +67,20 @@ def read_anthropic_key(path: Path | None = None) -> str | None:
         return None
     path.chmod(0o600)
     return value
+
+
+def openmetadata_client_id(path: Path | None = None) -> str:
+    """The registered client's id, or NOT_REGISTERED (the Glossary Steward then cannot sign in)."""
+    path = path or OAUTH_CLIENT_FILE
+    if path.is_symlink() or not path.is_file():
+        return NOT_REGISTERED
+    try:
+        client_id = json.loads(path.read_text(encoding="utf-8")).get("client_id")
+    except (OSError, ValueError, AttributeError):
+        return NOT_REGISTERED
+    if not isinstance(client_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:\-]{1,128}", client_id):
+        return NOT_REGISTERED
+    return client_id
 
 
 def render_env(values: dict[str, str]) -> str:
@@ -102,6 +121,7 @@ def main() -> int:
     runtime = _prepare_runtime()
     values = {name: runtime.read_or_create(file, secrets.token_hex(size)) for name, (file, size) in GENERATED.items()}
     values["ANTHROPIC_API_KEY"] = key
+    values["OPENMETADATA_MCP_CLIENT_ID"] = openmetadata_client_id()
     changed = write_private(ENV_FILE, render_env(values))
     state = "written" if changed else "unchanged"
     print(f"LibreChat environment {state}: {ENV_FILE.relative_to(ROOT)} (mode 0600; values not shown).")

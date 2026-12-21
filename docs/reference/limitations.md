@@ -44,8 +44,9 @@ For everyone. Back to the [README](../../README.md). How to investigate the oper
   - Questions, semantic models, SQL and the rows the agent reads go to the Anthropic API.
   - Open it at `http://127.0.0.1:3080`, not `localhost` (the sign-in cookies belong to that host). The image is patched at build so LibreChat accepts the plain-HTTP Keycloak issuer; a LibreChat upgrade that changes that code fails the build until the patch is updated.
   - The first query of a chat session asks the person to sign in to StarRocks through a link; the sign-in ends after an hour idle.
-  - It needs StarRocks, and about 1.5 GiB while running. Its first start after an upgrade recreates Keycloak and the StarRocks FE once (queries pause for about a minute).
+  - It needs StarRocks, and about 1.75 GiB while running. Its first start after an upgrade recreates Keycloak and the StarRocks FE once (queries pause for about a minute).
   - Its MCP servers must be listed in `mcpSettings.allowedDomains`, and the people's role must keep MCP use on, or the agent has no tools.
+  - The Glossary Steward ([Glossary Steward](glossary-steward.md)) needs OpenMetadata, and its sign-in client is registered only when `start-librechat` runs while OpenMetadata runs; after an OpenMetadata reset the client must be registered again. Each person signs in to OpenMetadata once per server (two sign-ins). Its tokens last 10 minutes and depend on LibreChat's refresh. Certification is set by the admin command `glossary-certify`, not by the agent.
 - **Metabase BI** ([Metabase BI](metabase.md)):
   - It queries StarRocks as a service user per product and environment, so StarRocks sees the Metabase user only in the statement comment; row-level differences between people of one role don't exist in Metabase.
   - Metabase's password sign-in can't be turned off in OSS, and LDAP sign-in has no password reset there; change passwords in Keycloak.

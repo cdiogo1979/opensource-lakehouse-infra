@@ -1,0 +1,27 @@
+# Code Summary: unit 3 `glossary-steward-agent`
+
+Plan: `../../plans/glossary-steward-agent-code-generation-plan.md`. Design: `../functional-design/`, `../infrastructure-design/`.
+
+## Files
+| File | What |
+|---|---|
+| `infra/librechat/skills/glossary-steward/00-contract.md` | Role, the two servers and their tools, rules (AR-2, AR-6 to AR-10, AR-12), writing (AR-3 to AR-5: change sets only, `Approval code`, `apply <code>`, verify), the answer format (AR-1), the start (AR-7) |
+| `infra/librechat/skills/glossary-steward/{glossary-terms,column-mapping,lineage-propagation,glossary-health}.md` | The four skills' flows (business-logic-model.md), with the change kinds of `plan_changes` |
+| `scripts/setup/assemble-agent-instructions.py` | Assembles the skills (name order, `## Skill: <name>`) into the spec's `promptPrefix` between marker comments; in-place write (same inode); `--check` (exit 1 on drift) |
+| `infra/librechat/librechat.yaml` | `allowedDomains` + `glossary-mcp:8000`, `openmetadata:8585`, `localhost:8585`; `mcpServers.openmetadata` and `mcpServers.glossary` (OAuth, shared anchor, `${OPENMETADATA_MCP_CLIENT_ID}`, LibreChat's default callback); spec `glossary-steward` (not default) |
+| `scripts/setup/register-openmetadata-mcp-client.py` | Registers the public client once (`/mcp/register`, both callbacks, PKCE, no secret); record `.runtime/credentials/openmetadata-librechat-oauth-client.json`; re-registers on a port change; keeps the record when OpenMetadata is down; `--status`; exit 0 always |
+| `scripts/setup/prepare-librechat.py` | `OPENMETADATA_MCP_CLIENT_ID` in `librechat.env` (`not-registered` without a valid record) |
+| `scripts/lakehouse.sh` | `start_librechat` registers before preparing; `librechat-status` line; ready message names the Steward |
+| `compose.librechat.yml` | `librechat` joins `openmetadata-web`, depends on `glossary-mcp` healthy |
+| `tests/librechat/test_glossary_steward_agent.py` | PBT: assembly deterministic and round-trips through the YAML block (PBT-02, PBT-03), every skill once in name order (PBT-07); drift test; skills name only existing tools and change kinds; contract rules; specs, servers, allow-list; registration (new, kept, port change, down, refused); prepare |
+| `tests/librechat/test_librechat_module_contract.py` | Updated: librechat's networks, two specs (data agent default), allow-list, env keys |
+| Docs | `docs/reference/glossary-steward.md` (FR-15) new; `librechat-agent.md`, `journeys/data-product-owner.md`, `components.md`, `scripts.md`, `limitations.md`, README |
+
+## Tests
+Host suite (`tests`, without jupyterhub): 1371 passed, 6 skipped. `assemble-agent-instructions.py --check`: current.
+
+## Open for Build and Test
+- LibreChat v0.8.9 accepts the OAuth entries: `${OPENMETADATA_MCP_CLIENT_ID}` resolved in `oauth.client_id`, the YAML anchor, explicit endpoints without discovery, public client (no secret) with PKCE.
+- OpenMetadata accepts a token request from `openmetadata:8585` for a code issued through `localhost:8585` (issuer `http://localhost:8585/mcp`).
+- Token refresh after 600 s; the spec menu shows both specs with `modelSelect: false`.
+- A full run on tpch: queue, mapping, apply code, verify, propagation, uat copy.

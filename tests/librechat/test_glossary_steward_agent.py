@@ -1,0 +1,270 @@
+"""The Glossary Steward agent (unit 3): skill assembly, its LibreChat configuration and sign-in client (C1, C2, C7)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import stat
+import urllib.error
+from pathlib import Path
+
+import pytest
+import yaml
+from hypothesis import assume, given, settings, strategies as st
+
+ROOT = Path(__file__).resolve().parents[2]
+CONFIG_PATH = ROOT / "infra/librechat/librechat.yaml"
+CONFIG = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
+SKILLS = ROOT / "infra/librechat/skills/glossary-steward"
+SKILL_FILES = ["00-contract.md", "column-mapping.md", "glossary-health.md", "glossary-terms.md", "lineage-propagation.md"]
+
+
+def load(name: str, path: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+assembler = load("assemble_agent_instructions", "scripts/setup/assemble-agent-instructions.py")
+registration = load("register_openmetadata_mcp_client", "scripts/setup/register-openmetadata-mcp-client.py")
+
+
+def steward():
+    return next(spec for spec in CONFIG["modelSpecs"]["list"] if spec["name"] == "glossary-steward")
+
+
+# Assembly (C2)
+
+line = st.text(alphabet=st.characters(blacklist_categories=("Cs", "Cc"), blacklist_characters="\t  \x85"), max_size=40)
+skill_text = st.lists(line, min_size=1, max_size=8).map("\n".join).filter(lambda text: text.strip())
+skill_files = st.dictionaries(st.from_regex(r"[0-9]{2}-[a-z]{1,8}\.md|[a-z]{1,8}(-[a-z]{1,6})?\.md", fullmatch=True), skill_text,
+                              min_size=1, max_size=5)
+CONFIG_SHAPE = "a: 1\nlist:\n  - name: x\n    preset:\n      {begin}\n      {end}\nafter: 2\n"
+
+
+@settings(max_examples=150, deadline=None)
+@given(skill_files)
+def test_assembly_is_deterministic_and_round_trips(files):
+    """PBT-02/03: write then extract gives the assembly back; writing again changes nothing."""
+    instructions = assembler.assemble(files)
+    assert instructions == assembler.assemble(dict(reversed(list(files.items()))))
+    config = CONFIG_SHAPE.format(begin=assembler.BEGIN, end=assembler.END)
+    written = assembler.replace_block(config, instructions)
+    assert assembler.extract(written) == instructions
+    assert assembler.replace_block(written, instructions) == written
+    assert written.startswith("a: 1\n") and written.endswith("after: 2\n")
+    assert yaml.safe_load(written)["list"][0]["preset"]["promptPrefix"] == instructions
+
+
+@settings(max_examples=150, deadline=None)
+@given(skill_files)
+def test_every_skill_appears_once_in_name_order(files):
+    """PBT-07 invariant: one heading per file, in name order, each with its body."""
+    names = [assembler.skill_name(name) for name in sorted(files)]
+    assume(len(set(names)) == len(names))
+    instructions = assembler.assemble(files)
+    cursor = 0
+    for file_name, name in zip(sorted(files), names):
+        heading = f"## Skill: {name}\n\n"
+        body = "\n".join(text.rstrip() for text in files[file_name].strip("\n").splitlines())
+        assert instructions.startswith(heading + body, cursor)
+        cursor += len(heading + body) + 2
+    assert cursor == len(instructions) + 1
+
+
+def test_tabs_and_missing_markers_are_refused():
+    with pytest.raises(assembler.AssemblyError):
+        assembler.assemble({"a.md": "x\ty"})
+    with pytest.raises(assembler.AssemblyError):
+        assembler.assemble({})
+    with pytest.raises(assembler.AssemblyError):
+        assembler.replace_block("a: 1\n", "x\n")
+
+
+def test_committed_instructions_match_the_skill_files():
+    """Drift: run scripts/setup/assemble-agent-instructions.py after editing a skill."""
+    assert sorted(path.name for path in SKILLS.glob("*.md")) == SKILL_FILES
+    expected = assembler.assemble(assembler.read_skills(SKILLS))
+    assert steward()["preset"]["promptPrefix"] == expected
+    assert assembler.main(["--check"]) == 0
+
+
+def test_check_fails_on_drift_and_write_keeps_the_inode(tmp_path, monkeypatch, capsys):
+    config = tmp_path / "librechat.yaml"
+    config.write_text(CONFIG_SHAPE.format(begin=assembler.BEGIN, end=assembler.END))
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "00-contract.md").write_text("Be careful.\n")
+    monkeypatch.setattr(assembler, "ROOT", tmp_path)
+    monkeypatch.setattr(assembler, "CONFIG", config)
+    monkeypatch.setattr(assembler, "SKILLS", skills)
+    inode = config.stat().st_ino
+    assert assembler.main(["--check"]) == 1
+    assert assembler.main([]) == 0 and config.stat().st_ino == inode
+    assert assembler.main(["--check"]) == 0
+    assert "Be careful." in yaml.safe_load(config.read_text())["list"][0]["preset"]["promptPrefix"]
+
+
+# The skills name only tools that exist
+
+SERVER_SOURCE = (ROOT / "infra/glossary-mcp/glossary_mcp/server.py").read_text(encoding="utf-8")
+GLOSSARY_TOOLS = set(re.findall(r"@server\.tool\(.*?\)\n\s+async def (\w+)\(", SERVER_SOURCE, flags=re.S))
+OPENMETADATA_TOOLS = {tool["name"] for tool in json.loads((ROOT / "tests/glossary_mcp/fixtures/openmetadata-mcp-tools.json").read_text())["tools"]}
+CHANGE_KINDS = {"create_term", "update_term", "relate_terms", "deprecate_term", "map_column", "unmap_column", "set_column_status",
+                "set_table_entity", "set_table_layer"}
+
+
+def test_the_tool_lists_are_known():
+    assert len(GLOSSARY_TOOLS) == 12 and "plan_changes" in GLOSSARY_TOOLS
+    assert {"get_user_context", "search_metadata", "get_entity_details", "get_entity_lineage", "create_entity", "patch_entity"} <= OPENMETADATA_TOOLS
+    assert all(f"{kind} (" in SERVER_SOURCE for kind in CHANGE_KINDS)
+
+
+def test_skills_name_only_existing_tools_and_change_kinds():
+    prompt = steward()["preset"]["promptPrefix"]
+    named = set(re.findall(r"`([a-z]+(?:_[a-z]+)+)`", prompt))
+    unknown = named - GLOSSARY_TOOLS - OPENMETADATA_TOOLS - CHANGE_KINDS - {"core_of", "replaced_by", "analysis_plan"}
+    assert not unknown, unknown
+    # Every glossary tool is used by some skill.
+    assert all(f"`{tool}`" in prompt for tool in GLOSSARY_TOOLS)
+
+
+def test_contract_holds_the_approval_and_answer_rules():
+    contract = (SKILLS / "00-contract.md").read_text()
+    for text in ("Approval code: <the first 8 characters of digest>", "`apply <that code>`", "`verify_changes`",
+                 "**Result**", "**Analysis plan**", "**Unknowns**", "**Recommendations**",
+                 "`result`, `analysis_plan`, `unknowns` and `recommendations`", "`get_user_context`", "`work_queue`",
+                 "glossary-certify", "Never ask for a password or a token"):
+        assert text in contract, text
+    order = ["### Your two servers", "### Rules", "### Writing", "### Answer format", "### When the first message names nothing"]
+    positions = [contract.index(heading) for heading in order]
+    assert positions == sorted(positions)
+
+
+# librechat.yaml (C1, C7)
+
+
+def test_two_specs_and_the_data_agent_stays_default():
+    specs = CONFIG["modelSpecs"]["list"]
+    assert [spec["name"] for spec in specs] == ["lakehouse-data-agent", "glossary-steward"]
+    assert specs[0]["default"] is True and "default" not in specs[1]
+    spec = steward()
+    assert spec["label"] == "Glossary Steward" and spec["mcpServers"] == ["openmetadata", "glossary"]
+    assert spec["preset"]["endpoint"] == "anthropic" and spec["preset"]["model"] == "claude-sonnet-5-5"
+    assert spec["conversation_starters"][0] == "Show my work queue"
+
+
+def test_steward_servers_sign_in_with_openmetadata():
+    servers = CONFIG["mcpServers"]
+    assert servers["openmetadata"]["url"] == "http://openmetadata:8585/mcp"
+    assert servers["glossary"]["url"] == "http://glossary-mcp:8000/mcp"
+    for name in ("openmetadata", "glossary"):
+        server = servers[name]
+        assert server["requiresOAuth"] is True and server["type"] == "streamable-http" and "startup" not in server
+        oauth = server["oauth"]
+        assert oauth["authorization_url"] == "http://localhost:8585/mcp/authorize"
+        assert oauth["token_url"] == "http://openmetadata:8585/mcp/token"
+        assert oauth["client_id"] == "${OPENMETADATA_MCP_CLIENT_ID}" and "client_secret" not in oauth
+        assert "offline_access" in oauth["scope"].split() and oauth["code_challenge_methods_supported"] == ["S256"]
+        # LibreChat's default callback, which the registration uses.
+        assert "redirect_uri" not in oauth
+
+
+def test_allowed_domains_cover_every_server_and_oauth_url():
+    allowed = set(CONFIG["mcpSettings"]["allowedDomains"])
+    assert allowed == {"http://semantic-models-mcp:8000", "http://starrocks-mcp:8000", "http://glossary-mcp:8000",
+                       "http://openmetadata:8585", "http://localhost:8585"}
+    urls = [server["url"] for server in CONFIG["mcpServers"].values()]
+    urls += [server["oauth"][key] for server in CONFIG["mcpServers"].values() if "oauth" in server
+             for key in ("authorization_url", "token_url", "revocation_endpoint")]
+    for url in urls:
+        assert re.match(r"https?://[^/]+", url).group(0) in allowed, url
+
+
+# The sign-in client (C7)
+
+
+@pytest.fixture
+def record(tmp_path, monkeypatch):
+    monkeypatch.delenv("LIBRECHAT_HOST_PORT", raising=False)
+    monkeypatch.delenv("OPENMETADATA_HOST_PORT", raising=False)
+    return tmp_path / "credentials" / "openmetadata-librechat-oauth-client.json"
+
+
+def test_registers_once_with_both_callbacks(record):
+    calls = []
+
+    def post(url, body):
+        calls.append((url, body))
+        return {"client_id": "abc123-client"}
+
+    assert registration.ensure(post, record) == ("registered", {"client_id": "abc123-client", "redirect_uris": registration.redirect_uris()})
+    url, body = calls[0]
+    assert url == "http://127.0.0.1:8585/mcp/register"
+    assert body["redirect_uris"] == ["http://127.0.0.1:3080/api/mcp/openmetadata/oauth/callback",
+                                     "http://127.0.0.1:3080/api/mcp/glossary/oauth/callback"]
+    assert body["token_endpoint_auth_method"] == "none" and "refresh_token" in body["grant_types"]
+    assert stat.S_IMODE(record.stat().st_mode) == 0o600
+    # Kept on the next start: no second registration.
+    assert registration.ensure(post, record)[0] == "kept" and len(calls) == 1
+    assert registration.status_line(record) == "client abc123-c… registered"
+
+
+def test_registers_again_when_the_port_changes(record, monkeypatch):
+    registration.ensure(lambda url, body: {"client_id": "first"}, record)
+    monkeypatch.setenv("LIBRECHAT_HOST_PORT", "3090")
+    assert "callback port changed" in registration.status_line(record)
+    outcome, kept = registration.ensure(lambda url, body: {"client_id": "second"}, record)
+    assert outcome == "registered" and kept["client_id"] == "second"
+    assert kept["redirect_uris"][0] == "http://127.0.0.1:3090/api/mcp/openmetadata/oauth/callback"
+
+
+def test_openmetadata_down_keeps_what_there_is(record, capsys):
+    def down(url, body):
+        raise urllib.error.URLError("connection refused")
+
+    assert registration.ensure(down, record) == ("unreachable", None) and not record.exists()
+    assert registration.status_line(record).startswith("not registered")
+    registration.write_record({"client_id": "old", "redirect_uris": ["elsewhere"]}, record)
+    assert registration.ensure(down, record) == ("unreachable", {"client_id": "old", "redirect_uris": ["elsewhere"]})
+
+    def refused(url, body):
+        raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+
+    assert registration.ensure(refused, record)[0] == "refused (HTTP 403)"
+    assert registration.ensure(lambda url, body: {"error": "x"}, record)[0] == "refused (no client_id)"
+
+
+def test_main_never_fails(monkeypatch, record, capsys):
+    monkeypatch.setattr(registration, "RECORD", record)
+    monkeypatch.setattr(registration, "register_url", lambda: "http://127.0.0.1:9/mcp/register")
+    monkeypatch.setattr(registration, "ensure", lambda: ("unreachable", None))
+    assert registration.main([]) == 0 and "cannot sign in" in capsys.readouterr().out
+    assert registration.main(["--status"]) == 0
+
+
+@pytest.fixture
+def prepare(tmp_path, monkeypatch):
+    module = load("prepare_librechat_steward", "scripts/setup/prepare-librechat.py")
+    monkeypatch.setattr(module, "OAUTH_CLIENT_FILE", tmp_path / "client.json")
+    return module
+
+
+def test_prepare_passes_the_client_id_or_not_registered(prepare):
+    assert prepare.openmetadata_client_id() == "not-registered"
+    prepare.OAUTH_CLIENT_FILE.write_text(json.dumps({"client_id": "abc-123", "redirect_uris": []}))
+    assert prepare.openmetadata_client_id() == "abc-123"
+    prepare.OAUTH_CLIENT_FILE.write_text(json.dumps({"client_id": "x'; rm"}))
+    assert prepare.openmetadata_client_id() == "not-registered"
+    prepare.OAUTH_CLIENT_FILE.write_text("not json")
+    assert prepare.openmetadata_client_id() == "not-registered"
+
+
+def test_start_registers_before_preparing_and_status_shows_it():
+    lakehouse = (ROOT / "scripts/lakehouse.sh").read_text()
+    start = lakehouse[lakehouse.index("start_librechat() {"):lakehouse.index("stop_librechat() {")]
+    assert start.index("register-openmetadata-mcp-client.py") < start.index("prepare-librechat.py")
+    status = lakehouse[lakehouse.index("show_librechat_status() {"):lakehouse.index("wait_for_librechat_services() {")]
+    assert "register-openmetadata-mcp-client.py --status" in status

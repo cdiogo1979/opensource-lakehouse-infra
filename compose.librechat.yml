@@ -61,13 +61,16 @@ services:
       - 127.0.0.1:${LIBRECHAT_HOST_PORT:-3080}:3080
     volumes:
       - ./infra/librechat/librechat.yaml:/app/librechat.yaml:ro
-    networks: [librechat, librechat-egress, librechat-identity]
+    # openmetadata-web: the Glossary Steward's servers, OpenMetadata's MCP server and its token URL.
+    networks: [librechat, librechat-egress, librechat-identity, openmetadata-web]
     depends_on:
       librechat-mongodb:
         condition: service_healthy
       semantic-models-mcp:
         condition: service_healthy
       starrocks-mcp:
+        condition: service_healthy
+      glossary-mcp:
         condition: service_healthy
       keycloak:
         condition: service_healthy

@@ -391,6 +391,7 @@ show_librechat_status() {
     if [[ "$service" == keycloak || "$service" == starrocks-fe ]]; then state="$(service_state "$service")"; else state="$(librechat_service_state "$service")"; fi
     printf '%-24s %s\n' "$service" "$state"
   done
+  python3 scripts/setup/register-openmetadata-mcp-client.py --status
 }
 
 wait_for_librechat_services() {
@@ -434,6 +435,8 @@ start_librechat() {
   # The StarRocks OAuth2 client secret (core runtime), then LibreChat's own secrets; the
   # latter refuses, with instructions, until the Anthropic API key is in place.
   python3 scripts/setup/prepare-runtime.py
+  # The Glossary Steward's OpenMetadata sign-in client, when OpenMetadata answers (never fails).
+  python3 scripts/setup/register-openmetadata-mcp-client.py
   python3 scripts/setup/prepare-librechat.py || return 2
   # Keycloak joins network librechat-identity and the FE network starrocks-agent with the
   # OAuth2 settings; Compose recreates them only when their configuration changed.
@@ -446,7 +449,7 @@ start_librechat() {
   python3 infra/starrocks/reconcile-starrocks-users.py
   "${LIBRECHAT_COMPOSE[@]}" up --build -d "${LIBRECHAT_SERVICES[@]}"
   wait_for_librechat_services "${LIBRECHAT_SERVICES[@]}"
-  echo "LibreChat is ready at http://127.0.0.1:${LIBRECHAT_HOST_PORT:-3080}: sign in with your Keycloak user and pick up the Lakehouse Data Agent."
+  echo "LibreChat is ready at http://127.0.0.1:${LIBRECHAT_HOST_PORT:-3080}: sign in with your Keycloak user and pick up the Lakehouse Data Agent, or the Glossary Steward (product owners; it signs in to OpenMetadata)."
 }
 
 stop_librechat() {
