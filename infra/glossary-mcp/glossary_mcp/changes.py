@@ -14,8 +14,8 @@ import json
 import re
 from dataclasses import dataclass, field
 
-from .catalog import NOT_RELEVANT, NOT_RELEVANT_PREFIX, OBSOLETE, LAYER_CLASSIFICATION, LAYERS, Caller, Label, Table, Term, \
-    table_from_json, term_from_json
+from .catalog import NOT_RELEVANT, NOT_RELEVANT_PREFIX, OBSOLETE, LAYER_CLASSIFICATION, LAYERS, LIFECYCLE_CLASSIFICATION, LIFECYCLES, \
+    Caller, Label, Table, Term, table_from_json, term_from_json
 from .rules import BLOCK, WARN, Finding, core_finding, table_findings
 
 TERM_TYPES = ("entity", "identifier", "attribute", "code", "measure", "metric", "technical")
@@ -27,6 +27,8 @@ EXTENSION_FIELDS = {"term_type": "termType", "core_of": "coreOf", "default_aggre
                     "formula": "formula", "allowed_values": "allowedValues"}
 ENUM_FIELDS = ("termType", "coreOf", "defaultAggregation")
 STATUSES = {"NotRelevant": NOT_RELEVANT, "Obsolete": OBSOLETE}
+SHORT_DESCRIPTION = 600  # characters; longer gives a warn finding (unit 2 CR-Q4)
+TABLE_KINDS = ("set_table_entity", "set_table_layer", "set_table_lifecycle", "set_table_description")
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _&()'-]*$")  # no dots: a dot splits an FQN
 
 
@@ -85,6 +87,8 @@ def table_summary(table: Table, columns: list[str], table_level: bool) -> dict:
     if table_level:
         summary["entity_terms"] = list(table.entity_terms)
         summary["layer"] = table.layer
+        summary["lifecycle"] = table.lifecycle
+        summary["description"] = table.description
     return summary
 
 
@@ -105,6 +109,8 @@ class _TablePlan:
     columns: dict[str, dict] = field(default_factory=dict)  # name -> {"terms": [...], "status": fqn|None, "description": str|None}
     entity_terms: list[str] | None = None
     layer: str | None = None
+    lifecycle: str | None = None
+    description: str | None = None
     sources: list[int] = field(default_factory=list)
 
 
@@ -318,7 +324,7 @@ def plan_changes(changes: list[dict], state: State, refresh_tables: dict[str, di
                     keep = [t for t in current if t.source == "Glossary"]
                     description = plan.columns.get(column.name, {}).get("description", column.description)
                     plan.columns[column.name] = {"labels": other + keep + [Label(status, "Classification")], "description": description}
-        elif kind in ("set_table_entity", "set_table_layer"):
+        elif kind in TABLE_KINDS:
             plan = table_plan(change.get("table", ""), index)
             if plan is None:
                 continue
@@ -331,12 +337,27 @@ def plan_changes(changes: list[dict], state: State, refresh_tables: dict[str, di
                     findings.append(_finding(BLOCK, plan.raw["fullyQualifiedName"], f"{term_name} is not an entity term", "GR-6"))
                     continue
                 plan.entity_terms = [term_name] if term_name else []
-            else:
+            elif kind == "set_table_layer":
                 layer = change.get("layer")
                 if layer not in LAYERS:
                     findings.append(_finding(BLOCK, plan.raw["fullyQualifiedName"], f"layer is one of {', '.join(LAYERS)}", "GR-9"))
                     continue
                 plan.layer = layer
+            elif kind == "set_table_lifecycle":
+                lifecycle = change.get("lifecycle")
+                if lifecycle not in LIFECYCLES:
+                    findings.append(_finding(BLOCK, plan.raw["fullyQualifiedName"], f"lifecycle is one of {', '.join(LIFECYCLES)}", "GR-9"))
+                    continue
+                plan.lifecycle = lifecycle
+            else:
+                text = (change.get("description") or "").strip()
+                if not text:
+                    findings.append(_finding(BLOCK, plan.raw["fullyQualifiedName"], "a table description is not blank: the table's content and purpose", "GR-9"))
+                    continue
+                if len(text) > SHORT_DESCRIPTION:
+                    findings.append(_finding(WARN, plan.raw["fullyQualifiedName"],
+                                             f"the description has {len(text)} characters; it is meant to be short (enhance it later)", "GR-9"))
+                plan.description = text
         else:
             findings.append(_finding(BLOCK, "?", f"unknown change kind {kind!r}"))
 
@@ -377,15 +398,22 @@ def _table_item(fqn: str, plan: _TablePlan, state: State) -> tuple[dict | None, 
                 ops.append({"op": "remove", "path": f"/columns/{index}/description"})
         else:
             ops.append({"op": "add", "path": f"/columns/{index}/description", "value": wanted["description"]})
-    table_level = plan.entity_terms is not None or plan.layer is not None
+    table_level = any(v is not None for v in (plan.entity_terms, plan.layer, plan.lifecycle, plan.description))
     if table_level:
-        tags = [t for t in table.tags if t.source != "Glossary" and not t.fqn.startswith(LAYER_CLASSIFICATION + ".")]
-        entity = plan.entity_terms if plan.entity_terms is not None else list(table.entity_terms)
-        layer = plan.layer if plan.layer is not None else table.layer
-        tags += [Label(t, "Glossary") for t in entity]
-        if layer:
-            tags.append(Label(f"{LAYER_CLASSIFICATION}.{layer}", "Classification"))
-        ops.append({"op": "add", "path": "/tags", "value": [t.json() for t in tags]})
+        if any(v is not None for v in (plan.entity_terms, plan.layer, plan.lifecycle)):
+            ours = (LAYER_CLASSIFICATION + ".", LIFECYCLE_CLASSIFICATION + ".")
+            tags = [t for t in table.tags if t.source != "Glossary" and not t.fqn.startswith(ours)]
+            entity = plan.entity_terms if plan.entity_terms is not None else list(table.entity_terms)
+            layer = plan.layer if plan.layer is not None else table.layer
+            lifecycle = plan.lifecycle if plan.lifecycle is not None else table.lifecycle
+            tags += [Label(t, "Glossary") for t in entity]
+            if layer:
+                tags.append(Label(f"{LAYER_CLASSIFICATION}.{layer}", "Classification"))
+            if lifecycle:
+                tags.append(Label(f"{LIFECYCLE_CLASSIFICATION}.{lifecycle}", "Classification"))
+            ops.append({"op": "add", "path": "/tags", "value": [t.json() for t in tags]})
+        if plan.description is not None and plan.description != table.description:
+            ops.append({"op": "add", "path": "/description", "value": plan.description})
     after_table = table_from_json(apply_ops(raw, ops))
     findings = [f for f in table_findings(after_table, state.terms) if f.severity == BLOCK and f.rule in ("GR-3", "GR-5")]
     before_findings = {(f.rule, f.columns) for f in table_findings(table, state.terms)}
@@ -465,4 +493,8 @@ def copy_to_uat_changes(prod: Table, uat: Table) -> tuple[list[dict], list[str]]
         changes.append({"kind": "set_table_entity", "table": uat.fqn, "term": prod.entity_terms[0]})
     if prod.layer:
         changes.append({"kind": "set_table_layer", "table": uat.fqn, "layer": prod.layer})
+    if prod.lifecycle:
+        changes.append({"kind": "set_table_lifecycle", "table": uat.fqn, "lifecycle": prod.lifecycle})
+    if prod.description.strip():
+        changes.append({"kind": "set_table_description", "table": uat.fqn, "description": prod.description})
     return changes, unknowns

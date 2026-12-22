@@ -85,8 +85,9 @@ def build_server(base_url: str, issuer: str, resource: str, timeout: float):
                     (time.monotonic() - started) * 1000, len(client.calls), statuses)
         return json.dumps(result, default=str)
 
-    @server.tool(description="One table's columns with their term, status (NotRelevant, Obsolete) and profile summary, the table's "
-                             "entity term and layer (with a proposal), and its coverage. Start column mapping here.")
+    @server.tool(description="One table's onboarding (layer with a proposal, lifecycle Active, EOL or Obsolete, description, onboarded "
+                             "and what is missing), its columns with their term, status (NotRelevant, Obsolete) and profile summary, "
+                             "the table's entity term and its coverage. Start every table here: onboard it first when onboarded is false.")
     async def table_overview(table: str) -> str:
         return await call("table_overview", service.table_overview, table)
 
@@ -95,9 +96,9 @@ def build_server(base_url: str, issuer: str, resource: str, timeout: float):
     async def validate_table(table: str) -> str:
         return await call("validate_table", service.validate_table, table)
 
-    @server.tool(description="validate_table for every table of a product in one environment (prod or uat).")
-    async def validate_product(product: str, environment: str = "prod") -> str:
-        return await call("validate_product", service.validate_product, product, environment)
+    @server.tool(description="validate_table for every table of a product in one environment (prod or uat). Retired tables (lifecycle EOL or Obsolete) are left out and named in notes unless include_retired is true; set it only when the owner asks about them.")
+    async def validate_product(product: str, environment: str = "prod", include_retired: bool = False) -> str:
+        return await call("validate_product", service.validate_product, product, environment, include_retired)
 
     @server.tool(description="Whether a table can be mapped to an entity term (GR-6): identifier columns present, unique in the "
                              "profiled sample, not a rollup. Verdict holds, likely or fails, with the evidence.")
@@ -110,9 +111,10 @@ def build_server(base_url: str, issuer: str, resource: str, timeout: float):
 
     @server.tool(description="Propagation proposals over column lineage from a table's mapped columns (direction up, down or both; "
                              "depth 1 to 3): same term for identity or plain renames, a new derived term for transformations, "
-                             "conflicts, and columns with several upstream columns. Other products' tables are reported only.")
-    async def propagation_candidates(table: str, direction: str = "both", depth: int = 1) -> str:
-        return await call("propagation_candidates", service.propagation_candidates, table, direction, depth)
+                             "conflicts, and columns with several upstream columns. Other products' tables are reported only. "
+                             "Targets in retired tables (EOL, Obsolete) are left out unless include_retired is true (only when the owner asks).")
+    async def propagation_candidates(table: str, direction: str = "both", depth: int = 1, include_retired: bool = False) -> str:
+        return await call("propagation_candidates", service.propagation_candidates, table, direction, depth, include_retired)
 
     @server.tool(description="Turn proposed changes into a change set: the OpenMetadata MCP calls to run in order, with before and after "
                              "per item, blocking findings and a digest. Each change has 'kind': create_term (glossary, name, description, "
@@ -120,7 +122,8 @@ def build_server(base_url: str, issuer: str, resource: str, timeout: float):
                              "update_term (term and the fields to change), relate_terms (term, type, other), deprecate_term (term, "
                              "replaced_by), map_column (table, column, term), unmap_column (table, column), set_column_status (table, column, "
                              "status NotRelevant with reason, or Obsolete), set_table_entity (table, term), set_table_layer (table, layer "
-                             "Bronze, Silver or Gold).")
+                             "Bronze, Silver or Gold), set_table_lifecycle (table, lifecycle Active, EOL or Obsolete), "
+                             "set_table_description (table, description: the table's content and purpose, short).")
     async def plan_changes(changes: list[dict]) -> str:
         return await call("plan_changes", service.plan_changes, changes)
 
@@ -129,10 +132,10 @@ def build_server(base_url: str, issuer: str, resource: str, timeout: float):
     async def plan_refresh_descriptions(term: str, environment: str = "both") -> str:
         return await call("plan_refresh_descriptions", service.plan_refresh_descriptions, term, environment)
 
-    @server.tool(description="A change set copying a prod table's (or a whole product's) column terms, statuses, descriptions, entity term "
-                             "and layer to the same tables and columns in uat.")
-    async def plan_copy_to_uat(table: str | None = None, product: str | None = None) -> str:
-        return await call("plan_copy_to_uat", service.plan_copy_to_uat, table, product)
+    @server.tool(description="A change set copying a prod table's (or a whole product's) column terms, statuses, descriptions, entity term, "
+                             "layer, lifecycle and table description to the same tables and columns in uat. For a product: Retired tables (lifecycle EOL or Obsolete) are left out and named in notes unless include_retired is true; set it only when the owner asks about them.")
+    async def plan_copy_to_uat(table: str | None = None, product: str | None = None, include_retired: bool = False) -> str:
+        return await call("plan_copy_to_uat", service.plan_copy_to_uat, table, product, include_retired)
 
     @server.tool(description="After running a change set's calls: per item applied, missing (run it again) or changed since preview "
                              "(plan again); also checks the digest. Pass the change set exactly as plan_changes returned it.")
@@ -140,14 +143,16 @@ def build_server(base_url: str, issuer: str, resource: str, timeout: float):
         return await call("verify_changes", service.verify_changes, change_set)
 
     @server.tool(description="Coverage, meaningful coverage and certification eligibility per table of a product in one environment, "
-                             "with the reasons, the current certification and its expiry, and product totals.")
-    async def score(product: str, environment: str = "prod") -> str:
-        return await call("score", service.score, product, environment)
+                             "with the reasons (eligible needs an onboarded, Active table), lifecycle, onboarding, the current "
+                             "certification and its expiry, and product totals. Retired tables (lifecycle EOL or Obsolete) are left out and named in notes unless include_retired is true; set it only when the owner asks about them.")
+    async def score(product: str, environment: str = "prod", include_retired: bool = False) -> str:
+        return await call("score", service.score, product, environment, include_retired)
 
-    @server.tool(description="The owner's next steps for a product: tables just under 90% coverage first, then those with columns one "
-                             "accepted propagation away.")
-    async def work_queue(product: str, environment: str = "prod", limit: int = 10) -> str:
-        return await call("work_queue", service.work_queue, product, environment, limit)
+    @server.tool(description="The owner's next steps for a product: onboard items first (tables without layer, lifecycle or "
+                             "description), then improve items: tables just under 90% coverage first, then those with columns one "
+                             "accepted propagation away. Retired tables (lifecycle EOL or Obsolete) are left out and named in notes unless include_retired is true; set it only when the owner asks about them.")
+    async def work_queue(product: str, environment: str = "prod", limit: int = 10, include_retired: bool = False) -> str:
+        return await call("work_queue", service.work_queue, product, environment, limit, include_retired)
 
     @server.custom_route("/healthz", methods=["GET"], include_in_schema=False)
     async def healthz(_request: Request) -> JSONResponse:

@@ -38,10 +38,17 @@ def column(name: str, data_type: str = "BIGINT", description: str = "", tags: li
 
 
 def table(name: str, columns: list[dict], *, schema: str = PROD, kind: str = "Iceberg", tags: list[str] = (),
-          environment: str = "prod", product: str = "default", certified_expiry: int | None = None) -> dict:
+          environment: str = "prod", product: str = "default", certified_expiry: int | None = None,
+          layer: str | None = "Silver", lifecycle: str | None = "Active", description: str | None = "Test table.") -> dict:
+    """An onboarded Active Silver table by default (GR-9); pass None for what is not set."""
+    onboarding = ([f"{catalog.LAYER_CLASSIFICATION}.{layer}"] if layer else []) + \
+                 ([f"{catalog.LIFECYCLE_CLASSIFICATION}.{lifecycle}"] if lifecycle else [])
     raw = {"id": next(_ids), "fullyQualifiedName": f"{schema}.{name}", "name": name, "tableType": kind, "version": 0.1,
            "columns": copy.deepcopy(columns),
-           "tags": [label(f"LakehouseEnvironment.{environment}"), label(f"LakehouseProduct.{product}")] + [label(t) for t in tags]}
+           "tags": [label(f"LakehouseEnvironment.{environment}"), label(f"LakehouseProduct.{product}")]
+                   + [label(t) for t in onboarding] + [label(t) for t in tags]}
+    if description is not None:
+        raw["description"] = description
     if certified_expiry is not None:
         raw["certification"] = {"tagLabel": label(catalog.CERTIFIED), "appliedDate": 0, "expiryDate": certified_expiry}
     return raw

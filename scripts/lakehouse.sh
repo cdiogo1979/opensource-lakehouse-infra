@@ -57,7 +57,7 @@ OPENMETADATA_COMPOSE=("${COMPOSE[@]}" -f compose.openmetadata.yml --profile open
 RECONCILER_COMPOSE=(docker compose -f compose.core.yml --profile scheduled-reconciliation)
 reconciler_exists() { docker inspect lakehouse-local-polaris-group-reconciler-1 >/dev/null 2>&1; }
 
-usage() { echo "Usage: scripts/lakehouse.sh {start|status|stop|start-airflow|airflow-status|stop-airflow|start-librechat|librechat-status|stop-librechat|start-metabase|metabase-status [--sync-now]|stop-metabase|start-openmetadata|openmetadata-status [--sync-now]|stop-openmetadata|glossary-certify PRODUCT [--env prod|uat] [--dry-run]|reconcile-starrocks [--dry-run]|rotate-checkpoint-keys [--product FILE]|rotate-lineage-keys [--product FILE]|reset [--yes|--dry-run]}" >&2; }
+usage() { echo "Usage: scripts/lakehouse.sh {start|status|stop|start-airflow|airflow-status|stop-airflow|start-librechat|librechat-status|stop-librechat|start-metabase|metabase-status [--sync-now]|stop-metabase|start-openmetadata|openmetadata-status [--sync-now]|stop-openmetadata|glossary-certify PRODUCT [--env prod|uat] [--include-retired] [--dry-run]|reconcile-starrocks [--dry-run]|rotate-checkpoint-keys [--product FILE]|rotate-lineage-keys [--product FILE]|reset [--yes|--dry-run]}" >&2; }
 
 # The staged checkpoint keys are bind-mounted into the Hub and the Airflow scheduler; create the
 # folder first so Docker never creates it, and say which buckets still lack a key.

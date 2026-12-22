@@ -32,3 +32,11 @@
 - The certification JSON shape (`certification.tagLabel`, `expiryDate`) and renewal dates on the live server.
 - `add /relatedTerms/-` with a typed relation through OpenMetadata's MCP `patch_entity`.
 - LibreChat's token refresh (600 s tokens), with unit 3.
+
+## Change request 2026-12-22 (table onboarding, active focus)
+- `catalog`: `LIFECYCLE_CLASSIFICATION` (`LakehouseLifecycle`), `LIFECYCLES`, `RETIRED`; `Table.description`, `lifecycle`, `retired`, `onboarded`, `onboarding_missing` (BR-7a, BR-7b).
+- `changes`: kinds `set_table_lifecycle` and `set_table_description` (BR-13: values checked, blank description blocks, longer than 600 characters warns); one table patch replaces the layer and lifecycle tags and sets the description (BR-14); table summaries carry lifecycle and description for `verify_changes`; the uat copy adds lifecycle and description (BR-18).
+- `scoring`: `TableScore.lifecycle`, `missing`, `onboarded`; eligibility needs an onboarded, Active table (BR-20); queue items `onboard` (by name) before `improve`, a table to onboard gets only its onboard item (BR-21); `split_retired` (BR-7b).
+- `service`, `server`: `table_overview` returns an `onboarding` block (the layer and its proposal moved there); `include_retired` on `validate_product`, `propagation_candidates` (retired targets and multi-source columns go to `retired_targets` and notes), `plan_copy_to_uat` (product), `score`, `work_queue`; single-table tools note a retired table's lifecycle; tool descriptions say "start every table here" and when to set the flag.
+- `glossary-certify --include-retired`; without it retired tables are left as they are and named (BR-22); `lakehouse.sh` usage.
+- Tests: `tests/glossary_mcp/test_glossary_onboarding.py` (properties: onboarded oracle, no retired table in focus without the flag, onboard before improve, not onboarded or not Active never eligible, blank description blocks, onboarding round trip with one lifecycle tag; examples: value checks, tags kept, overview, queue and score, propagation, uat copy, MCP schemas, certify); the test table helper builds onboarded Active Silver tables by default.

@@ -31,7 +31,7 @@ def test_column_states_and_iceberg_columns():
     assert states == {"o_orderkey": "mapped", "o_custkey": "mapped", "o_comment": "not_relevant", "_file": "unmapped", "_pos": "unmapped",
                       "o_old": "obsolete", "o_new": "unmapped", "o_bad": "invalid"}
     assert [c.name for c in t.columns if not c.counted] == ["_file", "_pos"]
-    assert t.product == "default" and t.environment == "prod" and t.layer is None
+    assert t.product == "default" and t.environment == "prod" and (t.layer, t.lifecycle, t.description) == ("Silver", "Active", "Test table.")
 
 
 def test_profile_and_term_shapes():

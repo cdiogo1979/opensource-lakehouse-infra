@@ -47,3 +47,35 @@ C) Reuse `Certification.Gold`
 [Answer]: A (asked through the wizard 2026-12-21)
 
 Consequence: GR-8 and FR-12 updated in `../../inception/requirements/requirements.md`; unit 1 adds the tag (a change to unit 1, separate commit).
+
+## Amendment: change request 2026-12-22 (table onboarding, active focus)
+
+### CR-Q1 Should glossary-mcp refuse column work on a table that is not onboarded?
+A) Tool refuses: `plan_changes` blocks column work on a table not onboarded (recommended)
+B) Skill only: the order lives in the skill files; `plan_changes` accepts column work on any table
+
+[Answer]: B
+
+### CR-Q2 How are EOL and Obsolete tables brought into product-wide tools?
+A) `include_retired` flag: product-wide tools leave them out (listed in notes) unless `include_retired=true`; single-table tools always work, with a lifecycle note (recommended)
+B) Named tables only, no flag
+
+[Answer]: A
+
+### CR-Q3 Must a table be onboarded and Active to be eligible for certification?
+A) Yes (recommended)
+B) No, coverage rules only
+
+[Answer]: A
+
+### CR-Q4 Checks on the table description
+A) Non-empty (blank blocks), warn when longer than 600 characters (recommended)
+B) Non-empty only
+
+[Answer]: A
+
+### Steps
+- [x] Domain entities: table lifecycle, description, onboarded, retired; change kinds `set_table_lifecycle`, `set_table_description`; queue item kind `onboard`.
+- [x] Business rules: BR-7a onboarding state, BR-7b retired tables, BR-11, BR-13, BR-14, BR-18, BR-20 to BR-22 amended; testable properties added.
+- [x] Business logic model: `table_overview` onboarding block, `include_retired` parameters, onboarding flow, `glossary-certify --include-retired`.
+- [x] Infrastructure design: unchanged (no new service, dependency or network).

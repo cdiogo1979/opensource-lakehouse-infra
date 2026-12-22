@@ -36,3 +36,6 @@ Plan and answers: `../../plans/glossary-mcp-infrastructure-design-plan.md` (Q1 A
 ## Risks
 - OpenSearch out of memory stops term search (`search_metadata`): glossary-mcp's term lookups by name use `/v1/glossaryTerms/name/...` (no search) where it can; tables by term use search and report "search unavailable".
 - The two network declarations drifting: covered by the test above.
+
+## Change request 2026-12-22
+Unchanged: table onboarding and active focus add tool parameters and change kinds only; no new service, dependency, network, secret or resource limit.

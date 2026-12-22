@@ -16,6 +16,9 @@ STATUS_CLASSIFICATION = "LakehouseColumnStatus"
 NOT_RELEVANT, OBSOLETE = f"{STATUS_CLASSIFICATION}.NotRelevant", f"{STATUS_CLASSIFICATION}.Obsolete"
 LAYER_CLASSIFICATION = "LakehouseLayer"
 LAYERS = ("Bronze", "Silver", "Gold")
+LIFECYCLE_CLASSIFICATION = "LakehouseLifecycle"  # change request 2026-12-22 (GR-9, GR-10)
+LIFECYCLES = ("Active", "EOL", "Obsolete")
+RETIRED = frozenset({"EOL", "Obsolete"})  # BR-7b: left out of product-wide work unless asked
 CERTIFIED = "Certification.Certified"
 NOT_RELEVANT_PREFIX = "Not relevant:"
 
@@ -102,6 +105,7 @@ class Table:
     tags: tuple[Label, ...] = ()
     certification: str | None = None
     certification_expiry: int | None = None  # epoch milliseconds
+    description: str = ""  # the table's own description (GR-9 onboarding)
 
     @property
     def name(self) -> str:
@@ -118,6 +122,26 @@ class Table:
     @property
     def layer(self) -> str | None:
         return _tag_value(self.tags, LAYER_CLASSIFICATION)
+
+    @property
+    def lifecycle(self) -> str | None:
+        return _tag_value(self.tags, LIFECYCLE_CLASSIFICATION)
+
+    @property
+    def retired(self) -> bool:
+        """BR-7b: EOL or Obsolete; a table without a lifecycle counts as Active (GR-10)."""
+        return self.lifecycle in RETIRED
+
+    @property
+    def onboarded(self) -> bool:
+        """BR-7a: a layer, a lifecycle and a description that is not blank."""
+        return bool(self.layer and self.lifecycle and self.description.strip())
+
+    @property
+    def onboarding_missing(self) -> tuple[str, ...]:
+        """BR-7a: which of layer, lifecycle and description are not set."""
+        return tuple(name for name, value in (("layer", self.layer), ("lifecycle", self.lifecycle),
+                                              ("description", self.description.strip())) if not value)
 
     @property
     def entity_terms(self) -> tuple[str, ...]:
@@ -141,7 +165,7 @@ def table_from_json(raw: dict) -> Table:
     columns = tuple(Column(c["name"], i, c.get("dataType") or "", c.get("description") or "", labels(c.get("tags")))
                     for i, c in enumerate(raw.get("columns") or []))
     return Table(raw["fullyQualifiedName"], raw.get("id", ""), float(raw.get("version") or 0), raw.get("tableType") or "",
-                 columns, labels(raw.get("tags")), tag, certification.get("expiryDate"))
+                 columns, labels(raw.get("tags")), tag, certification.get("expiryDate"), raw.get("description") or "")
 
 
 @dataclass(frozen=True)

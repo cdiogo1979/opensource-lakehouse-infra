@@ -3,6 +3,10 @@
 Shared by the MCP server (the person's token) and ``glossary-certify`` (an admin token).
 Data values (profiles, sample rows) the caller may not see become ``unknowns`` (BR-23);
 other refusals are errors. Nothing here writes to OpenMetadata.
+
+Active focus (BR-7b, change request 2026-12-22): product-wide tools leave retired tables (EOL,
+Obsolete) out, named in ``notes``, unless ``include_retired``; single-table tools always work and
+note a retired table's lifecycle.
 """
 
 from __future__ import annotations
@@ -123,6 +127,24 @@ def run(client: Client, tool, *args) -> dict:
         return error(str(failure), out.unknowns)
 
 
+def _retired_note(reader: Reader, table: catalog.Table) -> None:
+    if table.retired:
+        reader.out.note(f"{table.fqn}: lifecycle {table.lifecycle}: not in focus (worked on because it was named)")
+
+
+def _focus(reader: Reader, raws: list[dict], include_retired: bool) -> list[dict]:
+    """BR-7b for product-wide tools: the raws in focus; the left-out retired tables go to notes."""
+    tables = [catalog.table_from_json(raw) for raw in raws]
+    kept, left = scoring.split_retired(tables, include_retired)
+    if left:
+        names = ", ".join(f"{t.fqn} ({t.lifecycle}{', certified: left as is' if t.certification == catalog.CERTIFIED else ''})" for t in left)
+        reader.out.note(f"left out, retired: {names}; include_retired=true to include them")
+    for table in kept:
+        _retired_note(reader, table)
+    wanted = {t.fqn for t in kept}
+    return [raw for raw in raws if raw["fullyQualifiedName"] in wanted]
+
+
 def _require_table(reader: Reader, fqn: str) -> dict:
     raw = reader.table(fqn)
     if raw is None:
@@ -160,6 +182,7 @@ def table_overview(reader: Reader, fqn: str) -> dict:
     verdict = _entity_check(reader, raw, table.entity_terms[0], terms).verdict if len(table.entity_terms) == 1 else None
     score = scoring.score_table(table, terms, verdict)
     reader.out.note(ICEBERG_NOTE)
+    _retired_note(reader, table)
     columns = []
     for column in table.columns:
         stats = profile.columns.get(column.name) if profile else None
@@ -170,7 +193,10 @@ def table_overview(reader: Reader, fqn: str) -> dict:
                                                                "min": stats.minimum, "max": stats.maximum}})
     return {"table": table.fqn, "version": table.version, "kind": table.kind, "product": table.product, "environment": table.environment,
             "entity_term": table.entity_terms[0] if table.entity_terms else None, "entity_check": verdict,
-            "layer": table.layer, "layer_proposal": rules.propose_layer(table), "columns": columns, "score": score.json()}
+            "onboarding": {"layer": table.layer, "layer_proposal": rules.propose_layer(table), "lifecycle": table.lifecycle,
+                           "description": table.description, "onboarded": table.onboarded, "missing": list(table.onboarding_missing),
+                           "retired": table.retired},
+            "columns": columns, "score": score.json()}
 
 
 def validate_table(reader: Reader, fqn: str) -> dict:
@@ -178,7 +204,8 @@ def validate_table(reader: Reader, fqn: str) -> dict:
     table = catalog.table_from_json(raw)
     terms = reader.terms_of([raw])
     findings = rules.table_findings(table, terms)
-    result: dict = {"table": table.fqn, "findings": [f.json() for f in findings]}
+    result: dict = {"table": table.fqn, "lifecycle": table.lifecycle, "findings": [f.json() for f in findings]}
+    _retired_note(reader, table)
     if len(table.entity_terms) > 1:
         result["findings"].append(rules.Finding("GR-6", rules.BLOCK, table.fqn, (), "more than one entity term on the table").json())
     elif table.entity_terms:
@@ -193,9 +220,9 @@ def validate_table(reader: Reader, fqn: str) -> dict:
     return result
 
 
-def validate_product(reader: Reader, product: str, environment: str) -> dict:
+def validate_product(reader: Reader, product: str, environment: str, include_retired: bool = False) -> dict:
     tables = []
-    for raw in reader.product_tables(product, environment):
+    for raw in _focus(reader, reader.product_tables(product, environment), include_retired):
         tables.append(validate_table(reader, raw["fullyQualifiedName"]))
     failing = [t["table"] for t in tables if "fail" in t["rules"].values()]
     return {"product": product, "environment": environment, "tables": tables, "totals": {"tables": len(tables), "failing": len(failing)}}
@@ -203,6 +230,7 @@ def validate_product(reader: Reader, product: str, environment: str) -> dict:
 
 def check_entity(reader: Reader, fqn: str, entity_term: str) -> dict:
     raw = _require_table(reader, fqn)
+    _retired_note(reader, catalog.table_from_json(raw))
     return {"table": fqn, "entity_term": entity_term, **_entity_check(reader, raw, entity_term, reader.terms_of([raw])).json()}
 
 
@@ -223,7 +251,11 @@ def compare_profiles(reader: Reader, column_a: str, column_b: str) -> dict:
     return {"upstream": column_a, "downstream": column_b, **verdict.json()}
 
 
-def propagation_candidates(reader: Reader, fqn: str, direction: str, depth: int) -> dict:
+def _target_table(candidate) -> str:
+    return (candidate.to_column if candidate.direction == "down" else candidate.from_column).rsplit(".", 1)[0]
+
+
+def propagation_candidates(reader: Reader, fqn: str, direction: str, depth: int, include_retired: bool = False) -> dict:
     if direction not in ("up", "down", "both"):
         raise ValueError("direction is up, down or both")
     depth = max(1, min(int(depth), 3))
@@ -240,6 +272,15 @@ def propagation_candidates(reader: Reader, fqn: str, direction: str, depth: int)
     terms = reader.terms_of([reader.tables[t] for t in tables if reader.tables.get(t)])
     profiles = {t: reader.profile(t) for t in tables}
     candidates, multi = evidence.propagation(start, tables, edges, terms, profiles, direction, depth)
+    _retired_note(reader, start)
+    retired = {t for t, table in tables.items() if table.retired and t != start.fqn} if not include_retired else set()
+    left = [c for c in candidates if c.in_product and _target_table(c) in retired]
+    reached = sorted({_target_table(c) for c in left} | {m["column"].rsplit(".", 1)[0] for m in multi if m["column"].rsplit(".", 1)[0] in retired})
+    if reached:
+        reader.out.note(f"left out, retired targets: {', '.join(reached)}; include_retired=true to include them")
+    candidates = [c for c in candidates if c not in left]
+    retired_multi = [m for m in multi if m["column"].rsplit(".", 1)[0] in retired]
+    multi = [m for m in multi if m not in retired_multi]
     for candidate in candidates:
         for text in candidate.verdict.unknowns:
             reader.out.unknown(f"{candidate.from_column} → {candidate.to_column}: {text}")
@@ -247,7 +288,8 @@ def propagation_candidates(reader: Reader, fqn: str, direction: str, depth: int)
             reader.out.note(f"{candidate.to_column if candidate.direction == 'down' else candidate.from_column} is outside product {start.product}: reported only")
     return {"table": fqn, "direction": direction, "depth": depth,
             "candidates": [c.json() for c in candidates if c.in_product],
-            "outside_product": [c.json() for c in candidates if not c.in_product], "multi_source_columns": multi}
+            "outside_product": [c.json() for c in candidates if not c.in_product],
+            "retired_targets": [c.json() for c in left], "multi_source_columns": multi}
 
 
 def _changed_terms(items: list[dict]) -> set[str]:
@@ -285,6 +327,8 @@ def plan_changes(reader: Reader, items: list[dict]) -> dict:
     if not isinstance(items, list) or not items:
         raise ValueError("changes is a non-empty list")
     state = _state(reader, items)
+    for raw in state.tables.values():
+        _retired_note(reader, catalog.table_from_json(raw))
     describing = [c for c in items if c.get("kind") == "update_term" and c.get("description") is not None]
     refresh = _all_tables(reader) if describing else None
     if describing:
@@ -317,8 +361,8 @@ def plan_refresh_descriptions(reader: Reader, term: str, environment: str) -> di
     return plan_changes(reader, items)
 
 
-def plan_copy_to_uat(reader: Reader, table: str | None, product: str | None) -> dict:
-    prod_tables = [_require_table(reader, table)] if table else reader.product_tables(product or "", "prod")
+def plan_copy_to_uat(reader: Reader, table: str | None, product: str | None, include_retired: bool = False) -> dict:
+    prod_tables = [_require_table(reader, table)] if table else _focus(reader, reader.product_tables(product or "", "prod"), include_retired)
     items = []
     for raw in prod_tables:
         prod = catalog.table_from_json(raw)
@@ -343,8 +387,8 @@ def verify_changes(reader: Reader, change_set: dict) -> dict:
     return changes.verify_changes(change_set, {k: v for k, v in tables.items() if v}, {k: v for k, v in terms.items() if v})
 
 
-def _scores(reader: Reader, product: str, environment: str) -> list[scoring.TableScore]:
-    raws = reader.product_tables(product, environment)
+def _scores(reader: Reader, product: str, environment: str, include_retired: bool = False) -> list[scoring.TableScore]:
+    raws = _focus(reader, reader.product_tables(product, environment), include_retired)
     terms = reader.terms_of(raws)
     scores = []
     for raw in raws:
@@ -355,16 +399,16 @@ def _scores(reader: Reader, product: str, environment: str) -> list[scoring.Tabl
     return scores
 
 
-def score(reader: Reader, product: str, environment: str) -> dict:
-    scores = _scores(reader, product, environment)
+def score(reader: Reader, product: str, environment: str, include_retired: bool = False) -> dict:
+    scores = _scores(reader, product, environment, include_retired)
     return {"product": product, "environment": environment, "tables": [s.json() for s in scores], "totals": scoring.totals(scores)}
 
 
-def work_queue(reader: Reader, product: str, environment: str, limit: int) -> dict:
-    scores = _scores(reader, product, environment)
+def work_queue(reader: Reader, product: str, environment: str, limit: int, include_retired: bool = False) -> dict:
+    scores = _scores(reader, product, environment, include_retired)
     one_step: dict[str, int] = {}
     for s in scores:
-        if s.eligible:
+        if s.eligible or not s.onboarded:  # a table to onboard gets only its onboard item (BR-21)
             continue
         table = catalog.table_from_json(reader.tables[s.table])  # type: ignore[arg-type]
         edges, nodes = reader.lineage(s.table, 1, 1)
