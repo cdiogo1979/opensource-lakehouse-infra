@@ -194,7 +194,9 @@ class Term:
 
     @property
     def deprecated(self) -> bool:
-        return self.status == "Deprecated"
+        """Deprecated, or about to be: OpenMetadata's approval workflow sets the status of a term with a
+        ``replacedBy`` relation a few seconds after it is saved (setup SR-10, trial T-9)."""
+        return self.status == "Deprecated" or any(kind == "replacedBy" for kind, _ in self.relations)
 
     @property
     def parent(self) -> str:

@@ -48,3 +48,8 @@
 - `server.py`: the two tools; the module docstring, server instructions and `plan_changes` description name the one write and the new kinds.
 - Tests: `tests/glossary_mcp/test_glossary_management.py` (examples per rule and the five design properties); the fake OpenMetadata now keeps relations on both terms with the inverse type, renames a moved term, its children and their column tags, lists a term's assets and children, and deletes as OpenMetadata does (column tags dropped, a term with children refused).
 - Decided during generation: a replacement or split term must exist before the change set that uses it (relations need its id), so the owner creates new terms in one change set and replaces or splits in the next; `unrelate_terms` added so a term's relations can be cleared before a delete (not in the design's kind list; within FR-23 "replace the relation first").
+
+## Amendment: deprecation through the workflow (Build and Test of the change request, 2026-12-22, BR-33)
+- `changes.py`: no `/entityStatus` op in deprecations (OpenMetadata answers 403); an unknowns note that the workflow sets the status; `relate_terms` of type `replacedBy` blocked.
+- `catalog.py`: `Term.deprecated` is also true for a term with a `replacedBy` relation.
+- Tests: the fake MCP server refuses status patches (403, as OpenMetadata) and sets `Deprecated` when a term has `replacedBy` (as the workflow step).

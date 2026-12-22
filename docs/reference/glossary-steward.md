@@ -55,6 +55,7 @@ Every change to an existing term starts with its **impact** (`term_impact`): the
 
 - **New terms first.** A term that stays, or the terms of a split, must exist before the change that uses them: the Steward creates them in their own change set first.
 - **Conflicts** block a change until you choose: two live columns of one table would end up on the same term (mark one `Obsolete` or not relevant, or don't combine), a split column without a new term, another product's core term.
+- **Deprecated is set by OpenMetadata.** A replaced or split term gets the `replacedBy` relation; OpenMetadata's approval workflow then sets its status to Deprecated a few seconds later (only the workflow may change a term's status). To deprecate a term without moving columns, ask the Steward to deprecate it; do not add a `replacedBy` relation by hand.
 - **Other owners' tables are never written.** Their columns stay on the old term, which stays deprecated, not deleted, until they remap. The Steward lists each owner with their tables and columns and offers a short message for you to send them.
 - **uat follows** with `plan_copy_to_uat` for your tables after the prod change.
 - **Removing a term goes through the Steward, never OpenMetadata's own screens.** OpenMetadata deletes a term in use without a warning and drops it from every column, and restoring the term doesn't bring the column tags back. The Steward's delete (`delete_unused_term`) checks the term again at that moment and deletes it only when nothing depends on it.

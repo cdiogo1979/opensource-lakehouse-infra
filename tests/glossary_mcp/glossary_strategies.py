@@ -234,6 +234,9 @@ class FakeOpenMetadata:
         ops = json.loads(args["patch"])
         store = self.tables if args["entityType"] == "table" else self.terms
         raw = store[args["fqn"]]
+        if args["entityType"] == "glossaryTerm" and any(o["path"] == "/entityStatus" for o in ops):
+            # OpenMetadata 2.1.1: the approval workflow owns a term's status; an owner's patch is refused.
+            raise AssertionError("403: the lifecycle stage of glossaryTerm is managed by the workflow GlossaryTermApprovalWorkflow")
         if args["entityType"] == "glossaryTerm":  # adding a relation that exists is a no-op in OpenMetadata
             have = {(r["relationType"], self._ref_id(r["term"])) for r in raw.get("relatedTerms") or []}
             ops = [o for o in ops if o["path"] != "/relatedTerms/-" or (o["value"]["relationType"], o["value"]["term"]["id"]) not in have]
@@ -243,6 +246,9 @@ class FakeOpenMetadata:
         store[args["fqn"]] = updated
         if args["entityType"] == "glossaryTerm":
             self._sync_inverse(raw, updated)
+            # The platform's step in the approval workflow (setup SR-10): replacedBy sets Deprecated.
+            if any(r["relationType"] == "replacedBy" for r in updated.get("relatedTerms") or []):
+                updated["entityStatus"] = "Deprecated"
             for move in moves:
                 parent = self._by_id(move["value"]["id"]) if move["op"] != "remove" else raw["fullyQualifiedName"].split(".", 1)[0]
                 self._rename(args["fqn"], f"{parent}.{raw['name']}")

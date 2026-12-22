@@ -453,14 +453,20 @@ def plan_changes(changes: list[dict], state: State, refresh_tables: dict[str, di
                     ops.append({"op": "add", "path": "/extension", "value": extension})
                     fields.append("extension")
             else:
+                if kind == "relate_terms" and change.get("type") == "replacedBy":
+                    findings.append(_finding(BLOCK, fqn, "a replacedBy relation deprecates the term: use deprecate_term "
+                                             "(or replace_term to move its columns too)", "GR-1"))
+                    continue
                 relations = [{"type": change.get("type"), "term": change.get("other")}] if kind == "relate_terms" else \
                     [{"type": "replacedBy", "term": t} for t in change.get("replaced_by") or []]
                 if kind == "deprecate_term":
                     if not relations:
                         findings.append(_finding(BLOCK, fqn, "deprecate_term needs replaced_by (one or more terms)", "GR-1"))
                         continue
-                    ops.append({"op": "add", "path": "/entityStatus", "value": "Deprecated"})
-                    fields.append("status")
+                    # No status op: OpenMetadata lets only its approval workflow set the status (403 for owners).
+                    # The workflow deprecates a term once it has a replacedBy relation (setup SR-10, trial T-9).
+                    unknowns.append(f"deprecate_term on {fqn}: OpenMetadata's approval workflow sets it to Deprecated "
+                                    "a few seconds after the replacedBy relation is saved")
                     using = [t for t, raw_table in state.tables.items()
                              if any(c.term == fqn for c in table_from_json(raw_table).columns)]
                     if using and not change.get("_moves"):
