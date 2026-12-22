@@ -15,7 +15,7 @@ TIMEOUT_SECONDS="${STARTUP_TIMEOUT_SECONDS:-600}"
 SERVICES=(keycloak-db polaris-db rustfs ldap keycloak polaris)
 STARROCKS_SERVICES=(starrocks-fe starrocks-be)
 AIRFLOW_SERVICES=(airflow-postgres airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-token-broker airflow-log-cleanup)
-LIBRECHAT_SERVICES=(librechat-mongodb semantic-models-mcp starrocks-mcp librechat)
+LIBRECHAT_SERVICES=(librechat-mongodb semantic-models-mcp starrocks-mcp glossary-mcp librechat)
 METABASE_SERVICES=(metabase-db metabase metabase-sync)
 OPENMETADATA_SERVICES=(openmetadata-db openmetadata-search openmetadata)
 OPENMETADATA_DAG=platform-openmetadata_sync
@@ -57,7 +57,7 @@ OPENMETADATA_COMPOSE=("${COMPOSE[@]}" -f compose.openmetadata.yml --profile open
 RECONCILER_COMPOSE=(docker compose -f compose.core.yml --profile scheduled-reconciliation)
 reconciler_exists() { docker inspect lakehouse-local-polaris-group-reconciler-1 >/dev/null 2>&1; }
 
-usage() { echo "Usage: scripts/lakehouse.sh {start|status|stop|start-airflow|airflow-status|stop-airflow|start-librechat|librechat-status|stop-librechat|start-metabase|metabase-status [--sync-now]|stop-metabase|start-openmetadata|openmetadata-status [--sync-now]|stop-openmetadata|reconcile-starrocks [--dry-run]|rotate-checkpoint-keys [--product FILE]|rotate-lineage-keys [--product FILE]|reset [--yes|--dry-run]}" >&2; }
+usage() { echo "Usage: scripts/lakehouse.sh {start|status|stop|start-airflow|airflow-status|stop-airflow|start-librechat|librechat-status|stop-librechat|start-metabase|metabase-status [--sync-now]|stop-metabase|start-openmetadata|openmetadata-status [--sync-now]|stop-openmetadata|glossary-certify PRODUCT [--env prod|uat] [--include-retired] [--dry-run]|reconcile-starrocks [--dry-run]|rotate-checkpoint-keys [--product FILE]|rotate-lineage-keys [--product FILE]|reset [--yes|--dry-run]}" >&2; }
 
 # The staged checkpoint keys are bind-mounted into the Hub and the Airflow scheduler; create the
 # folder first so Docker never creates it, and say which buckets still lack a key.
@@ -391,6 +391,7 @@ show_librechat_status() {
     if [[ "$service" == keycloak || "$service" == starrocks-fe ]]; then state="$(service_state "$service")"; else state="$(librechat_service_state "$service")"; fi
     printf '%-24s %s\n' "$service" "$state"
   done
+  python3 scripts/setup/register-openmetadata-mcp-client.py --status
 }
 
 wait_for_librechat_services() {
@@ -434,6 +435,8 @@ start_librechat() {
   # The StarRocks OAuth2 client secret (core runtime), then LibreChat's own secrets; the
   # latter refuses, with instructions, until the Anthropic API key is in place.
   python3 scripts/setup/prepare-runtime.py
+  # The Glossary Steward's OpenMetadata sign-in client, when OpenMetadata answers (never fails).
+  python3 scripts/setup/register-openmetadata-mcp-client.py
   python3 scripts/setup/prepare-librechat.py || return 2
   # Keycloak joins network librechat-identity and the FE network starrocks-agent with the
   # OAuth2 settings; Compose recreates them only when their configuration changed.
@@ -446,7 +449,7 @@ start_librechat() {
   python3 infra/starrocks/reconcile-starrocks-users.py
   "${LIBRECHAT_COMPOSE[@]}" up --build -d "${LIBRECHAT_SERVICES[@]}"
   wait_for_librechat_services "${LIBRECHAT_SERVICES[@]}"
-  echo "LibreChat is ready at http://127.0.0.1:${LIBRECHAT_HOST_PORT:-3080}: sign in with your Keycloak user and pick up the Lakehouse Data Agent."
+  echo "LibreChat is ready at http://127.0.0.1:${LIBRECHAT_HOST_PORT:-3080}: sign in with your Keycloak user and pick up the Lakehouse Data Agent, or the Glossary Steward (product owners; it signs in to OpenMetadata)."
 }
 
 stop_librechat() {
@@ -699,6 +702,13 @@ case "${1:-}" in
       usage; exit 2
     fi
     show_openmetadata_status
+    ;;
+  glossary-certify)
+    # Certify a product's tables from the glossary rules (one level, Certification.Certified),
+    # with a 10-minute admin token; --dry-run prints the plan only.
+    if [[ -z "${2:-}" ]]; then usage; exit 2; fi
+    shift
+    python3 scripts/operations/glossary-certify.py "$@"
     ;;
   stop-openmetadata)
     require_tools

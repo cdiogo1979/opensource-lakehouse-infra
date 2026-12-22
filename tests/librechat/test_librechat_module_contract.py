@@ -21,8 +21,8 @@ LAKEHOUSE = (ROOT / "scripts/lakehouse.sh").read_text(encoding="utf-8")
 # Compose module
 
 
-def test_four_services_all_in_the_librechat_profile():
-    assert set(SERVICES) == {"librechat", "librechat-mongodb", "semantic-models-mcp", "starrocks-mcp"}
+def test_five_services_all_in_the_librechat_profile():
+    assert set(SERVICES) == {"librechat", "librechat-mongodb", "semantic-models-mcp", "starrocks-mcp", "glossary-mcp"}
     assert all(service["profiles"] == ["librechat"] for service in SERVICES.values())
 
 
@@ -30,17 +30,18 @@ def test_images_are_pinned_or_built_here():
     assert SERVICES["librechat-mongodb"]["image"] == "mongo:8.0.20@sha256:098862b1339f031900ca66cf8fef799e616d6324fa41b9a263f2ec899552c1ef"
     built = {name: service["image"] for name, service in SERVICES.items() if "build" in service}
     assert built == {"librechat": "local/lakehouse-librechat:v0.8.9", "semantic-models-mcp": "local/lakehouse-semantic-models-mcp:1.0.0",
-                     "starrocks-mcp": "local/lakehouse-starrocks-mcp:058051b"}
+                     "starrocks-mcp": "local/lakehouse-starrocks-mcp:058051b", "glossary-mcp": "local/lakehouse-glossary-mcp:1.0.0"}
     assert "librechat:v0.8.9@sha256:4a3967a47031c1fdba8302a6a341be7671101e40b617f7934ba25aac69fcea2b" in (ROOT / "infra/librechat/Dockerfile").read_text()
     assert "python:3.12-slim-bookworm@sha256:" in (ROOT / "infra/semantic-models-mcp/Dockerfile").read_text()
+    assert "python:3.12-slim-bookworm@sha256:" in (ROOT / "infra/glossary-mcp/Dockerfile").read_text()
     starrocks = (ROOT / "infra/starrocks-mcp/Dockerfile").read_text()
     assert "python:3.12-slim-bookworm@sha256:" in starrocks and "UPSTREAM_COMMIT=058051be37b06dbe702cd34b86f18120318aa9a2" in starrocks
 
 
-def test_memory_limits_add_up_to_about_one_and_a_half_gib():
+def test_memory_limits_add_up_to_about_one_and_three_quarter_gib():
     limits = {name: re.fullmatch(r"\$\{[A-Z_]+:-(\d+)m\}", service["mem_limit"]).group(1) for name, service in SERVICES.items()}
-    assert limits == {"librechat": "640", "librechat-mongodb": "384", "semantic-models-mcp": "256", "starrocks-mcp": "256"}
-    assert sum(map(int, limits.values())) <= 1536
+    assert limits == {"librechat": "640", "librechat-mongodb": "384", "semantic-models-mcp": "256", "starrocks-mcp": "256", "glossary-mcp": "256"}
+    assert sum(map(int, limits.values())) <= 1792
     assert SERVICES["librechat-mongodb"]["command"][-2:] == ["--wiredTigerCacheSizeGB", "0.25"]
 
 
@@ -52,10 +53,11 @@ def test_only_librechat_is_published_and_only_on_loopback():
 def test_networks_keep_each_service_to_what_it_needs():
     networks = {name: set(service["networks"]) for name, service in SERVICES.items()}
     assert networks == {
-        "librechat": {"librechat", "librechat-egress", "librechat-identity"},
+        "librechat": {"librechat", "librechat-egress", "librechat-identity", "openmetadata-web"},
         "librechat-mongodb": {"librechat"},
         "semantic-models-mcp": {"librechat", "librechat-egress"},
         "starrocks-mcp": {"librechat", "starrocks-agent"},
+        "glossary-mcp": {"librechat", "openmetadata-web"},
     }
     assert COMPOSE["networks"]["librechat"] == {"name": "lakehouse-local_librechat", "driver": "bridge", "internal": True}
     assert COMPOSE["networks"]["librechat-egress"] == {"name": "lakehouse-local_librechat-egress", "driver": "bridge"}
@@ -110,9 +112,10 @@ def test_schedules_are_off_and_the_service_is_one_replica():
 # librechat.yaml
 
 
-def test_one_enforced_agent_spec():
+def test_the_data_agent_spec_is_enforced_and_default():
+    # The second spec, the Glossary Steward, is in tests/librechat/test_glossary_steward_agent.py.
     specs = CONFIG["modelSpecs"]
-    assert specs["enforce"] is True and specs["prioritize"] is True and len(specs["list"]) == 1
+    assert specs["enforce"] is True and specs["prioritize"] is True and len(specs["list"]) == 2
     spec = specs["list"][0]
     assert spec["name"] == "lakehouse-data-agent" and spec["default"] is True
     assert spec["mcpServers"] == ["semantic-models", "starrocks"]
@@ -129,9 +132,10 @@ def test_instructions_follow_the_agent_rules():
 
 def test_mcp_servers():
     servers = CONFIG["mcpServers"]
-    # LibreChat refuses MCP servers on private addresses unless allow-listed; exactly these two.
+    # LibreChat refuses MCP servers on private addresses unless allow-listed; exactly these,
+    # plus the browser-side sign-in URL of OpenMetadata (test_glossary_steward_agent.py).
     origins = sorted(server["url"].removesuffix("/mcp") for server in servers.values())
-    assert sorted(CONFIG["mcpSettings"]["allowedDomains"]) == origins
+    assert sorted(set(CONFIG["mcpSettings"]["allowedDomains"]) - {"http://localhost:8585"}) == origins
     assert servers["semantic-models"]["url"] == "http://semantic-models-mcp:8000/mcp"
     assert servers["starrocks"]["url"] == "http://starrocks-mcp:8000/mcp"
     assert all(server["type"] == "streamable-http" for server in servers.values())
@@ -192,6 +196,7 @@ def prepare(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "CONTAINER_MOUNTS", runtime / "container-mounts")
     monkeypatch.setattr(module, "ANTHROPIC_KEY_FILE", runtime / "credentials" / "anthropic-api-key")
     monkeypatch.setattr(module, "ENV_FILE", runtime / "container-mounts" / "librechat.env")
+    monkeypatch.setattr(module, "OAUTH_CLIENT_FILE", runtime / "credentials" / "openmetadata-librechat-oauth-client.json")
 
     class Runtime:
         @staticmethod
@@ -225,10 +230,12 @@ def test_writes_a_private_env_file_and_never_prints_values(prepare, capsys):
     assert stat.S_IMODE(prepare.ENV_FILE.stat().st_mode) == 0o600 and stat.S_IMODE(prepare.ANTHROPIC_KEY_FILE.stat().st_mode) == 0o600
     assert f"ANTHROPIC_API_KEY='{key}'" in text
     values = dict(line.split("=", 1) for line in text.splitlines() if not line.startswith("#"))
-    assert set(values) == {"ANTHROPIC_API_KEY", "CREDS_KEY", "CREDS_IV", "JWT_SECRET", "JWT_REFRESH_SECRET", "OPENID_SESSION_SECRET", "OPENID_CLIENT_SECRET"}
+    assert set(values) == {"ANTHROPIC_API_KEY", "CREDS_KEY", "CREDS_IV", "JWT_SECRET", "JWT_REFRESH_SECRET", "OPENID_SESSION_SECRET", "OPENID_CLIENT_SECRET",
+                           "OPENMETADATA_MCP_CLIENT_ID", "GLOSSARY_MCP_CLIENT_ID"}
+    assert values["OPENMETADATA_MCP_CLIENT_ID"] == values["GLOSSARY_MCP_CLIENT_ID"] == "'not-registered'"
     assert len(values["CREDS_KEY"].strip("'")) == 64 and len(values["CREDS_IV"].strip("'")) == 32
-    for value in values.values():
-        assert value.strip("'") not in out.out + out.err
+    for name, value in values.items():
+        assert name in ("OPENMETADATA_MCP_CLIENT_ID", "GLOSSARY_MCP_CLIENT_ID") or value.strip("'") not in out.out + out.err
     # Unchanged on a second run; the generated values are kept.
     assert prepare.main() == 0 and prepare.ENV_FILE.read_text() == text and "unchanged" in capsys.readouterr().out
 

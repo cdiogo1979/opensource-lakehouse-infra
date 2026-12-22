@@ -3,7 +3,7 @@
 
 Shows the sync DAG (paused or not, its last run and each task's state) through the Airflow CLI in
 the scheduler container, and counts from OpenMetadata's API (tables per environment, dashboards,
-pipelines, assets without a domain, data products per domain) with a 10-minute admin token signed
+pipelines, assets without a domain, data products per domain, the glossary setup) with a 10-minute admin token signed
 with the module's key.
 Prints no secret; a part that can't be read says so and the rest still shows.
 """
@@ -79,6 +79,7 @@ def catalog_counts() -> list[str]:
         lines.append(f"  Tables and dashboards without a product domain: {unassigned}")
         lines.append(access_grants_line(with_grants))
         lines += data_product_lines(om)
+        lines.append(glossary_setup_line(om))
         return lines
     except Exception as error:  # noqa: BLE001 - a safe message only
         return [f"Catalog: not readable ({type(error).__name__}); is OpenMetadata running?"]
@@ -92,6 +93,14 @@ def access_grants_line(entities: list[dict]) -> str:
     if not held:
         return "  Access grants: not written yet (task grants)"
     return f"  Access grants: on {len(held)} schemas and tables; {manual} manual row(s) (grants not made by the platform)"
+
+
+def glossary_setup_line(om) -> str:
+    """FR-14: relation types, term properties and the column status and layer tags (read only)."""
+    from lakehouse_openmetadata.glossary_setup import GlossarySetup  # on the path once the bootstrap module is loaded
+    from lakehouse_openmetadata.glossary_setup_model import status_line
+
+    return "  " + status_line(GlossarySetup(om, ()).read()[0])
 
 
 def data_product_lines(om) -> list[str]:

@@ -6,6 +6,7 @@
 #   librechat-mongodb    LibreChat's conversations and users
 #   semantic-models-mcp  serves the data products' semantic models (read from their repositories)
 #   starrocks-mcp        runs read-only SQL in StarRocks as the signed-in person (OAuth2 login)
+#   glossary-mcp         the glossary rules as read-only tools, run as the signed-in person in OpenMetadata
 # Reference: docs/reference/librechat-agent.md.
 services:
   librechat:
@@ -60,13 +61,16 @@ services:
       - 127.0.0.1:${LIBRECHAT_HOST_PORT:-3080}:3080
     volumes:
       - ./infra/librechat/librechat.yaml:/app/librechat.yaml:ro
-    networks: [librechat, librechat-egress, librechat-identity]
+    # openmetadata-web: the Glossary Steward's servers, OpenMetadata's MCP server and its token URL.
+    networks: [librechat, librechat-egress, librechat-identity, openmetadata-web]
     depends_on:
       librechat-mongodb:
         condition: service_healthy
       semantic-models-mcp:
         condition: service_healthy
       starrocks-mcp:
+        condition: service_healthy
+      glossary-mcp:
         condition: service_healthy
       keycloak:
         condition: service_healthy
@@ -117,6 +121,25 @@ services:
     mem_limit: ${SEMANTIC_MODELS_MCP_MEMORY_LIMIT:-256m}
     restart: on-failure:3
 
+  glossary-mcp:
+    image: local/lakehouse-glossary-mcp:1.0.0
+    build:
+      context: ./infra/glossary-mcp
+      dockerfile: Dockerfile
+    profiles: [librechat]
+    environment:
+      GLOSSARY_MCP_OPENMETADATA_URL: http://openmetadata:8585/api
+      # The OAuth issuer OpenMetadata advertises (its MCP server's sign-in, which LibreChat uses).
+      GLOSSARY_MCP_AUTHORIZATION_SERVER: http://localhost:8585/mcp
+      GLOSSARY_MCP_RESOURCE_URL: http://glossary-mcp:8000/mcp
+      GLOSSARY_MCP_ALLOWED_HOSTS: glossary-mcp:8000
+      GLOSSARY_MCP_TIMEOUT_SECONDS: ${GLOSSARY_MCP_TIMEOUT_SECONDS:-30}
+    # openmetadata-web: OpenMetadata's API as the person (their token, passed through). Nothing else:
+    # no secrets, no volumes, no egress. Without OpenMetadata it starts and its tools say so.
+    networks: [librechat, openmetadata-web]
+    mem_limit: ${GLOSSARY_MCP_MEMORY_LIMIT:-256m}
+    restart: on-failure:3
+
   starrocks-mcp:
     image: local/lakehouse-starrocks-mcp:058051b
     build:
@@ -146,6 +169,13 @@ networks:
   librechat-egress:
     name: lakehouse-local_librechat-egress
     driver: bridge
+  # OpenMetadata's network, declared exactly as in compose.openmetadata.yml so that whichever module
+  # starts first creates it (tests/glossary_mcp/test_glossary_compose.py keeps the two the same).
+  openmetadata-web:
+    name: lakehouse-local_openmetadata-web
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
 
 volumes:
   librechat-mongodb:
