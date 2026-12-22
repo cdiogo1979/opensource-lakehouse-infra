@@ -331,7 +331,7 @@ def status_line(current: Current) -> str:
     missing = [c for c in changes if c.action in SETUP_WRITES]
     conflicts = [c for c in changes if c.action == "conflict"]
     if not missing and not conflicts:
-        return "Glossary setup: ok (relation types, term properties, column status, layer and certified tags)"
+        return "Glossary setup: ok (relation types, term properties, column status, layer, lifecycle and certified tags)"
     parts = []
     if missing:
         parts.append(f"{len(missing)} item(s) to create or update at the next access sync")

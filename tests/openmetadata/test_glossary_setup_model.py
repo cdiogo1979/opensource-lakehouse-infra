@@ -112,7 +112,7 @@ def test_certification_missing_is_a_conflict_and_never_created():
 def test_status_line():
     assert gsm.status_line(EMPTY).startswith("Glossary setup: 23 item(s)")
     done = run(gsm.desired_setup(PRODUCTS), EMPTY)
-    assert gsm.status_line(done) == "Glossary setup: ok (relation types, term properties, column status, layer and certified tags)"
+    assert gsm.status_line(done) == "Glossary setup: ok (relation types, term properties, column status, layer, lifecycle and certified tags)"
     hand = gsm.Current(done.relation_types, {**done.properties, "formula": gsm.CurrentProperty("string", "Mine.")}, done.classifications)
     assert gsm.status_line(hand) == "Glossary setup: conflicts: formula"
 
