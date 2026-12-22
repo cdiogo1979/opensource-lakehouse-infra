@@ -9,7 +9,11 @@ The OpenMetadata objects the glossary rules need (GR-1, GR-2, GR-3, GR-9, GR-10)
 - classifications ``LakehouseColumnStatus`` (columns), ``LakehouseLayer`` and ``LakehouseLifecycle``
   (tables; the lifecycle from the change request of 2026-12-22) (E3);
 - the tag ``Certification.Certified`` in OpenMetadata's own ``Certification`` classification, the
-  one certification level (GR-8, unit 2 clarification C1); the classification itself is not ours.
+  one certification level (GR-8, unit 2 clarification C1); the classification itself is not ours;
+- a deprecation step in OpenMetadata's ``GlossaryTermApprovalWorkflow`` (SR-10, change request of
+  2026-12-22): a term with a ``replacedBy`` relation is set to ``Deprecated`` by the workflow, the
+  only writer of a term's status (trial T-9). Its nodes are named ``Lakehouse...``; the rest of the
+  workflow is left as read.
 
 Everything the platform makes carries ``MANAGED`` at the start of its description; nothing else
 is changed or removed (SR-2). An enum value still used by a term stays (SR-4); tags are never
@@ -149,6 +153,89 @@ def desired_setup(product_names) -> Setup:
     return Setup(RELATION_TYPES, term_properties(product_names), CLASSIFICATIONS)
 
 
+# E4 Deprecation step in the approval workflow (SR-10) -------------------------------------------
+WORKFLOW = "GlossaryTermApprovalWorkflow"
+WORKFLOW_PATH = "/v1/governance/workflowDefinitions"
+WORKFLOW_KEYS = ("name", "displayName", "description", "trigger", "nodes", "edges", "config")  # what a PUT takes
+STEP_PREFIX = "Lakehouse"
+CHECK_NODE = f"{STEP_PREFIX}CheckIfGlossaryTermIsReplaced"
+SET_NODE = f"{STEP_PREFIX}SetGlossaryTermStatusToDeprecated"
+END_NODE = f"{STEP_PREFIX}DeprecatedEnd"
+REPLACED_RULE = '{"and":[{"some":[{"var":"relatedTerms"},{"==":[{"var":"relationType"},"replacedBy"]}]}]}'
+# Every node needs its inputs mapped, or the workflow fails on it (trial T-9's first run).
+STEP_NODES = (
+    {"type": "automatedTask", "subType": "checkEntityAttributesTask", "name": CHECK_NODE,
+     "displayName": "Check if Glossary Term is replaced (lakehouse)", "config": {"rules": REPLACED_RULE},
+     "input": ["relatedEntity"], "inputNamespaceMap": {"relatedEntity": "global"}, "branches": ["true", "false"]},
+    {"type": "automatedTask", "subType": "setEntityAttributeTask", "name": SET_NODE,
+     "displayName": "Set Status to 'Deprecated' (lakehouse)", "config": {"fieldName": "status", "fieldValue": "Deprecated"},
+     "input": ["relatedEntity", "updatedBy"], "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "global"}, "output": []},
+    {"type": "endEvent", "subType": "endEvent", "name": END_NODE, "displayName": "Glossary Term Status: Deprecated"},
+)
+
+
+def _ours(name: str) -> bool:
+    return name.startswith(STEP_PREFIX)
+
+
+def without_step(nodes: list[dict], edges: list[dict]) -> tuple[list[dict], list[dict]]:
+    """The workflow as OpenMetadata made it: our nodes gone, the start event's edge back where it was."""
+    after_check = next((e["to"] for e in edges if e["from"] == CHECK_NODE and e.get("condition") == "false"), None)
+    start_edge_into_check = next((e for e in edges if e["to"] == CHECK_NODE), None)
+    kept = []
+    for edge in edges:
+        if edge is start_edge_into_check and after_check is not None:
+            kept.append({"from": edge["from"], "to": after_check})
+        elif not _ours(edge["from"]) and not _ours(edge["to"]):
+            kept.append(edge)
+    return [n for n in nodes if not _ours(n["name"])], kept
+
+
+def with_step(workflow: dict) -> dict | str:
+    """The workflow's nodes and edges with the step right after the start event, or why it cannot be added."""
+    nodes, edges = without_step(list(workflow.get("nodes") or ()), list(workflow.get("edges") or ()))
+    starts = [n["name"] for n in nodes if n.get("type") == "startEvent"]
+    if len(starts) != 1:
+        return f"{len(starts)} start events, wanted 1"
+    out = [e for e in edges if e["from"] == starts[0]]
+    if len(out) != 1 or out[0].get("condition"):
+        return f"the start event has {len(out)} edges, wanted 1"
+    first = out[0]["to"]
+    new_edges = [{"from": starts[0], "to": CHECK_NODE} if e is out[0] else e for e in edges]
+    new_edges += [{"from": CHECK_NODE, "to": first, "condition": "false"},
+                  {"from": CHECK_NODE, "to": SET_NODE, "condition": "true"},
+                  {"from": SET_NODE, "to": END_NODE}]
+    return {"nodes": nodes + [dict(n) for n in STEP_NODES], "edges": new_edges}
+
+
+def _edge_set(edges) -> set[tuple]:
+    return {(e["from"], e["to"], e.get("condition") or "") for e in edges}
+
+
+def workflow_change(workflow: dict | None) -> SetupChange | None:
+    """SR-10: create or update the step, a conflict when the workflow is missing or not as expected, else nothing."""
+    if workflow is None:
+        return SetupChange("workflow_step", WORKFLOW, "conflict", "missing; OpenMetadata should have it")
+    wanted = with_step(workflow)
+    if isinstance(wanted, str):
+        return SetupChange("workflow_step", WORKFLOW, "conflict", wanted)
+    have_nodes = {n["name"]: n for n in workflow.get("nodes") or ()}
+    if not any(_ours(name) for name in have_nodes):
+        return SetupChange("workflow_step", WORKFLOW, "create", "deprecate terms with a replacedBy relation")
+    same_nodes = all({k: have_nodes.get(n["name"], {}).get(k) for k in n} == n for n in STEP_NODES) \
+        and sum(_ours(name) for name in have_nodes) == len(STEP_NODES)
+    if same_nodes and _edge_set(workflow.get("edges") or ()) == _edge_set(wanted["edges"]):
+        return None
+    return SetupChange("workflow_step", WORKFLOW, "update")
+
+
+def workflow_body(workflow: dict) -> dict:
+    """The body of ``PUT /v1/governance/workflowDefinitions``: the workflow as read, with the step."""
+    wanted = with_step(workflow)
+    assert not isinstance(wanted, str), wanted
+    return {**{k: workflow[k] for k in WORKFLOW_KEYS if k in workflow}, **wanted}
+
+
 # Current state, as read from OpenMetadata --------------------------------------------------------
 @dataclass(frozen=True)
 class CurrentProperty:
@@ -177,6 +264,7 @@ class Current:
     relation_types: tuple[dict, ...]  # the setting's ``relationTypes`` as read, in order
     properties: dict[str, CurrentProperty] = field(default_factory=dict)
     classifications: dict[str, CurrentClassification] = field(default_factory=dict)
+    workflow: dict | None = None  # GlossaryTermApprovalWorkflow as read; None when it is missing
 
 
 def _managed(entry: dict) -> bool:
@@ -202,7 +290,7 @@ def property_body(spec: PropertySpec, values: tuple[str, ...] | None, type_id: s
 # Plan --------------------------------------------------------------------------------------------
 @dataclass(frozen=True)
 class SetupChange:
-    kind: str    # relation_type, property, classification, tag
+    kind: str    # relation_type, property, classification, tag, workflow_step
     name: str
     action: str  # create, update, keep, conflict
     detail: str = ""
@@ -285,6 +373,9 @@ def plan_setup(desired: Setup, current: Current, used: dict[tuple[str, str], int
         for tag, _ in spec.tags:
             if have is None or tag not in have.tags:
                 changes.append(SetupChange("tag", f"{spec.name}.{tag}", "create"))
+    step = workflow_change(current.workflow)
+    if step is not None:
+        changes.append(step)
     return changes
 
 
@@ -316,7 +407,10 @@ def apply_setup(current: Current, changes: list[SetupChange], desired: Setup, us
         added = {tag for tag, _ in spec.tags if ("tag", f"{spec.name}.{tag}") in writes}
         if added:
             classifications[spec.name] = replace(classifications[spec.name], tags=classifications[spec.name].tags | added)
-    return Current(relation_types, properties, classifications)
+    workflow = current.workflow
+    if ("workflow_step", WORKFLOW) in writes and workflow is not None:
+        workflow = {**workflow, **workflow_body(workflow)}
+    return Current(relation_types, properties, classifications, workflow)
 
 
 def change_line(change: SetupChange) -> str:
@@ -331,7 +425,7 @@ def status_line(current: Current) -> str:
     missing = [c for c in changes if c.action in SETUP_WRITES]
     conflicts = [c for c in changes if c.action == "conflict"]
     if not missing and not conflicts:
-        return "Glossary setup: ok (relation types, term properties, column status, layer, lifecycle and certified tags)"
+        return "Glossary setup: ok (relation types, term properties, column status, layer, lifecycle and certified tags, deprecation step)"
     parts = []
     if missing:
         parts.append(f"{len(missing)} item(s) to create or update at the next access sync")

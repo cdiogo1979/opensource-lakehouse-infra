@@ -87,3 +87,20 @@ people = st.builds(access_model.Person, st.sampled_from(("ana", "bo", "cy", "di"
 def memberships(draw, items):
     groups = [g for p in items for g in p.groups.values()] + [access_model.PLATFORM_ADMIN_GROUP]
     return {g: draw(st.lists(people, max_size=3, unique_by=lambda p: p.username)) for g in groups}
+
+
+# OpenMetadata 2.1.1's GlossaryTermApprovalWorkflow, trimmed to its start and a first branch.
+APPROVAL_WORKFLOW = {
+    "id": "wf-1", "name": "GlossaryTermApprovalWorkflow", "displayName": "Glossary Approval Workflow", "description": "Approval.",
+    "version": 0.1, "deployed": True, "updatedBy": "admin",
+    "trigger": {"type": "eventBasedEntity", "config": {"entityTypes": ["glossaryTerm"], "events": ["Created", "Updated"], "exclude": ["entityStatus"]}},
+    "config": {"storeStageStatus": True, "autoAssignOwners": True},
+    "nodes": [{"type": "startEvent", "subType": "startEvent", "name": "GlossaryTermCreated"},
+              {"type": "automatedTask", "subType": "checkEntityAttributesTask", "name": "CheckIfGlossaryTermIsAutomationProposal",
+               "config": {"rules": "{}"}, "input": ["relatedEntity"], "inputNamespaceMap": {"relatedEntity": "global"}, "branches": ["true", "false"]},
+              {"type": "endEvent", "subType": "endEvent", "name": "ApprovedEnd"},
+              {"type": "endEvent", "subType": "endEvent", "name": "DraftEnd"}],
+    "edges": [{"from": "GlossaryTermCreated", "to": "CheckIfGlossaryTermIsAutomationProposal"},
+              {"from": "CheckIfGlossaryTermIsAutomationProposal", "to": "DraftEnd", "condition": "true"},
+              {"from": "CheckIfGlossaryTermIsAutomationProposal", "to": "ApprovedEnd", "condition": "false"}],
+}

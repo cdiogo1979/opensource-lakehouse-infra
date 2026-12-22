@@ -18,7 +18,7 @@ def term_properties(om: FakeOpenMetadata) -> dict[str, dict]:
 def test_first_run_sets_everything_up_and_a_second_writes_nothing():
     om = platform(FakeOpenMetadata())
     report = AccessSync(om, products(), MEMBERS).run()
-    assert report["glossary_setup_changes"] == 23
+    assert report["glossary_setup_changes"] == 24
     relations = om.relation_setting["config_value"]["relationTypes"]
     assert relations[:10] == BUILT_IN_RELATIONS
     assert [r["name"] for r in relations[10:]] == ["identifies", "identifiedBy", "measureOf", "hasMeasure", "replacedBy", "replaces"]
@@ -76,7 +76,7 @@ def test_dry_run_lists_the_setup_and_writes_nothing():
 def test_status_line_reads_the_same_state():
     om = platform(FakeOpenMetadata())
     setup = GlossarySetup(om, NAMES)
-    assert gsm.status_line(setup.read()[0]).startswith("Glossary setup: 23 item(s)")
+    assert gsm.status_line(setup.read()[0]).startswith("Glossary setup: 24 item(s)")
     setup.apply()
     assert gsm.status_line(setup.read()[0]).startswith("Glossary setup: ok")
 
@@ -90,7 +90,7 @@ def test_status_script_prints_the_glossary_setup_line():
     status = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(status)
     om = platform(FakeOpenMetadata())
-    assert status.glossary_setup_line(om).startswith("  Glossary setup: 23 item(s)")
+    assert status.glossary_setup_line(om).startswith("  Glossary setup: 24 item(s)")
     GlossarySetup(om, NAMES).apply()
     assert status.glossary_setup_line(om).startswith("  Glossary setup: ok")
 
@@ -111,3 +111,19 @@ def test_a_refused_enum_value_removal_is_reported_and_the_run_goes_on():
     changes = GlossarySetup(om, NAMES).apply()
     assert changes == [gsm.SetupChange("property", "coreOf", "keep", "OpenMetadata refused removing old")]
     assert term_properties(om)["coreOf"]["customPropertyConfig"]["config"]["values"] == NAMES + ["old"]
+
+
+def test_the_sync_adds_the_deprecation_step_once_and_puts_it_back_when_lost():
+    """SR-10: the workflow, not the Steward, sets Deprecated (trial T-9); the sync keeps its step in place."""
+    om = platform(FakeOpenMetadata())
+    AccessSync(om, products(), MEMBERS).run()
+    workflow = om.workflows[gsm.WORKFLOW]
+    assert [n["name"] for n in workflow["nodes"]][-3:] == [gsm.CHECK_NODE, gsm.SET_NODE, gsm.END_NODE]
+    assert workflow["trigger"]["config"]["exclude"] == ["entityStatus"]
+    om.writes.clear()
+    assert GlossarySetup(om, NAMES).apply() == [] and om.writes == []
+    # Someone resets the workflow in OpenMetadata's screens: the next sync adds the step again.
+    workflow["nodes"], workflow["edges"] = gsm.without_step(workflow["nodes"], workflow["edges"])
+    changes = GlossarySetup(om, NAMES).apply()
+    assert [(c.kind, c.action) for c in changes] == [("workflow_step", "create")]
+    assert om.writes == [("PUT", "governance")]

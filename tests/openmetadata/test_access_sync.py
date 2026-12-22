@@ -17,7 +17,7 @@ import copy
 import itertools
 from dataclasses import replace
 
-from om_strategies import ROOT, access_model as am, dp
+from om_strategies import APPROVAL_WORKFLOW, ROOT, access_model as am, dp
 
 from lakehouse_openmetadata.access import AccessSync
 from lakehouse_openmetadata.om_client import OpenMetadataError
@@ -50,6 +50,7 @@ class FakeOpenMetadata:
         self.writes: list[tuple[str, str]] = []
         self.relation_setting = {"config_type": "glossaryTermRelationSettings", "config_value": {"relationTypes": copy.deepcopy(BUILT_IN_RELATIONS)}}
         self.entity_types = {"glossaryTerm": {"id": "type-glossaryTerm", "name": "glossaryTerm", "customProperties": []}}
+        self.workflows = {"GlossaryTermApprovalWorkflow": copy.deepcopy(APPROVAL_WORKFLOW)}
         self.add("classifications", {"name": "Certification", "description": "Certification.", "mutuallyExclusive": True, "provider": "system"})
         for level in ("Bronze", "Silver", "Gold"):
             self.add("tags", {"name": level, "classification": "Certification", "description": f"{level}.", "provider": "system"})
@@ -116,6 +117,9 @@ class FakeOpenMetadata:
         kind = parts[2]
         if path == "/v1/system/settings/glossaryTermRelationSettings":
             return copy.deepcopy(self.relation_setting)
+        if path.startswith("/v1/governance/workflowDefinitions/name/"):
+            found = self.workflows.get(parts[-1])
+            return copy.deepcopy(found) if found else None
         if path.startswith("/v1/metadata/types/name/"):
             found = self.entity_types.get(parts[-1])
             return copy.deepcopy(found) if found else None
@@ -136,6 +140,11 @@ class FakeOpenMetadata:
         kind = path.split("/")[2]
         self.writes.append(("PUT", kind))
         body = copy.deepcopy(body)
+        if path == "/v1/governance/workflowDefinitions":  # create or replace, by name
+            assert set(body) <= {"name", "displayName", "description", "trigger", "nodes", "edges", "config"}
+            have = self.workflows[body["name"]]
+            have.update(body, version=round(have["version"] + 0.1, 1), updatedBy="lakehouse-sync-bot")
+            return copy.deepcopy(have)
         if path == "/v1/system/settings":
             assert body["config_type"] == "glossaryTermRelationSettings"
             names = [t["name"] for t in body["config_value"]["relationTypes"]]

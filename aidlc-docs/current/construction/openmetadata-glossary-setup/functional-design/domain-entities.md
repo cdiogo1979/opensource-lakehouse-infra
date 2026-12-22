@@ -45,6 +45,15 @@ A not-relevant column's reason is its description, `Not relevant: <reason>` (Q4 
 ## E4 Setup plan item
 `SetupChange(kind, name, action, detail)`: kind `relation_type`, `property`, `property_value`, `classification`, `tag`; action `create`, `update`, `keep` (a value still in use), `conflict` (a hand-made object of that name). Reported in the run report and in `--dry-run`.
 
+## E5 Deprecation step (`GlossaryTermApprovalWorkflow`, SR-10)
+| Node | Type | Does |
+|---|---|---|
+| `LakehouseCheckIfGlossaryTermIsReplaced` | `checkEntityAttributesTask`, input `relatedEntity` | true when the term has a `replacedBy` relation |
+| `LakehouseSetGlossaryTermStatusToDeprecated` | `setEntityAttributeTask` (`status` = `Deprecated`), inputs `relatedEntity`, `updatedBy` | sets the status, as the workflow |
+| `LakehouseDeprecatedEnd` | `endEvent` | ends the run |
+
+Edges: start event → check; check true → set → end; check false → the node the start event led to before. Written by one `PUT /v1/governance/workflowDefinitions` of the workflow as read (name, display name, description, trigger, nodes, edges, config).
+
 ## Relationships
 - E1 and E2 are read by unit 2 by name (`rules`, `changes`); E3 tags are read and written through table patches by the agent.
 - `coreOf` values follow the products (the same source as `LakehouseProduct` tags); a removed product's value stays while a term uses it.

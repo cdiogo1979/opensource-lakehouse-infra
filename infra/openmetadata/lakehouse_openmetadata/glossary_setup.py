@@ -5,8 +5,9 @@ Reads the relation setting, the ``glossaryTerm`` type and the classifications (w
 OpenMetadata's ``Certification``, which only gets the ``Certified`` tag), plans with
 ``glossary_setup_model`` and writes only what differs: the whole relation list in one request
 (SR-8), one ``PUT /v1/metadata/types/{id}`` per property to add or update (add-or-update), and
-classifications and tags by ``PUT``. Terms are read only when an enum value would be dropped,
-to keep the values still in use (SR-4).
+classifications and tags by ``PUT``, and ``GlossaryTermApprovalWorkflow`` with the deprecation step
+by one ``PUT`` of the workflow as read (SR-10). Terms are read only when an enum value would be
+dropped, to keep the values still in use (SR-4).
 """
 
 from __future__ import annotations
@@ -35,7 +36,8 @@ class GlossarySetup:
                 tags = frozenset(t["name"] for t in self.om.list_all("/v1/tags", parent=spec.name))
                 classifications[spec.name] = gsm.CurrentClassification(found.get("description") or "", bool(found.get("mutuallyExclusive")), tags)
         relation_types = tuple(((setting or {}).get("config_value") or {}).get("relationTypes") or ())  # type: ignore[union-attr]
-        return gsm.Current(relation_types, properties, classifications), setting, term_type  # type: ignore[return-value]
+        workflow = self.om.get_or_none(f"{gsm.WORKFLOW_PATH}/name/{gsm.WORKFLOW}")
+        return gsm.Current(relation_types, properties, classifications, workflow), setting, term_type  # type: ignore[return-value]
 
     def used_values(self, current: gsm.Current) -> dict[tuple[str, str], int]:
         """Terms per (property, value), only for values a run would drop."""
@@ -89,4 +91,6 @@ class GlossarySetup:
             for tag, meaning in spec.tags:
                 if ("tag", f"{spec.name}.{tag}") in writes:
                     self.om.put("/v1/tags", {"classification": spec.name, "name": tag, "description": f"{gsm.MANAGED}: {meaning}"})
+        if ("workflow_step", gsm.WORKFLOW) in writes:
+            self.om.put(gsm.WORKFLOW_PATH, gsm.workflow_body(current.workflow))  # type: ignore[arg-type]
         return changes

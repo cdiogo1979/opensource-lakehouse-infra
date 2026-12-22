@@ -43,3 +43,6 @@ B) Nowhere: the tag alone is enough
 
 ## Amendment: change request 2026-12-22 (glossary management with mapping impact)
 Unit 1 is unchanged: moves, replacements, splits and deletes use the existing relation types (`replacedBy` and the others) and term properties; trial T-8 needed no setup.
+
+## Amendment: Build and Test of the change request, 2026-12-22 (trial T-9)
+The note above no longer holds: OpenMetadata refuses an owner's status change, and the owner chose that its approval workflow deprecates terms ("Workflow deprecates"). Unit 1 now adds the step (SR-10, E5). No questions: the owner's choice and trial T-9 settle it.

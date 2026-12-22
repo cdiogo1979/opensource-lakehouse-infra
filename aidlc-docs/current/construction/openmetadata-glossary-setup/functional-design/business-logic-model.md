@@ -13,6 +13,8 @@ In the access sync (`AccessSync.run`, task of `platform-openmetadata_sync` and t
 4. **Apply**: one `PUT /v1/system/settings` with the whole relation list (built-ins and other types kept as read, managed ones replaced or added); one `PUT /v1/metadata/types/{id}` per property to create or update; `PUT /v1/classifications` and `PUT /v1/tags` as `ensure_classifications` does.
 5. **Report**: `report["glossary_setup"] = {"changes": n, "conflicts": [...], "kept": [...]}`; `--dry-run` lists the planned lines under `glossary_setup_changes` and `glossary_setup_notes`.
 
+Read also: `GlossaryTermApprovalWorkflow` (`/v1/governance/workflowDefinitions/name/…`); planned by `workflow_change` (create, update, conflict or nothing) and written by `workflow_body` (SR-10).
+
 ## Status
 `openmetadata-status.py` adds one line: `glossary setup: ok` or what is missing or in conflict (read only, from the same plan).
 

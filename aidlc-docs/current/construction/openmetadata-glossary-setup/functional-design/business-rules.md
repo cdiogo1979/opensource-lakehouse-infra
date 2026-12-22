@@ -8,6 +8,7 @@
 - **SR-6 Exclusive tags**: `LakehouseColumnStatus`, `LakehouseLayer` and `LakehouseLifecycle` are mutually exclusive, so a column is either not relevant or obsolete, and a table has one layer and one lifecycle (change request 2026-12-22).
 - **SR-7 Not-relevant reason**: stored in the column description as `Not relevant: <reason>` (Q4 A); a column with a term never carries a status tag (checked by unit 2, GR-3).
 - **SR-9 Certified tag**: `Certification.Certified` is added to OpenMetadata's classification; nothing else in it changes (change of 2026-12-21, unit 2 clarification C1).
+- **SR-10 Deprecation step (Build and Test, 2026-12-22, trial T-9)**: OpenMetadata's `GlossaryTermApprovalWorkflow` gets three nodes named `Lakehouse…` right after its start event: a check for a `replacedBy` relation, on true set the status to `Deprecated` and end, on false the workflow's first node as before. The rest of the workflow is kept as read; the step is added again when lost and updated when stale; a missing workflow, or a start event without exactly one edge, is a conflict (never written). The workflow is the only writer of a term's status in OpenMetadata 2.1.1.
 - **SR-8 One setting write**: the relation list is written in one request, from the list just read, so built-ins and others are kept as read.
 
 ## Testable properties (PBT-01; advisory under Partial, PBT-02/03/07/08/09 apply in code)
