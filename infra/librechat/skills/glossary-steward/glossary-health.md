@@ -15,4 +15,6 @@ Use this skill when the person asks how a product stands, what to do next, or na
 4. Certification: list the tables eligible but not certified, and the certified ones that no longer hold or
    expire soon. Tell the person to ask a platform admin to run `scripts/lakehouse.sh glossary-certify <product>`; retired
    tables keep their certification as it is unless the admin adds `--include-retired`.
-5. `validate_product` (product, environment) finds deprecated or missing terms still in use; recommend fixing them.
+5. `validate_product` (product, environment) finds deprecated or missing terms still in use; recommend fixing them:
+   a deprecated term's columns move to its replacement with the glossary-management skill (`term_impact`, then
+   `replace_term`).

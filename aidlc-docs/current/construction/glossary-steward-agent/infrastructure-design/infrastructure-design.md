@@ -7,7 +7,7 @@
 | `mcpServers.openmetadata` | title `OpenMetadata as you`, `streamable-http`, `http://openmetadata:8585/mcp`, `requiresOAuth: true`, timeout 120000 |
 | `mcpServers.glossary` | title `Glossary rules`, `streamable-http`, `http://glossary-mcp:8000/mcp`, `requiresOAuth: true`, timeout 120000 |
 | `oauth` (both) | `authorization_url: http://localhost:8585/mcp/authorize` (browser), `token_url: http://openmetadata:8585/mcp/token` (server), `client_id`: `${OPENMETADATA_MCP_CLIENT_ID}` for `openmetadata`, `${GLOSSARY_MCP_CLIENT_ID}` for `glossary` (written out for each server, no shared YAML anchor; FR-20, change request 2026-12-22), `redirect_uri: http://127.0.0.1:${port}/api/mcp/<server>/oauth/callback`, `scope: openid profile email offline_access`, `token_exchange_method: DefaultPost`, `skip_code_challenge_check: false` |
-| model spec | `glossary-steward`, label `Glossary Steward`, `anthropic` / `claude-sonnet-5-5`, `mcpServers: [openmetadata, glossary]`, not default, starters: "Show my work queue", "Onboard a table: layer, lifecycle and description" (change request 2026-12-22), "Map the columns of a table to glossary terms" |
+| model spec | `glossary-steward`, label `Glossary Steward`, `anthropic` / `claude-sonnet-5-5`, `mcpServers: [openmetadata, glossary]`, not default, starters: "Show my work queue", "Onboard a table: layer, lifecycle and description" (change request 2026-12-22), "Map the columns of a table to glossary terms", "Change the glossary: improve, move, combine, split or remove terms" (glossary management, GM3-Q3 A) |
 | `promptPrefix` | the assembled skills between `# BEGIN glossary-steward (generated)` and `# END …` markers |
 
 Neither server is `startup: true`: both need a person's token, so LibreChat connects when a person signs in.

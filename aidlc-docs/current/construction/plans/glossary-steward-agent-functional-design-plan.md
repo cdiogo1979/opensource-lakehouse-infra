@@ -51,3 +51,31 @@ C) Owner chooses: one at a time by default, a batch when the owner asks
 - [x] Business logic model: skills table, deploy, error handling.
 - [x] Infrastructure design: per-server `client_id`, registration of two clients with migration of the existing record, status lines, a conversation starter.
 - [x] Addition during code generation: AR-21 working glossary (FR-21), kept in the skill files.
+
+## Amendment: change request 2026-12-22 (glossary management with mapping impact, GR-11, FR-22, FR-23)
+
+Settled by the requirements and the unit 2 design: a sixth skill, file `glossary-management.md` (assembled in name order, after `glossary-health`); deprecate, split and merge move from `glossary-terms` to it (`glossary-terms` keeps creating terms and drafting descriptions); the decisions are asked one at a time (AR-16); deletes run through glossary-mcp's `delete_unused_term`.
+
+### GM3-Q1 How is a term's impact shown before the first decision?
+A) A summary: columns per table with environment and owner, your own tables and others' apart, child terms, relations, core marker, and what blocks the action; the full column list on request (recommended)
+B) The full list of columns every time
+
+[Answer]: A (asked through the wizard 2026-12-22)
+
+### GM3-Q2 Columns in other owners' tables (not written, the old term stays deprecated)
+A) List each owner with their tables and columns, and offer a short message the owner can send them (what changed and the term to remap to) (recommended)
+B) List only
+
+[Answer]: A (asked through the wizard 2026-12-22)
+
+### GM3-Q3 A conversation starter for glossary management
+A) Yes: "Change the glossary: improve, move, combine, split or remove terms" (recommended)
+B) No
+
+[Answer]: A (asked through the wizard 2026-12-22)
+
+### Steps
+- [x] Domain entities: sixth skill, file `glossary-management.md`; glossary change conversation, impact summary, owner message.
+- [x] Business rules: AR-22 impact first, AR-23 decisions one at a time, AR-24 resolve conflicts, AR-25 delete, AR-26 other owners; assembler property.
+- [x] Business logic model: `glossary-terms` narrowed to creating terms; `glossary-management` row; apply protocol names `delete_unused_term`.
+- [x] Infrastructure design: a fourth conversation starter; nothing else (same servers, same tools list through MCP).

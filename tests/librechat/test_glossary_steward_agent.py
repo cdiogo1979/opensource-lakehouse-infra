@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = ROOT / "infra/librechat/librechat.yaml"
 CONFIG = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
 SKILLS = ROOT / "infra/librechat/skills/glossary-steward"
-SKILL_FILES = ["00-contract.md", "01-table-onboarding.md", "column-mapping.md", "glossary-health.md", "glossary-terms.md", "lineage-propagation.md"]
+SKILL_FILES = ["00-contract.md", "01-table-onboarding.md", "column-mapping.md", "glossary-health.md", "glossary-management.md",
+               "glossary-terms.md", "lineage-propagation.md"]
 
 
 def load(name: str, path: str):
@@ -114,12 +115,14 @@ SERVER_SOURCE = (ROOT / "infra/glossary-mcp/glossary_mcp/server.py").read_text(e
 GLOSSARY_TOOLS = set(re.findall(r"@server\.tool\(.*?\)\n\s+async def (\w+)\(", SERVER_SOURCE, flags=re.S))
 OPENMETADATA_TOOLS = {tool["name"] for tool in json.loads((ROOT / "tests/glossary_mcp/fixtures/openmetadata-mcp-tools.json").read_text())["tools"]}
 CHANGE_KINDS = {"create_term", "update_term", "relate_terms", "deprecate_term", "map_column", "unmap_column", "set_column_status",
-                "set_table_entity", "set_table_layer", "set_table_lifecycle", "set_table_description"}
-RESULT_FIELDS = {"core_of", "replaced_by", "analysis_plan", "layer_proposal", "retired_targets"}  # fields, not tools
+                "set_table_entity", "set_table_layer", "set_table_lifecycle", "set_table_description",
+                "move_term", "replace_term", "split_term", "delete_term", "unrelate_terms"}
+RESULT_FIELDS = {"core_of", "replaced_by", "analysis_plan", "layer_proposal", "retired_targets", "can_delete", "why_not",
+                 "one_live_term", "other_owner", "in_use", "dangling_relation"}  # fields, not tools
 
 
 def test_the_tool_lists_are_known():
-    assert len(GLOSSARY_TOOLS) == 12 and "plan_changes" in GLOSSARY_TOOLS
+    assert len(GLOSSARY_TOOLS) == 14 and {"plan_changes", "term_impact", "delete_unused_term"} <= GLOSSARY_TOOLS
     assert {"get_user_context", "search_metadata", "get_entity_details", "get_entity_lineage", "create_entity", "patch_entity"} <= OPENMETADATA_TOOLS
     assert all(f"{kind} (" in SERVER_SOURCE for kind in CHANGE_KINDS)
 
@@ -185,7 +188,9 @@ def test_two_specs_and_the_data_agent_stays_default():
     spec = steward()
     assert spec["label"] == "Glossary Steward" and spec["mcpServers"] == ["openmetadata", "glossary"]
     assert spec["preset"]["endpoint"] == "anthropic" and spec["preset"]["model"] == "claude-sonnet-5-5"
-    assert spec["conversation_starters"][:2] == ["Show my work queue", "Onboard a table: layer, lifecycle and description"]
+    assert spec["conversation_starters"] == ["Show my work queue", "Onboard a table: layer, lifecycle and description",
+                                             "Map the columns of a table to glossary terms",
+                                             "Change the glossary: improve, move, combine, split or remove terms"]
 
 
 def test_steward_servers_sign_in_with_openmetadata():
@@ -351,3 +356,22 @@ def test_start_registers_before_preparing_and_status_shows_it():
     assert start.index("register-openmetadata-mcp-client.py") < start.index("prepare-librechat.py")
     status = lakehouse[lakehouse.index("show_librechat_status() {"):lakehouse.index("wait_for_librechat_services() {")]
     assert "register-openmetadata-mcp-client.py --status" in status
+
+
+# Glossary management (GR-11, change request 2026-12-22)
+
+def test_glossary_management_is_assembled_between_health_and_terms():
+    headings = re.findall(r"^## Skill: (\S+)", steward()["preset"]["promptPrefix"], flags=re.M)
+    assert headings == ["contract", "table-onboarding", "column-mapping", "glossary-health", "glossary-management",
+                        "glossary-terms", "lineage-propagation"]
+
+
+def test_glossary_management_keeps_its_whole_process():
+    text = (SKILLS / "glossary-management.md").read_text()
+    for needed in ("`term_impact`", "one question at a time", "`move_term`", "`replace_term`", "`split_term`", "`delete_term`",
+                   "`unrelate_terms`", "`delete_unused_term`", "`one_live_term`", "`other_owner`", "`plan_copy_to_uat`",
+                   "message the person can send", "Never ask the person to delete a term in\n   OpenMetadata's own screens"):
+        assert needed in text, needed
+    assert "glossary-management skill" in (SKILLS / "glossary-terms.md").read_text()
+    contract = (SKILLS / "00-contract.md").read_text()
+    assert "`delete_unused_term`" in contract and "Never delete a term any other way." in contract

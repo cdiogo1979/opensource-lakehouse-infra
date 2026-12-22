@@ -1,4 +1,6 @@
-Use this skill when the person asks to create, change, deprecate, split or merge a term, or to draft a description.
+Use this skill when the person asks to create a term, add synonyms or relations to a term, or to draft the
+description of a new term. Changes to existing terms (a better description, a move, remove, replace, combine,
+split, deprecate) are the glossary-management skill: it starts from their impact on the mapped columns.
 
 0. Confirm the working glossary first (rule 7 of the contract), unless it was confirmed earlier in this
    conversation. Every `create_term` below uses it.
@@ -25,12 +27,10 @@ Use this skill when the person asks to create, change, deprecate, split or merge
 4. Changes go to `plan_changes` as a list, each with a `kind`:
    - `create_term`: glossary, name, description, term_type, and as needed parent, synonyms,
      relations [{type, term}], core_of, default_aggregation, formula, allowed_values.
-   - `update_term`: term and the fields to change.
+   - `update_term`: term and the fields to change (synonyms, display name, type properties).
    - `relate_terms`: term, type, other.
-   - `deprecate_term`: term, replaced_by (a list of terms).
-   Split a term: create the new terms, then deprecate the old one with replaced_by both.
-   Merge terms: deprecate each with replaced_by the term that stays.
-5. A changed description changes the description of every column mapped to the term (GR-4): the change set
-   includes them. To bring columns back in line with their terms, use `plan_refresh_descriptions` (term).
-6. Preview, approval and apply as in "Writing". After a deprecation, recommend remapping the columns that
-   still use the old term (`validate_product` lists them).
+   A relation to a term created in the same change set is not possible yet: create the term, then relate it in
+   a second change set. New terms for a replace, combine or split are created here first; the
+   glossary-management skill then plans the change itself.
+5. To bring columns back in line with their terms' descriptions, use `plan_refresh_descriptions` (term).
+6. Preview, approval and apply as in "Writing".

@@ -7,7 +7,7 @@ The Glossary Steward is a second model spec in the [LibreChat module](librechat-
 | Server | What it does | Writes |
 |---|---|---|
 | `openmetadata` ("OpenMetadata as you") | OpenMetadata's own MCP server: search, entity details, lineage, your user and teams; creating and patching terms and tables | Yes, and only the items of a change set you approved |
-| `glossary` ("Glossary rules") | `glossary-mcp`: checks the glossary rules, scores coverage, proposes propagation along lineage and turns proposed changes into change sets. Tools `table_overview`, `validate_table`, `validate_product`, `check_entity`, `compare_profiles`, `propagation_candidates`, `plan_changes`, `plan_refresh_descriptions`, `plan_copy_to_uat`, `verify_changes`, `score`, `work_queue` | Never |
+| `glossary` ("Glossary rules") | `glossary-mcp`: checks the glossary rules, scores coverage, proposes propagation along lineage and turns proposed changes into change sets. It also shows what depends on a term before you change it. Tools `table_overview`, `validate_table`, `validate_product`, `check_entity`, `compare_profiles`, `propagation_candidates`, `term_impact`, `plan_changes`, `plan_refresh_descriptions`, `plan_copy_to_uat`, `verify_changes`, `score`, `work_queue`, `delete_unused_term` | Only `delete_unused_term`: it deletes a term nothing depends on, as you, after you approved |
 
 The rules themselves (term types, one term per column, coverage, certification) are in [OpenMetadata catalog: Glossary model](openmetadata.md).
 
@@ -29,7 +29,8 @@ The rules themselves (term types, one term per column, coverage, certification) 
 | Skill | Ask for | What happens |
 |---|---|---|
 | Table onboarding | "Onboard `<table>`", "Onboard all tpch tables", "Enhance the description of `<table>`" | Asks for the layer, then the lifecycle, then the table's content and purpose; suggests the description's wording; one change set |
-| Glossary terms | "Create a term Order Amount", "Deprecate Customer Key, replaced by Customer ID", "Draft a description for Order Status" | Looks for existing and duplicate terms first, gives each term its type (entity, identifier, attribute, code, measure, metric, technical) and what the type needs, drafts descriptions on request |
+| Glossary terms | "Create a term Order Amount", "Draft a description for Order Status" | Looks for existing and duplicate terms first, gives each term its type (entity, identifier, attribute, code, measure, metric, technical) and what the type needs, drafts descriptions on request |
+| Glossary management | "Improve the description of Customer Key", "Move Nation Key under Nation", "Replace Client ID by Customer Key", "Combine Buyer and Customer", "Split Address into Street and City", "Remove Old Code" | Shows the term's impact first, then asks your decisions one at a time and changes the glossary and your own columns in one change set ([Changing the glossary](#changing-the-glossary)) |
 | Column mapping | "Map the columns of `<table>`" | Proposes a term (existing first, new ones flagged), or `NotRelevant` with a reason, or `Obsolete`, for each column, with evidence and a confidence; proposes the table's entity term; only for onboarded tables, with the table's description as context |
 | Lineage propagation | "Propagate the terms of `<table>`" | Follows column lineage up and down; an identity or rename keeps the term, a cast, rescale or aggregation gets a derived term; only within your product |
 | Glossary health | "How is tpch doing?" | Coverage, meaningful coverage and certification eligibility per table (onboarded and `Active` tables only), the gaps, the queue |
@@ -38,6 +39,25 @@ The rules themselves (term types, one term per column, coverage, certification) 
 9. The Steward then writes the items as you, checks each one (`verify_changes`) and reports it as applied, missing or changed since the preview. Then it offers the next step: propagation, or copying the prod mapping to uat (`plan_copy_to_uat`).
 
 Every answer has the same four parts, **Result**, **Analysis plan** (what it read and checked), **Unknowns** (what it couldn't decide or see) and **Recommendations**, followed by the same content as a JSON block.
+
+## Changing the glossary
+
+Every change to an existing term starts with its **impact** (`term_impact`): the columns mapped to it in prod and uat, per table, with the table's owners and whether it's yours; the tables using it as their entity term; its child terms, its relations and whether it's a core term; and what blocks the change. Then the Steward asks your decisions one at a time:
+
+| Action | You decide | The change set |
+|---|---|---|
+| Improve a description | the new wording | the term's description and the description of your own columns mapped to it |
+| Move | the new parent, in the same glossary (or the top level) | one change to the term; its columns keep it, and its child terms move with it |
+| Replace (deprecate) | the term that stays | the old term deprecated with `replacedBy` the one that stays; your prod columns moved to it, with its description |
+| Combine | the term that stays | the same, for each of the other terms |
+| Split | the new terms, then for each of your columns its new term, or not relevant with a reason | the old term deprecated with `replacedBy` the new terms; each column moved as you chose |
+| Remove | nothing, if nothing depends on the term | the term deleted; otherwise the Steward shows what depends on it and proposes a replace instead, or clearing what blocks first (a relation, child terms, mapped columns) |
+
+- **New terms first.** A term that stays, or the terms of a split, must exist before the change that uses them: the Steward creates them in their own change set first.
+- **Conflicts** block a change until you choose: two live columns of one table would end up on the same term (mark one `Obsolete` or not relevant, or don't combine), a split column without a new term, another product's core term.
+- **Other owners' tables are never written.** Their columns stay on the old term, which stays deprecated, not deleted, until they remap. The Steward lists each owner with their tables and columns and offers a short message for you to send them.
+- **uat follows** with `plan_copy_to_uat` for your tables after the prod change.
+- **Removing a term goes through the Steward, never OpenMetadata's own screens.** OpenMetadata deletes a term in use without a warning and drops it from every column, and restoring the term doesn't bring the column tags back. The Steward's delete (`delete_unused_term`) checks the term again at that moment and deletes it only when nothing depends on it.
 
 ## Certification
 
