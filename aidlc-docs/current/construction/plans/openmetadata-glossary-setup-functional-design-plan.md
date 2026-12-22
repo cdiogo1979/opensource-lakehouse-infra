@@ -35,3 +35,8 @@ A tag carries no text. Where does the reason go?
 A) In the column description, as `Not relevant: <reason>` (the column has no term, so GR-4 does not apply)
 B) Nowhere: the tag alone is enough
 [Answer]: A (column description `Not relevant: <reason>`)
+
+## Amendment: change request 2026-12-22 (table onboarding)
+- [x] E3: add `LakehouseLifecycle` (`Active`, `EOL`, `Obsolete`, mutually exclusive, on tables), named like the other managed classifications; meanings of the tags; distinct from the column status `Obsolete`.
+- [x] SR-6: the new classification is mutually exclusive.
+- No questions: Q1 of the change request (classification) and GR-9/GR-10 settle it. The business logic model is unchanged (the classification is one more E3 item, planned, created and kept like the others).

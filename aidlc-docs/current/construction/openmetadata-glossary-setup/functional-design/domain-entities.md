@@ -32,12 +32,15 @@ Enum values are stored as lists (`["entity"]`, T-3).
 |---|---|---|---|
 | `LakehouseColumnStatus` | `NotRelevant`, `Obsolete` | yes | columns (GR-3) |
 | `LakehouseLayer` | `Bronze`, `Silver`, `Gold` | yes | tables (GR-9) |
+| `LakehouseLifecycle` | `Active`, `EOL`, `Obsolete` | yes | tables (GR-9, GR-10; change request 2026-12-22) |
 
 | `Certification` (OpenMetadata's, not managed) | adds `Certified` only | yes (as shipped) | tables (GR-8, one level; unit 2 clarification C1, 2026-12-21) |
 
 The `Certification` classification is never created, changed or removed by the platform; when it is missing the run reports a conflict.
 
 A not-relevant column's reason is its description, `Not relevant: <reason>` (Q4 A); this unit only defines the tag, the agent writes the description (unit 2 change sets).
+
+`LakehouseLifecycle` tags mean: `Active` the table is in use and its quality is improved; `EOL` the table is being retired (still served, no new work); `Obsolete` the table is no longer used. They are distinct from the column status `LakehouseColumnStatus.Obsolete` (different classification, different fully qualified name).
 
 ## E4 Setup plan item
 `SetupChange(kind, name, action, detail)`: kind `relation_type`, `property`, `property_value`, `classification`, `tag`; action `create`, `update`, `keep` (a value still in use), `conflict` (a hand-made object of that name). Reported in the run report and in `--dry-run`.

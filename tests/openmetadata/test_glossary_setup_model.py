@@ -31,7 +31,7 @@ def test_fresh_install_creates_everything_then_nothing():
     changes = gsm.plan_setup(desired, EMPTY)
     assert {(c.kind, c.action) for c in changes} == {("relation_type", "create"), ("property", "create"),
                                                        ("classification", "create"), ("tag", "create")}
-    assert len(writes(changes)) == 6 + 5 + 2 + 5 + 1
+    assert len(writes(changes)) == 6 + 5 + 3 + 8 + 1
     after = run(desired, EMPTY)
     assert gsm.plan_setup(desired, after) == []
     assert after.relation_types[:10] == BUILT_IN
@@ -39,6 +39,8 @@ def test_fresh_install_creates_everything_then_nothing():
     assert after.properties["termType"].values == gsm.TERM_TYPES
     assert after.properties["formula"].values is None
     assert after.classifications[gsm.LAYER].tags == {"Bronze", "Silver", "Gold"}
+    assert after.classifications[gsm.LIFECYCLE] == gsm.CurrentClassification(
+        gsm.CLASSIFICATIONS[2].description, True, frozenset({"Active", "EOL", "Obsolete"}))
     assert after.classifications[gsm.CERTIFICATION] == gsm.CurrentClassification("Certification.", True,
                                                                                   frozenset({"Bronze", "Silver", "Gold", "Certified"}))
 
@@ -108,7 +110,7 @@ def test_certification_missing_is_a_conflict_and_never_created():
 
 
 def test_status_line():
-    assert gsm.status_line(EMPTY).startswith("Glossary setup: 19 item(s)")
+    assert gsm.status_line(EMPTY).startswith("Glossary setup: 23 item(s)")
     done = run(gsm.desired_setup(PRODUCTS), EMPTY)
     assert gsm.status_line(done) == "Glossary setup: ok (relation types, term properties, column status, layer and certified tags)"
     hand = gsm.Current(done.relation_types, {**done.properties, "formula": gsm.CurrentProperty("string", "Mine.")}, done.classifications)

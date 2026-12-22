@@ -1,6 +1,6 @@
 # Requirements: glossary stewardship for data product owners (proof of concept)
 
-Intent `20261221-openmetadata-glossary-stewardship`. Answers: `requirement-verification-questions.md` (Q1 to Q8, extensions) and `requirement-clarification-questions.md` (C1 to C4).
+Intent `20261221-openmetadata-glossary-stewardship`. Answers: `requirement-verification-questions.md` (Q1 to Q8, extensions) and `requirement-clarification-questions.md` (C1 to C4). Change request 2026-12-22 (Build and Test): `requirement-change-table-onboarding-questions.md` (table onboarding, active focus, process in skill files, sign-in per server): GR-9 (changed), GR-10, `table-onboarding` skill, FR-1, FR-6, FR-12, FR-14, FR-17 (changed), FR-18 to FR-21, acceptance 1 (changed) and 7.
 
 ## Intent analysis
 
@@ -27,18 +27,20 @@ The developer's agent that generates the Ossie model from this metadata, model d
 | GR-6 | A table can be mapped to an `entity` term when one row is one instance of the entity: it has the entity's identifier column(s), unique by profile when a profile exists, and it is not a rollup of another table. |
 | GR-7 | Terms propagate upstream and downstream over column lineage. A propagation is a proposal, never applied without the owner. Propagation stays within the product; for another product's tables it is reported only. |
 | GR-8 | **Coverage** of a table = (mapped + not relevant + obsolete) ÷ counted columns; Iceberg metadata columns (`_file`, `_pos`) are not counted (unit 2 Q1). **Meaningful coverage** = mapped ÷ (counted − not relevant − obsolete). A table is **certified** (tag `Certification.Certified`, one level only) when coverage ≥ 90%, GR-5 holds, and, if it is mapped to an entity term, GR-6 holds; otherwise it is not certified, and `glossary-certify` removes a certification that no longer holds at its next run. Bronze, Silver and Gold are layers (GR-9), not certification levels; more certification rules may come later (unit 2 functional design Q3 and clarification, 2026-12-21, replacing the Silver/Gold levels of probe decision 3). A certification expires after 30 days in OpenMetadata and is set again by `glossary-certify` (by hand in the proof of concept, probe decision 4). |
-| GR-9 | The owner confirms each table's **layer** (bronze, silver or gold), proposed by the agent from the table's name and lineage; the layer is kept on the table and is independent of certification (probe decision 3, clarification C). |
+| GR-9 | **Table onboarding** (change request 2026-12-22): the first step on any table. The agent asks the owner first, then recommends: the table's **layer** (bronze, silver or gold; proposed from the table's name and lineage, independent of certification, probe decision 3, clarification C), its **lifecycle** (`Active`, `EOL` or `Obsolete`; no guess, the owner states it) and a **short description** of the table's content and purpose, in the owner's words. The description is the table's initial description, enhanced later on request, and is context for the column proposals. A table is **onboarded** when it has a layer, a lifecycle and a description. No column mapping or propagation is proposed for a table that is not onboarded. |
+| GR-10 | **Active focus** (change request 2026-12-22): the work improves the quality of `Active` tables. `EOL` and `Obsolete` tables are left out of the work queue, column mapping, propagation targets, the product's health score and certification, unless the owner names such a table explicitly; then the agent works on it and notes its lifecycle. A table not yet onboarded counts as `Active` in the score and is listed first in the queue, to be onboarded. |
 
 ## Agent, skills and tools (Q2, C1, Q3, C2)
 
-One LibreChat agent, the **Glossary Steward**, for data product owners. Its instructions are assembled from four skill files kept in the infra repo (C1); the same files can serve Claude Code later. The read-only lineage subagent is left out of the proof of concept.
+One LibreChat agent, the **Glossary Steward**, for data product owners. Its instructions are assembled from five skill files kept in the infra repo (C1); every step of a skill's process is kept in that skill's file, so the process is enhanced by editing the file (change request 2026-12-22); the same files can serve Claude Code later. The read-only lineage subagent is left out of the proof of concept.
 
 | Skill | Role | Rules | Tools it uses |
 |---|---|---|---|
+| `table-onboarding` | The first step on any table (GR-9): read the table and its existing layer, lifecycle and description; ask the owner for the three, showing the proposed layer and the existing description; recommend wording for the description from the owner's answer; write them in one change set; on request later, enhance the description from the columns' terms | GR-9, GR-10 | OpenMetadata MCP: get table. glossary-mcp: `table_overview`, `plan_changes`, `verify_changes` |
 | `glossary-terms` | Create and refine terms (name, type and type properties, parent, synonyms, related terms); draft a new term's description when the owner asks, from the columns that use it, sample rows, the Ossie model and the existing glossary; find duplicates against existing and core terms; deprecate, replace, split and merge with the relations kept | GR-1, GR-2, GR-4 | OpenMetadata MCP: search, get term, create and update term (typed relations: create, then patch, T-3). glossary-mcp: `plan_refresh_descriptions`, `plan_changes`, `verify_changes` |
-| `column-mapping` | For one table, propose a term (existing first, new ones flagged) for every column, with evidence and confidence; propose not relevant (with reason) or obsolete; propose the table's entity term and its layer | GR-3, GR-5, GR-6, GR-9 | OpenMetadata MCP: get table, sample rows, profile, search terms. glossary-mcp: `table_overview`, `validate_table`, `check_entity`, `plan_changes`, `verify_changes` |
+| `column-mapping` | For one table, propose a term (existing first, new ones flagged) for every column, with evidence and confidence; propose not relevant (with reason) or obsolete; propose the table's entity term; only for an onboarded `Active` table (or one named explicitly), using its description as context | GR-3, GR-5, GR-6, GR-10 | OpenMetadata MCP: get table, sample rows, profile, search terms. glossary-mcp: `table_overview`, `validate_table`, `check_entity`, `plan_changes`, `verify_changes` |
 | `lineage-propagation` | From accepted mappings, walk column lineage up and down; per edge decide **same** (identity, rename, filter: same term) or **derivative** (cast, rescale, aggregation, expression: a new term derived from the source term), using the transformation when known and the profiles otherwise; for a column with two or more upstream columns, propose the real upstream column or a new derived term | GR-7 | OpenMetadata MCP: lineage. glossary-mcp: `compare_profiles`, `propagation_candidates`, `plan_changes`, `verify_changes` |
-| `glossary-health` | Show coverage, meaningful coverage and certification per table and for the product; explain the gaps; order the owner's queue (tables just under 90% first, then columns one accepted propagation away); certify | GR-8 | glossary-mcp: `score`, `work_queue`; the admin command `glossary-certify` |
+| `glossary-health` | Show coverage, meaningful coverage and certification per table and for the product; explain the gaps; order the owner's queue (tables to onboard first, then tables just under 90%, then columns one accepted propagation away), `Active` tables only; certify | GR-8, GR-10 | glossary-mcp: `score`, `work_queue`; the admin command `glossary-certify` |
 
 ### Skill output contract (change request, 2026-12-21)
 
@@ -64,33 +66,37 @@ In LibreChat the four parts are shown as headed sections (Result, Analysis plan,
 | `check_entity` | GR-6 for one table and an entity term |
 | `compare_profiles` | Same-or-derivative evidence for two columns from stored profiles: type, null ratio, distinct count, min, max, and sample overlap when sample rows are visible |
 | `propagation_candidates` | Lineage edges from or to mapped columns, with proposed terms, conflicts (GR-5) and columns with several upstream columns |
-| `plan_changes` | Turns proposed term and column writes into one change set with a preview (before → after): the exact OpenMetadata MCP calls, each target's version and a digest (Application Design Q2 B, Q3 A: glossary-mcp never writes) |
+| `plan_changes` | Turns proposed term and column writes into one change set with a preview (before → after): the exact OpenMetadata MCP calls, each target's version and a digest (Application Design Q2 B, Q3 A: glossary-mcp never writes); also the table's layer, lifecycle and description (GR-9) |
 | `verify_changes` | After the agent ran an approved change set's calls, reports what applied, what is missing and what changed since the preview |
 | `plan_refresh_descriptions` | A change set setting every column of a term to the term's description (GR-4) |
-| `plan_copy_to_uat` | A change set copying prod mappings, statuses, descriptions, entity term and layer to the uat table where the same column exists (Q7) |
-| `score`, `work_queue` | GR-8 per table and product, per environment; the ordered queue |
+| `plan_copy_to_uat` | A change set copying prod mappings, statuses, descriptions, entity term, layer, lifecycle and table description to the uat table where the same column exists (Q7) |
+| `score`, `work_queue` | GR-8 per table and product, per environment, over `Active` and not yet onboarded tables (GR-10); the ordered queue, tables to onboard first |
 
-- **Platform setup, once (admin)**: the tag `Certification.Certified` (unit 2 clarification); relation types with inverses (GR-1); custom properties on glossary terms (type, aggregation, formula, allowed values); the core marker (GR-2); a classification for column status (`NotRelevant`, `Obsolete`); the layer marker on tables (GR-9). Certification uses OpenMetadata's `Certification` classification as it is.
+- **Platform setup, once (admin)**: the tag `Certification.Certified` (unit 2 clarification); relation types with inverses (GR-1); custom properties on glossary terms (type, aggregation, formula, allowed values); the core marker (GR-2); a classification for column status (`NotRelevant`, `Obsolete`); the layer marker on tables (GR-9); a classification for table lifecycle (`LakehouseLifecycle`: `Active`, `EOL`, `Obsolete`, mutually exclusive, GR-9). Certification uses OpenMetadata's `Certification` classification as it is.
 
 ## Functional requirements
 
-- **FR-1 Agent**: LibreChat offers the Glossary Steward next to the data agent, when the LibreChat module runs. Its instructions are assembled from the four skill files at deploy; changing a skill means changing a file and redeploying.
+- **FR-1 Agent**: LibreChat offers the Glossary Steward next to the data agent, when the LibreChat module runs. Its instructions are assembled from the five skill files at deploy; each skill's file holds its whole process (the steps in order), glossary-mcp only the deterministic checks; changing a step means changing the file and redeploying.
 - **FR-2 As the owner (Q5, C3)**: every read and write goes to OpenMetadata as the person in the chat, through OAuth with Keycloak (C3), so OpenMetadata's permissions apply and its version history names that person. Non-owners can use the agent but their writes are refused by OpenMetadata.
 - **FR-3 Preview, then apply (Q5)**: the agent never writes before the owner approves a previewed change set in the chat; it then runs exactly the change set's calls through OpenMetadata's MCP server and verifies them. A change set lists terms to create or change and columns to map, mark or unmark, with before → after values.
 - **FR-4 Terms**: create, change, deprecate (with replacement), split and merge terms, with GR-1 properties and the relations kept (`replacedBy`, related terms).
 - **FR-5 Description on request**: the owner can ask for a draft description of a term; the draft is part of a change set.
-- **FR-6 Column mapping**: per table, a proposal for every unmapped column, with evidence (name, type, description, Ossie field, profile, sample, Spark code where relevant) and a confidence; GR-5 is checked before a change set is offered.
+- **FR-6 Column mapping**: per table, a proposal for every unmapped column, with evidence (name, type, description, Ossie field, profile, sample, Spark code where relevant) and a confidence, with the table's description as context; GR-5 is checked before a change set is offered. Only for onboarded tables (GR-9).
 - **FR-7 Descriptions follow terms (GR-4)**: applying a mapping sets the column's description to the term's; a term's description change refreshes its columns in the same change set.
 - **FR-8 Propagation (GR-7)**: after mappings are applied, the agent offers the propagation candidates up and down the lineage, with the same-or-derivative decision and its evidence; columns with several upstream columns get a proposal of the real upstream column or a new derived term.
 - **FR-9 Data values (Q6)**: the agent reads only OpenMetadata's stored profiles and sample rows, and only what the person may see (their value role); without them it says so and decides from metadata and lineage.
 - **FR-10 Environments (Q7)**: the owner maps prod tables; `plan_copy_to_uat` gives the change set that applies the same mappings to uat, where the same columns exist; scores are per environment.
 - **FR-11 Table as a term (GR-6)**: the agent proposes an entity term for a table when GR-6 holds, and says why not when it doesn't.
-- **FR-12 Health and certification (Q8)**: `score` and `work_queue` per table and product; the admin command `glossary-certify` sets or removes `Certification.Certified` from GR-8 (unit 2 clarification), as a platform bot (T-5: owners may not set certification; Application Design: glossary-mcp never writes), by hand in the proof of concept.
+- **FR-12 Health and certification (Q8)**: `score` and `work_queue` per table and product; the admin command `glossary-certify` sets or removes `Certification.Certified` from GR-8 (unit 2 clarification) on onboarded `Active` tables only (GR-10; an `EOL` or `Obsolete` table's certification is left as it is and reported), as a platform bot (T-5: owners may not set certification; Application Design: glossary-mcp never writes), by hand in the proof of concept.
 - **FR-13 Core terms (C4, probe decision 1)**: core terms carry a marker naming their product; the agent refuses to change another product's core term and proposes reuse instead. No OpenMetadata enforcement.
-- **FR-14 Setup**: the platform setup (relation types with inverses, term custom properties, core marker, status classification, layer marker) is applied by the OpenMetadata bootstrap and the access sync, idempotently.
+- **FR-14 Setup**: the platform setup (relation types with inverses, term custom properties, core marker, status classification, layer marker, lifecycle classification) is applied by the OpenMetadata bootstrap and the access sync, idempotently.
 - **FR-15 Documentation**: a reference page for the owner journey and the tools; the data product owner journey and the components page updated.
 - **FR-16 Skill output contract**: every skill's answer has `result`, `analysis_plan`, `unknowns` and `recommendations` (see Skill output contract); each skill file states its contract, and glossary-mcp tools return their own `unknowns`.
-- **FR-17 Table layer (GR-9)**: `column-mapping` proposes the table's layer; the owner confirms it; it is written to the table in the same change set.
+- **FR-17 Table onboarding (GR-9, change request 2026-12-22)**: `table-onboarding` asks the owner for the table's layer, lifecycle and a short description, then recommends; they are written to the table in one approved change set; the description can be enhanced later on request.
+- **FR-18 Active focus (GR-10)**: `EOL` and `Obsolete` tables are left out of the queue, mapping, propagation, score and certification unless the owner names them.
+- **FR-19 Process in skill files**: every step the owner and the agent define is kept in the respective skill file, so the process is enhanced over time by editing files, not code.
+- **FR-20 Sign-in per server (Build and Test finding, 2026-12-22)**: each LibreChat MCP server that signs in to OpenMetadata has its own registered client, because OpenMetadata 2.1.1 revokes all of a (client, user)'s refresh tokens on every refresh.
+- **FR-21 Working glossary (change request 2026-12-22)**: before any glossary work (creating or changing terms, or a mapping that would create a term), the agent confirms with the person which glossary they work in, since one person may have rights in several glossaries: it lists the glossaries the person can work in (the person or one of their teams is an owner or reviewer), proposes the glossary of the product's domain, and uses the confirmed glossary for every new term until the person changes it. Existing terms of other glossaries may still be proposed for mapping (reuse), each shown with its glossary.
 
 ## Non-functional requirements
 
@@ -102,12 +108,13 @@ In LibreChat the four parts are shown as headed sections (Result, Analysis plan,
 
 ## Proof of concept acceptance
 
-1. The owner maps the tpch silver tables in prod with the agent and confirms their layers; each reaches at least 90% coverage and is certified by `glossary-certify`.
+1. The owner onboards the tpch tables in prod (layer, lifecycle, description), then maps the `Active` silver tables with the agent; each reaches at least 90% coverage and is certified by `glossary-certify`.
 2. At least one term reaches an upstream table through propagation, at least one column is decided derivative with its evidence, and at least one column with several upstream columns gets a proposal.
 3. Changing one term's description refreshes all its columns' descriptions in prod and, after `plan_copy_to_uat`, in uat.
 4. No write happens without an approved change set, and OpenMetadata's history names the owner.
 5. Asked by another product's owner to change a tpch core term, the agent refuses and proposes reuse (not enforced by OpenMetadata, GR-2).
 6. Every skill answer in the acceptance runs has the four parts of FR-16, with the person's missing value access, where it applies, listed under `unknowns`.
+7. A tpch table marked `EOL` is left out of the work queue, the product score and `glossary-certify`; named explicitly, the agent still works on it and notes its lifecycle.
 
 ## Open points, settled by trials before construction (done 2026-12-21: `../probes/probe-findings.md`; T-1, T-3, T-5, T-7 pass, T-2 pass for sign-in and identity, T-6 partly, T-4 fail, decided in `../probes/probe-decision-questions.md`)
 

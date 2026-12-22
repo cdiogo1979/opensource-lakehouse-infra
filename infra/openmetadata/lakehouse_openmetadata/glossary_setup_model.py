@@ -1,12 +1,13 @@
 """Glossary setup, pure part (intent 20261221-openmetadata-glossary-stewardship, unit 1, SR-1 to SR-8).
 
-The OpenMetadata objects the glossary rules need (GR-1, GR-2, GR-3, GR-9):
+The OpenMetadata objects the glossary rules need (GR-1, GR-2, GR-3, GR-9, GR-10):
 
 - relation types between glossary terms, each with its inverse (E1), in the system setting
   ``glossaryTermRelationSettings`` next to OpenMetadata's built-in ones;
 - custom properties on ``glossaryTerm`` (E2): ``termType``, ``coreOf`` (values: the product
   names), ``defaultAggregation``, ``formula``, ``allowedValues``;
-- classifications ``LakehouseColumnStatus`` (columns) and ``LakehouseLayer`` (tables) (E3);
+- classifications ``LakehouseColumnStatus`` (columns), ``LakehouseLayer`` and ``LakehouseLifecycle``
+  (tables; the lifecycle from the change request of 2026-12-22) (E3);
 - the tag ``Certification.Certified`` in OpenMetadata's own ``Certification`` classification, the
   one certification level (GR-8, unit 2 clarification C1); the classification itself is not ours.
 
@@ -111,6 +112,7 @@ class ClassificationSpec:
 
 COLUMN_STATUS = "LakehouseColumnStatus"
 LAYER = "LakehouseLayer"
+LIFECYCLE = "LakehouseLifecycle"
 CERTIFICATION = "Certification"
 CERTIFIED_TAG = f"{CERTIFICATION}.Certified"
 CLASSIFICATIONS = (
@@ -122,6 +124,12 @@ CLASSIFICATIONS = (
         ("Bronze", "raw data as it arrives."),
         ("Silver", "cleaned and conformed data."),
         ("Gold", "data shaped for use: entities, facts and aggregates."),
+    )),
+    ClassificationSpec(LIFECYCLE, "the table's lifecycle, stated by the product owner (GR-9); the work improves Active "
+                                  "tables, EOL and Obsolete tables are left out unless named (GR-10).", (
+        ("Active", "the table is in use; its quality is improved."),
+        ("EOL", "the table is being retired: still served, no new work."),
+        ("Obsolete", "the table is no longer used."),
     )),
     ClassificationSpec(CERTIFICATION, "OpenMetadata's certification.", (
         ("Certified", "the table meets the glossary rules: coverage of at least 90%, one live term per column, "

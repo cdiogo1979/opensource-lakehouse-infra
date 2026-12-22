@@ -18,7 +18,7 @@ def term_properties(om: FakeOpenMetadata) -> dict[str, dict]:
 def test_first_run_sets_everything_up_and_a_second_writes_nothing():
     om = platform(FakeOpenMetadata())
     report = AccessSync(om, products(), MEMBERS).run()
-    assert report["glossary_setup_changes"] == 19
+    assert report["glossary_setup_changes"] == 23
     relations = om.relation_setting["config_value"]["relationTypes"]
     assert relations[:10] == BUILT_IN_RELATIONS
     assert [r["name"] for r in relations[10:]] == ["identifies", "identifiedBy", "measureOf", "hasMeasure", "replacedBy", "replaces"]
@@ -27,6 +27,9 @@ def test_first_run_sets_everything_up_and_a_second_writes_nothing():
     assert props["formula"]["propertyType"]["name"] == "string" and props["allowedValues"]["propertyType"]["name"] == "markdown"
     tags = {t["name"] for t in om.store["tags"].values() if t["classification"] == gsm.LAYER}
     assert tags == {"Bronze", "Silver", "Gold"}
+    lifecycle = {t["name"] for t in om.store["tags"].values() if t["classification"] == gsm.LIFECYCLE}
+    assert lifecycle == {"Active", "EOL", "Obsolete"}
+    assert om.find("classifications", gsm.LIFECYCLE)["mutuallyExclusive"] is True
     assert om.find("classifications", gsm.COLUMN_STATUS)["mutuallyExclusive"] is True
     certification = {t["name"] for t in om.store["tags"].values() if t["classification"] == gsm.CERTIFICATION}
     assert certification == {"Bronze", "Silver", "Gold", "Certified"}
@@ -67,12 +70,13 @@ def test_dry_run_lists_the_setup_and_writes_nothing():
     assert om.writes == []
     assert "create glossary relation type identifies" in report["glossary_setup_changes"]
     assert "create glossary tag LakehouseLayer.Gold" in report["glossary_setup_changes"]
+    assert "create glossary tag LakehouseLifecycle.EOL" in report["glossary_setup_changes"]
 
 
 def test_status_line_reads_the_same_state():
     om = platform(FakeOpenMetadata())
     setup = GlossarySetup(om, NAMES)
-    assert gsm.status_line(setup.read()[0]).startswith("Glossary setup: 19 item(s)")
+    assert gsm.status_line(setup.read()[0]).startswith("Glossary setup: 23 item(s)")
     setup.apply()
     assert gsm.status_line(setup.read()[0]).startswith("Glossary setup: ok")
 
@@ -86,7 +90,7 @@ def test_status_script_prints_the_glossary_setup_line():
     status = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(status)
     om = platform(FakeOpenMetadata())
-    assert status.glossary_setup_line(om).startswith("  Glossary setup: 19 item(s)")
+    assert status.glossary_setup_line(om).startswith("  Glossary setup: 23 item(s)")
     GlossarySetup(om, NAMES).apply()
     assert status.glossary_setup_line(om).startswith("  Glossary setup: ok")
 
