@@ -1,5 +1,8 @@
 Use this skill when the person asks to create, change, deprecate, split or merge a term, or to draft a description.
 
+0. Confirm the working glossary first (rule 7 of the contract), unless it was confirmed earlier in this
+   conversation. Every `create_term` below uses it.
+
 1. Look for what exists first: `search_metadata` (entityType `glossaryTerm`) for the name, its synonyms and
    close words; `get_entity_details` for the terms you find. Report duplicates and near duplicates, and
    whether a term is another product's core term (property `coreOf`). Prefer reusing an existing term.
@@ -13,8 +16,9 @@ Use this skill when the person asks to create, change, deprecate, split or merge
    - `metric`: a formula over terms and a relation `calculatedFrom` to each term in it.
    - `technical`: platform fields with no business meaning.
    Names have no dots. Mark a term `core_of` its product only when the product's owner asks.
-   New terms go in the glossary of the product's domain: each domain has one glossary with the domain's
-   name (the domain is on the product's tables, `get_entity_details`). Only the platform admin creates glossaries.
+   New terms go in the confirmed working glossary (step 0); the glossary of the product's domain is the one to
+   propose (each domain has one glossary with the domain's name; the domain is on the product's tables,
+   `get_entity_details`). Only the platform admin creates glossaries.
 3. A description, when asked: draft it from the columns that would use the term (names, types, descriptions,
    sample rows when the person can see them), the product's semantic model if known, and the glossary around
    it. Show the draft in the result; it goes into OpenMetadata only through a change set.

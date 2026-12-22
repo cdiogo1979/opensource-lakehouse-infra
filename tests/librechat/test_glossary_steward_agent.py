@@ -1,4 +1,5 @@
-"""The Glossary Steward agent (unit 3): skill assembly, its LibreChat configuration and sign-in client (C1, C2, C7)."""
+"""The Glossary Steward agent (unit 3): skill assembly, its LibreChat configuration and sign-in clients (C1, C2, C7;
+change request 2026-12-22: table onboarding, active focus, working glossary, one sign-in client per server)."""
 
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = ROOT / "infra/librechat/librechat.yaml"
 CONFIG = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
 SKILLS = ROOT / "infra/librechat/skills/glossary-steward"
-SKILL_FILES = ["00-contract.md", "column-mapping.md", "glossary-health.md", "glossary-terms.md", "lineage-propagation.md"]
+SKILL_FILES = ["00-contract.md", "01-table-onboarding.md", "column-mapping.md", "glossary-health.md", "glossary-terms.md", "lineage-propagation.md"]
 
 
 def load(name: str, path: str):
@@ -113,7 +114,8 @@ SERVER_SOURCE = (ROOT / "infra/glossary-mcp/glossary_mcp/server.py").read_text(e
 GLOSSARY_TOOLS = set(re.findall(r"@server\.tool\(.*?\)\n\s+async def (\w+)\(", SERVER_SOURCE, flags=re.S))
 OPENMETADATA_TOOLS = {tool["name"] for tool in json.loads((ROOT / "tests/glossary_mcp/fixtures/openmetadata-mcp-tools.json").read_text())["tools"]}
 CHANGE_KINDS = {"create_term", "update_term", "relate_terms", "deprecate_term", "map_column", "unmap_column", "set_column_status",
-                "set_table_entity", "set_table_layer"}
+                "set_table_entity", "set_table_layer", "set_table_lifecycle", "set_table_description"}
+RESULT_FIELDS = {"core_of", "replaced_by", "analysis_plan", "layer_proposal", "retired_targets"}  # fields, not tools
 
 
 def test_the_tool_lists_are_known():
@@ -125,7 +127,7 @@ def test_the_tool_lists_are_known():
 def test_skills_name_only_existing_tools_and_change_kinds():
     prompt = steward()["preset"]["promptPrefix"]
     named = set(re.findall(r"`([a-z]+(?:_[a-z]+)+)`", prompt))
-    unknown = named - GLOSSARY_TOOLS - OPENMETADATA_TOOLS - CHANGE_KINDS - {"core_of", "replaced_by", "analysis_plan"}
+    unknown = named - GLOSSARY_TOOLS - OPENMETADATA_TOOLS - CHANGE_KINDS - RESULT_FIELDS
     assert not unknown, unknown
     # Every glossary tool is used by some skill.
     assert all(f"`{tool}`" in prompt for tool in GLOSSARY_TOOLS)
@@ -143,6 +145,36 @@ def test_contract_holds_the_approval_and_answer_rules():
     assert positions == sorted(positions)
 
 
+def test_onboarding_is_the_first_step_and_its_steps_live_in_its_file():
+    """FR-17, FR-19, AR-15 to AR-19: the onboarding skill follows the contract and holds its own steps."""
+    prompt = steward()["preset"]["promptPrefix"]
+    headings = re.findall(r"^## Skill: (\S+)$", prompt, flags=re.M)
+    assert headings[:2] == ["contract", "table-onboarding"]
+    onboarding = (SKILLS / "01-table-onboarding.md").read_text()
+    order = ["**Layer**", "**Lifecycle**", "**Description**", "`set_table_layer`", "`set_table_lifecycle`",
+             "`set_table_description`", "`verify_changes`"]
+    positions = [onboarding.index(text) for text in order]
+    assert positions == sorted(positions)
+    for text in ("one question at a time", "Never guess", "batch", "Enhance a description later", "`plan_copy_to_uat`"):
+        assert text in onboarding, text
+    for name in ("column-mapping.md", "lineage-propagation.md"):
+        assert "table-onboarding skill" in (SKILLS / name).read_text(), name
+    assert "set_table_layer" not in (SKILLS / "column-mapping.md").read_text()  # the layer moved to onboarding
+
+
+def test_active_focus_and_working_glossary_rules():
+    """GR-10, AR-18; FR-21, AR-21."""
+    contract = " ".join((SKILLS / "00-contract.md").read_text().split())
+    for text in ("Pass `include_retired: true` only when the person asks", "`EOL` or `Obsolete`", "Working glossary:",
+                 "`get_user_context` (their teams)", "`search_metadata` (entityType `glossary`)", "propose the one of the product's domain",
+                 "Every new term goes in the confirmed glossary"):
+        assert text in contract, text
+    assert "Confirm the working glossary first" in (SKILLS / "glossary-terms.md").read_text()
+    assert "confirm the working glossary first" in (SKILLS / "column-mapping.md").read_text()
+    health = (SKILLS / "glossary-health.md").read_text()
+    assert "`onboard` items first" in health and "--include-retired" in health
+
+
 # librechat.yaml (C1, C7)
 
 
@@ -153,20 +185,21 @@ def test_two_specs_and_the_data_agent_stays_default():
     spec = steward()
     assert spec["label"] == "Glossary Steward" and spec["mcpServers"] == ["openmetadata", "glossary"]
     assert spec["preset"]["endpoint"] == "anthropic" and spec["preset"]["model"] == "claude-sonnet-5-5"
-    assert spec["conversation_starters"][0] == "Show my work queue"
+    assert spec["conversation_starters"][:2] == ["Show my work queue", "Onboard a table: layer, lifecycle and description"]
 
 
 def test_steward_servers_sign_in_with_openmetadata():
     servers = CONFIG["mcpServers"]
     assert servers["openmetadata"]["url"] == "http://openmetadata:8585/mcp"
     assert servers["glossary"]["url"] == "http://glossary-mcp:8000/mcp"
+    client_ids = {"openmetadata": "${OPENMETADATA_MCP_CLIENT_ID}", "glossary": "${GLOSSARY_MCP_CLIENT_ID}"}
     for name in ("openmetadata", "glossary"):
         server = servers[name]
         assert server["requiresOAuth"] is True and server["type"] == "streamable-http" and "startup" not in server
         oauth = server["oauth"]
         assert oauth["authorization_url"] == "http://localhost:8585/mcp/authorize"
         assert oauth["token_url"] == "http://openmetadata:8585/mcp/token"
-        assert oauth["client_id"] == "${OPENMETADATA_MCP_CLIENT_ID}" and "client_secret" not in oauth
+        assert oauth["client_id"] == client_ids[name] and "client_secret" not in oauth  # one client per server (FR-20)
         assert "offline_access" in oauth["scope"].split() and oauth["code_challenge_methods_supported"] == ["S256"]
         # LibreChat's default callback, which the registration uses.
         assert "redirect_uri" not in oauth
@@ -183,7 +216,9 @@ def test_allowed_domains_cover_every_server_and_oauth_url():
         assert re.match(r"https?://[^/]+", url).group(0) in allowed, url
 
 
-# The sign-in client (C7)
+# The sign-in clients (C7, FR-20: one per server)
+
+OMD, GLS = "http://127.0.0.1:3080/api/mcp/openmetadata/oauth/callback", "http://127.0.0.1:3080/api/mcp/glossary/oauth/callback"
 
 
 @pytest.fixture
@@ -193,56 +228,102 @@ def record(tmp_path, monkeypatch):
     return tmp_path / "credentials" / "openmetadata-librechat-oauth-client.json"
 
 
-def test_registers_once_with_both_callbacks(record):
-    calls = []
-
+def numbered_post(calls):
     def post(url, body):
         calls.append((url, body))
-        return {"client_id": "abc123-client"}
+        return {"client_id": f"client-{len(calls)}"}
+    return post
 
-    assert registration.ensure(post, record) == ("registered", {"client_id": "abc123-client", "redirect_uris": registration.redirect_uris()})
-    url, body = calls[0]
-    assert url == "http://127.0.0.1:8585/mcp/register"
-    assert body["redirect_uris"] == ["http://127.0.0.1:3080/api/mcp/openmetadata/oauth/callback",
-                                     "http://127.0.0.1:3080/api/mcp/glossary/oauth/callback"]
-    assert body["token_endpoint_auth_method"] == "none" and "refresh_token" in body["grant_types"]
+
+def test_registers_one_client_per_server_once(record):
+    calls = []
+    outcomes = registration.ensure(numbered_post(calls), record)
+    assert outcomes == {"openmetadata": ("registered", {"client_id": "client-1", "redirect_uris": [OMD]}),
+                        "glossary": ("registered", {"client_id": "client-2", "redirect_uris": [GLS]})}
+    assert [url for url, _ in calls] == ["http://127.0.0.1:8585/mcp/register"] * 2
+    assert [body["redirect_uris"] for _, body in calls] == [[OMD], [GLS]]
+    assert all(body["token_endpoint_auth_method"] == "none" and "refresh_token" in body["grant_types"] for _, body in calls)
     assert stat.S_IMODE(record.stat().st_mode) == 0o600
-    # Kept on the next start: no second registration.
-    assert registration.ensure(post, record)[0] == "kept" and len(calls) == 1
-    assert registration.status_line(record) == "client abc123-c… registered"
+    assert json.loads(record.read_text())["clients"]["glossary"]["client_id"] == "client-2"
+    assert {s: o for s, (o, _) in registration.ensure(numbered_post(calls), record).items()} == {"openmetadata": "kept", "glossary": "kept"}
+    assert len(calls) == 2
+    assert registration.status_lines(record) == ["(openmetadata) client client-1… registered", "(glossary) client client-2… registered"]
+
+
+def test_the_earlier_one_client_record_becomes_the_openmetadata_client(record):
+    record.parent.mkdir(parents=True)
+    record.write_text(json.dumps({"client_id": "81f08c98-old", "redirect_uris": [OMD, GLS]}))
+    calls = []
+    outcomes = registration.ensure(numbered_post(calls), record)
+    assert outcomes["openmetadata"] == ("kept", {"client_id": "81f08c98-old", "redirect_uris": [OMD, GLS]})
+    assert outcomes["glossary"] == ("registered", {"client_id": "client-1", "redirect_uris": [GLS]})
+    assert set(json.loads(record.read_text())["clients"]) == {"openmetadata", "glossary"}
 
 
 def test_registers_again_when_the_port_changes(record, monkeypatch):
-    registration.ensure(lambda url, body: {"client_id": "first"}, record)
+    registration.ensure(numbered_post([]), record)
     monkeypatch.setenv("LIBRECHAT_HOST_PORT", "3090")
-    assert "callback port changed" in registration.status_line(record)
-    outcome, kept = registration.ensure(lambda url, body: {"client_id": "second"}, record)
-    assert outcome == "registered" and kept["client_id"] == "second"
-    assert kept["redirect_uris"][0] == "http://127.0.0.1:3090/api/mcp/openmetadata/oauth/callback"
+    assert all("callback port changed" in line for line in registration.status_lines(record))
+    calls = []
+    outcomes = registration.ensure(numbered_post(calls), record)
+    assert {s: o for s, (o, _) in outcomes.items()} == {"openmetadata": "registered", "glossary": "registered"}
+    assert outcomes["glossary"][1]["redirect_uris"] == ["http://127.0.0.1:3090/api/mcp/glossary/oauth/callback"]
 
 
-def test_openmetadata_down_keeps_what_there_is(record, capsys):
+def test_openmetadata_down_keeps_what_there_is(record):
     def down(url, body):
         raise urllib.error.URLError("connection refused")
 
-    assert registration.ensure(down, record) == ("unreachable", None) and not record.exists()
-    assert registration.status_line(record).startswith("not registered")
-    registration.write_record({"client_id": "old", "redirect_uris": ["elsewhere"]}, record)
-    assert registration.ensure(down, record) == ("unreachable", {"client_id": "old", "redirect_uris": ["elsewhere"]})
+    assert registration.ensure(down, record) == {"openmetadata": ("unreachable", None), "glossary": ("unreachable", None)}
+    assert not record.exists()
+    assert all("not registered" in line for line in registration.status_lines(record))
+    registration.write_record({"openmetadata": {"client_id": "old", "redirect_uris": ["elsewhere"]}}, record)
+    assert registration.ensure(down, record)["openmetadata"] == ("unreachable", {"client_id": "old", "redirect_uris": ["elsewhere"]})
 
     def refused(url, body):
         raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
 
-    assert registration.ensure(refused, record)[0] == "refused (HTTP 403)"
-    assert registration.ensure(lambda url, body: {"error": "x"}, record)[0] == "refused (no client_id)"
+    assert registration.ensure(refused, record)["glossary"][0] == "refused (HTTP 403)"
+    assert registration.ensure(lambda url, body: {"error": "x"}, record)["glossary"][0] == "refused (no client_id)"
+
+
+uris = st.lists(st.sampled_from((OMD, GLS, "http://127.0.0.1:3090/api/mcp/glossary/oauth/callback", "elsewhere")), max_size=3)
+clients = st.fixed_dictionaries({"client_id": st.from_regex(r"[a-z0-9]{1,8}", fullmatch=True), "redirect_uris": uris})
+starting_records = st.one_of(
+    st.none(),
+    clients,  # the earlier one-client format
+    st.dictionaries(st.sampled_from(("openmetadata", "glossary")), clients).map(lambda c: {"clients": c}),
+    st.just("not json"),
+)
+
+
+@settings(max_examples=100, deadline=None)
+@given(starting_records)
+def test_any_record_ends_with_one_client_per_server_and_a_second_run_registers_nothing(tmp_path_factory, start):
+    """AR-14 property: after ensure with OpenMetadata answering, each server has its own client whose
+    callbacks contain its own; a second ensure registers nothing."""
+    path = tmp_path_factory.mktemp("rec") / "client.json"
+    if start is not None:
+        path.write_text(start if isinstance(start, str) else json.dumps(start))
+    calls = []
+    registration.ensure(numbered_post(calls), path)
+    final = registration.read_record(path)
+    assert set(final) == {"openmetadata", "glossary"}
+    for server, client in final.items():
+        assert registration.redirect_uri(server) in client["redirect_uris"]
+    assert all(body["redirect_uris"] == [registration.redirect_uri(body["client_name"].split("(")[1][:-1])] for _, body in calls)
+    before = len(calls)
+    second = registration.ensure(numbered_post(calls), path)
+    assert len(calls) == before and {o for o, _ in second.values()} == {"kept"}
 
 
 def test_main_never_fails(monkeypatch, record, capsys):
     monkeypatch.setattr(registration, "RECORD", record)
     monkeypatch.setattr(registration, "register_url", lambda: "http://127.0.0.1:9/mcp/register")
-    monkeypatch.setattr(registration, "ensure", lambda: ("unreachable", None))
+    monkeypatch.setattr(registration, "ensure", lambda: {"openmetadata": ("unreachable", None), "glossary": ("unreachable", None)})
     assert registration.main([]) == 0 and "cannot sign in" in capsys.readouterr().out
     assert registration.main(["--status"]) == 0
+    assert capsys.readouterr().out.count("glossary-steward sign-in") == 2
 
 
 @pytest.fixture
@@ -252,14 +333,16 @@ def prepare(tmp_path, monkeypatch):
     return module
 
 
-def test_prepare_passes_the_client_id_or_not_registered(prepare):
-    assert prepare.openmetadata_client_id() == "not-registered"
-    prepare.OAUTH_CLIENT_FILE.write_text(json.dumps({"client_id": "abc-123", "redirect_uris": []}))
-    assert prepare.openmetadata_client_id() == "abc-123"
-    prepare.OAUTH_CLIENT_FILE.write_text(json.dumps({"client_id": "x'; rm"}))
-    assert prepare.openmetadata_client_id() == "not-registered"
+def test_prepare_passes_each_client_id_or_not_registered(prepare):
+    assert prepare.mcp_client_id("openmetadata") == prepare.mcp_client_id("glossary") == "not-registered"
+    prepare.OAUTH_CLIENT_FILE.write_text(json.dumps({"client_id": "abc-123", "redirect_uris": []}))  # earlier format
+    assert (prepare.mcp_client_id("openmetadata"), prepare.mcp_client_id("glossary")) == ("abc-123", "not-registered")
+    prepare.OAUTH_CLIENT_FILE.write_text(json.dumps({"clients": {"openmetadata": {"client_id": "o-1"}, "glossary": {"client_id": "g-2"}}}))
+    assert (prepare.openmetadata_client_id(), prepare.mcp_client_id("glossary")) == ("o-1", "g-2")
+    prepare.OAUTH_CLIENT_FILE.write_text(json.dumps({"clients": {"glossary": {"client_id": "x'; rm"}}}))
+    assert prepare.mcp_client_id("glossary") == "not-registered"
     prepare.OAUTH_CLIENT_FILE.write_text("not json")
-    assert prepare.openmetadata_client_id() == "not-registered"
+    assert prepare.mcp_client_id("glossary") == "not-registered"
 
 
 def test_start_registers_before_preparing_and_status_shows_it():

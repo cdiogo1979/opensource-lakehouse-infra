@@ -231,11 +231,11 @@ def test_writes_a_private_env_file_and_never_prints_values(prepare, capsys):
     assert f"ANTHROPIC_API_KEY='{key}'" in text
     values = dict(line.split("=", 1) for line in text.splitlines() if not line.startswith("#"))
     assert set(values) == {"ANTHROPIC_API_KEY", "CREDS_KEY", "CREDS_IV", "JWT_SECRET", "JWT_REFRESH_SECRET", "OPENID_SESSION_SECRET", "OPENID_CLIENT_SECRET",
-                           "OPENMETADATA_MCP_CLIENT_ID"}
-    assert values["OPENMETADATA_MCP_CLIENT_ID"] == "'not-registered'"
+                           "OPENMETADATA_MCP_CLIENT_ID", "GLOSSARY_MCP_CLIENT_ID"}
+    assert values["OPENMETADATA_MCP_CLIENT_ID"] == values["GLOSSARY_MCP_CLIENT_ID"] == "'not-registered'"
     assert len(values["CREDS_KEY"].strip("'")) == 64 and len(values["CREDS_IV"].strip("'")) == 32
     for name, value in values.items():
-        assert name == "OPENMETADATA_MCP_CLIENT_ID" or value.strip("'") not in out.out + out.err
+        assert name in ("OPENMETADATA_MCP_CLIENT_ID", "GLOSSARY_MCP_CLIENT_ID") or value.strip("'") not in out.out + out.err
     # Unchanged on a second run; the generated values are kept.
     assert prepare.main() == 0 and prepare.ENV_FILE.read_text() == text and "unchanged" in capsys.readouterr().out
 

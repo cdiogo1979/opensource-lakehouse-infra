@@ -69,18 +69,26 @@ def read_anthropic_key(path: Path | None = None) -> str | None:
     return value
 
 
-def openmetadata_client_id(path: Path | None = None) -> str:
-    """The registered client's id, or NOT_REGISTERED (the Glossary Steward then cannot sign in)."""
+def mcp_client_id(server: str = "openmetadata", path: Path | None = None) -> str:
+    """The registered sign-in client's id for one Glossary Steward server (openmetadata, glossary), or
+    NOT_REGISTERED (that server then cannot sign in). The record's earlier one-client format is the
+    openmetadata client (scripts/setup/register-openmetadata-mcp-client.py)."""
     path = path or OAUTH_CLIENT_FILE
     if path.is_symlink() or not path.is_file():
         return NOT_REGISTERED
     try:
-        client_id = json.loads(path.read_text(encoding="utf-8")).get("client_id")
+        record = json.loads(path.read_text(encoding="utf-8"))
+        entry = (record.get("clients") or {}).get(server) if "clients" in record else (record if server == "openmetadata" else None)
+        client_id = entry.get("client_id") if isinstance(entry, dict) else None
     except (OSError, ValueError, AttributeError):
         return NOT_REGISTERED
     if not isinstance(client_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:\-]{1,128}", client_id):
         return NOT_REGISTERED
     return client_id
+
+
+def openmetadata_client_id(path: Path | None = None) -> str:
+    return mcp_client_id("openmetadata", path)
 
 
 def render_env(values: dict[str, str]) -> str:
@@ -122,6 +130,7 @@ def main() -> int:
     values = {name: runtime.read_or_create(file, secrets.token_hex(size)) for name, (file, size) in GENERATED.items()}
     values["ANTHROPIC_API_KEY"] = key
     values["OPENMETADATA_MCP_CLIENT_ID"] = openmetadata_client_id()
+    values["GLOSSARY_MCP_CLIENT_ID"] = mcp_client_id("glossary")
     changed = write_private(ENV_FILE, render_env(values))
     state = "written" if changed else "unchanged"
     print(f"LibreChat environment {state}: {ENV_FILE.relative_to(ROOT)} (mode 0600; values not shown).")

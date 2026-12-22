@@ -29,3 +29,25 @@ B) Any clear yes to the preview
 A) Find the person's products from their owner teams and show the work queue, then offer to map the first table
 B) Explain and wait
 [Answer]: A (wizard, 2026-12-21)
+
+## Amendment: change request 2026-12-22 (table onboarding, active focus, process in skill files, sign-in per server)
+
+### CR-Q1 How does the Steward ask for a table's layer, lifecycle and description?
+A) All three in one message (recommended)
+B) One at a time: layer, then lifecycle, then description, each confirmed before the next
+
+[Answer]: B
+
+### CR-Q2 Several tables not onboarded: one by one or as a batch?
+A) One table at a time (recommended)
+B) Batch per product
+C) Owner chooses: one at a time by default, a batch when the owner asks
+
+[Answer]: C
+
+### Steps
+- [x] Domain entities: sixth skill file `01-table-onboarding` (assembled right after the contract); one client id per MCP server; the client record holds both clients.
+- [x] Business rules: AR-7 and AR-14 amended; AR-15 to AR-20 added (onboard first, one question at a time, batch on request, active focus, description later, process in skill files).
+- [x] Business logic model: skills table, deploy, error handling.
+- [x] Infrastructure design: per-server `client_id`, registration of two clients with migration of the existing record, status lines, a conversation starter.
+- [x] Addition during code generation: AR-21 working glossary (FR-21), kept in the skill files.
