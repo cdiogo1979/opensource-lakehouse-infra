@@ -45,7 +45,8 @@ def assemble(files: dict[str, str]) -> str:
         raise AssemblyError("no skill files")
     parts = []
     for name in sorted(files):
-        body = "\n".join(line.rstrip() for line in files[name].strip("\n").splitlines())
+        # Trim each line first, then blank lines at the ends: a last line of spaces would be one.
+        body = "\n".join(line.rstrip() for line in files[name].splitlines()).strip("\n")
         if "\t" in body:
             raise AssemblyError(f"{name} contains a tab, which a YAML block cannot hold")
         parts.append(f"## Skill: {skill_name(name)}\n\n{body}")

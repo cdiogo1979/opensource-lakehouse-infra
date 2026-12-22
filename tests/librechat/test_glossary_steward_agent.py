@@ -70,7 +70,7 @@ def test_every_skill_appears_once_in_name_order(files):
     cursor = 0
     for file_name, name in zip(sorted(files), names):
         heading = f"## Skill: {name}\n\n"
-        body = "\n".join(text.rstrip() for text in files[file_name].strip("\n").splitlines())
+        body = "\n".join(text.rstrip() for text in files[file_name].splitlines()).strip("\n")
         assert instructions.startswith(heading + body, cursor)
         cursor += len(heading + body) + 2
     assert cursor == len(instructions) + 1
