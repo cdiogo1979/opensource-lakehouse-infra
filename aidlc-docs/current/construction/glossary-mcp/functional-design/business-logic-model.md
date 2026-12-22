@@ -14,9 +14,11 @@
 | `check_entity(table, entity_term)` | table, terms, profile, sample, upstream lineage, view SQL | BR-6 | verdict, identifier columns, evidence; sample-based uniqueness → note |
 | `compare_profiles(column_a, column_b)` | both profiles | BR-10 | verdict and evidence |
 | `propagation_candidates(table, direction, depth, include_retired=false)` | column lineage to depth, the tables reached, their terms, profiles where needed | BR-9 to BR-12 | candidates, multi-source columns, conflicts; other products in notes |
-| `plan_changes(changes)` | targets (versions), the terms named, the caller | BR-8, BR-13 to BR-16, BR-17 | change set or blocking findings |
+| `term_impact(term)` (GR-11) | the term (children, relations, extension), its assets, the tables named (owners, tags) | BR-25 | columns by table with environment, product, owners and `own`; children; relations; coreOf; `can_delete` and reasons; unreadable assets as unknowns |
+| `plan_changes(changes)` | targets (versions), the terms named, the caller | BR-8, BR-13 to BR-16, BR-17; for `move_term`, `replace_term`, `split_term`, `delete_term` the impact (BR-25) and BR-26 to BR-31 | change set or blocking findings; conflicts (`other_owner`, `one_live_term`, `core`, `dangling_relation`, `unassigned`) |
 | `plan_refresh_descriptions(term, environment)` | the term, tables with columns mapped to it (search by tag) | BR-15 | change set |
 | `plan_copy_to_uat(table or product, include_retired=false)` | prod and uat tables | BR-18 | change set; unmatched columns as unknowns |
+| `delete_unused_term(term, version)` (the one write, BR-24) | the term's impact, as the caller | BR-32 | deleted, or refused with the reasons |
 | `verify_changes(change_set)` | targets | BR-17 | per item status; digest check |
 | `score(product, environment, include_retired=false)` | product tables, terms, profiles for entity tables | BR-19, BR-20, BR-6 | per table and totals, certification and expiry |
 | `work_queue(product, environment, limit, include_retired=false)` | as `score`, plus lineage for one-step propagation counts | BR-21 | ordered items |
@@ -29,6 +31,7 @@
 1. **Map a table** (skill `column-mapping`, onboarded tables; the table's description is context for the proposals): `table_overview` → the agent proposes terms (OpenMetadata MCP search) → `plan_changes` → owner approves the preview → the agent runs the items through OpenMetadata's MCP server → `verify_changes`.
 2. **Propagate** (skill `lineage-propagation`): `propagation_candidates` → owner accepts some → `plan_changes` → apply → verify.
 3. **Term work** (skill `glossary-terms`): `plan_changes` with `create_term`/`update_term`/...; a description change brings its refresh items.
+3a. **Change the glossary** (skill `glossary-management`, GR-11): `term_impact` → the agent shows the impact and asks the owner's decisions one at a time (the term that stays, each split column's new term or not relevant, how to resolve each `one_live_term` conflict) → `plan_changes` (`update_term`, `move_term`, `replace_term`, `split_term`, `delete_term`) → owner approves → the agent runs the items (OpenMetadata MCP; `delete_unused_term` for a delete) → `verify_changes` → `plan_copy_to_uat` for the own tables touched; `other_owner` conflicts are listed with the owners to contact.
 4. **Health** (skill `glossary-health`): `score` → `work_queue`; certification by an admin with `glossary-certify`.
 
 ## Error handling
@@ -40,4 +43,5 @@
 | Object not found (404) | blocking finding in a plan; error result elsewhere |
 | OpenMetadata down or search backend down | error result "OpenMetadata not reachable" / "search unavailable" (OpenSearch OOM risk) |
 | A target changed after preview | `verify_changes` says `changed since preview`; the agent plans again |
+| `delete_unused_term` finds the term in use or changed | refuses, deletes nothing; the agent plans again (BR-32) |
 | Lineage deeper than `depth` or cycles | stop at `depth`; each column visited once |

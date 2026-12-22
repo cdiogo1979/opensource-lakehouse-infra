@@ -79,3 +79,38 @@ B) Non-empty only
 - [x] Business rules: BR-7a onboarding state, BR-7b retired tables, BR-11, BR-13, BR-14, BR-18, BR-20 to BR-22 amended; testable properties added.
 - [x] Business logic model: `table_overview` onboarding block, `include_retired` parameters, onboarding flow, `glossary-certify --include-retired`.
 - [x] Infrastructure design: unchanged (no new service, dependency or network).
+
+## Amendment: change request 2026-12-22 (glossary management with mapping impact, GR-11, FR-22, FR-23)
+
+Trial T-8 (`../../inception/probes/probe-findings.md`): a move is one `patch_entity` on the term's `/parent` (columns follow); `GET /v1/glossaryTerms/{id}/assets` lists a term's columns; OpenMetadata's MCP server has no delete, and OpenMetadata's own delete of a term in use silently drops its column tags.
+
+### GM-Q1 How is an unused term deleted (OpenMetadata's MCP server cannot)?
+A) glossary-mcp gets one guarded write tool, `delete_unused_term`, run as the person after an approved change set: it re-checks the impact at that moment and hard-deletes only a term with no columns, no child terms and no term relating to it; BR-24 gains this one exception (recommended)
+B) glossary-mcp stays read-only: `term_impact` confirms the term can be deleted, and the Steward tells the owner to delete it in OpenMetadata's UI (OpenMetadata itself does not check)
+C) No delete: removing a term means deprecating it
+
+[Answer]: A (asked through the wizard 2026-12-22)
+
+### GM-Q2 Where does `term_impact` read the term's columns from?
+A) OpenMetadata's term assets (`/assets`), which cover every product and environment, plus each table's owner from the table (recommended)
+B) Only the caller's product tables (prod and uat)
+
+[Answer]: A (asked through the wizard 2026-12-22)
+
+### GM-Q3 A split where the owner has not assigned every column to a new term
+A) Block: every column of the owner's tables must be assigned (recommended)
+B) Warn: unassigned columns stay on the deprecated term
+
+[Answer]: Other: "every column should either be assigned to a term or set to non relevant by the owner". Read as A, widened: block until each of the owner's columns is assigned to one of the new terms or marked not relevant (with a reason) by the owner
+
+### GM-Q4 A replace or combine that would put two live columns of one table on the same term (GR-5)
+A) Block that table's moves with a finding naming both columns; the owner decides (mark one obsolete or not relevant, or keep the terms apart) and the agent replans (recommended)
+B) Warn only
+
+[Answer]: A (asked through the wizard 2026-12-22)
+
+### Steps
+- [x] Domain entities: Term impact, Conflict, change kinds `move_term`, `replace_term`, `split_term`, `delete_term`; name paths follow a move (T-8).
+- [x] Business rules: BR-25 to BR-32 (impact, own tables only, move, replace and combine, one live term, split, delete, guarded delete); BR-24 amended (one write); testable properties added.
+- [x] Business logic model: `term_impact`, `delete_unused_term`, `plan_changes` with the new kinds and conflicts, flow 3a, error case.
+- [x] Infrastructure design: unchanged (same service; the delete runs with the caller's token like every read).

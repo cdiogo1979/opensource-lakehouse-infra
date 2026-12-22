@@ -2,7 +2,8 @@
 
 Shared by the MCP server (the person's token) and ``glossary-certify`` (an admin token).
 Data values (profiles, sample rows) the caller may not see become ``unknowns`` (BR-23);
-other refusals are errors. Nothing here writes to OpenMetadata.
+other refusals are errors. Nothing here writes to OpenMetadata except ``delete_unused_term``
+(BR-24, BR-32): a hard delete of a term nothing depends on, re-checked at the moment of the call.
 
 Active focus (BR-7b, change request 2026-12-22): product-wide tools leave retired tables (EOL,
 Obsolete) out, named in ``notes``, unless ``include_retired``; single-table tools always work and
@@ -15,8 +16,9 @@ from . import catalog, changes, evidence, rules, scoring
 from .envelope import Collector, error
 from .om_client import Client, OpenMetadataError, quote
 
-TABLE_FIELDS = "columns,tags,certification,extension"
-TERM_FIELDS = "relatedTerms,extension,synonyms,parent"
+TABLE_FIELDS = "columns,tags,certification,extension,owners"
+TERM_FIELDS = "relatedTerms,extension,synonyms,parent,children"
+ASSET_LIMIT = 1000
 SERVICES = {"prod": "starrocks_prod", "uat": "starrocks_uat"}
 MAX_LINEAGE_TABLES = 25
 SAMPLE_NOTE = "profiles are computed by OpenMetadata on a sample of the rows, so distinct and unique counts are approximate"
@@ -295,12 +297,71 @@ def propagation_candidates(reader: Reader, fqn: str, direction: str, depth: int,
 def _changed_terms(items: list[dict]) -> set[str]:
     names = set()
     for change in items:
-        for key in ("term", "other", "parent"):
-            if change.get(key):
-                names.add(change[key])
-        names |= set(change.get("replaced_by") or [])
-        names |= {r.get("term") for r in change.get("relations") or [] if r.get("term")}
+        names |= changes.referenced_terms(change)
+        if change.get("kind") == "move_term" and change.get("term") and change.get("parent"):
+            names.add(f"{change['parent']}.{change['term'].rsplit('.', 1)[-1]}")  # BR-27: is the new name free?
     return names
+
+
+def _impact(reader: Reader, fqn: str) -> catalog.TermImpact:
+    """BR-25: the term's assets (every product and environment), read as the caller."""
+    raw = reader.term(fqn)
+    if raw is None:
+        raise LookupError(f"term {fqn} not found or not visible to you")
+    term = catalog.term_from_json(raw)
+    assets = reader.client.get(f"/v1/glossaryTerms/{raw['id']}/assets", limit=ASSET_LIMIT)
+    rows = assets.get("data") or []
+    unreadable, others, table_names = [], [], set()
+    total = (assets.get("paging") or {}).get("total")
+    if isinstance(total, int) and total > len(rows):
+        unreadable.append(f"{total - len(rows)} more asset(s) than one read returns")
+    for row in rows:
+        kind, name = row.get("type"), row.get("fullyQualifiedName") or ""
+        if kind == "table":
+            table_names.add(name)
+        elif kind in ("tableColumn", "column"):
+            table_names.add(name.rsplit(".", 1)[0])
+        else:
+            others.append(f"{kind} {name}")
+    tables = []
+    for name in sorted(table_names):
+        try:
+            table_raw = reader.table(name)
+        except OpenMetadataError as failure:
+            if failure.status not in (401, 403):
+                raise
+            table_raw = None
+        if table_raw is None:
+            unreadable.append(name)
+        else:
+            tables.append(catalog.table_from_json(table_raw))
+    children = tuple(c.get("fullyQualifiedName", "") for c in raw.get("children") or [] if isinstance(c, dict))
+    return catalog.term_impact(term, tables, reader.caller(), children, tuple(others), tuple(unreadable))
+
+
+def term_impact(reader: Reader, fqn: str) -> dict:
+    impact = _impact(reader, fqn)
+    if impact.term.core_of:
+        reader.out.note(f"{fqn} is a core term of product {impact.term.core_of}: only that product's owners change it (GR-2)")
+    for name in impact.unreadable:
+        reader.out.unknown(f"asset {name} could not be read: the term cannot be deleted while that is unknown")
+    reader.out.note("columns of tables you do not own are reported, never written (GR-11); your uat tables follow through plan_copy_to_uat")
+    return impact.json()
+
+
+def delete_unused_term(reader: Reader, fqn: str, version: float) -> dict:
+    """BR-32: the one write. Re-read the impact now; hard-delete only an unused term at the planned version."""
+    impact = _impact(reader, fqn)
+    reasons = list(impact.can_delete_reasons)
+    if float(version) != impact.term.version:
+        reasons.append(f"the term changed since the preview (version {impact.term.version}, planned {version}): plan again")
+    core = rules.core_finding(impact.term, reader.caller())
+    if core:
+        reasons.append(core.message)
+    if reasons:
+        return {"term": fqn, "deleted": False, "why_not": reasons}
+    reader.client.request("DELETE", f"/v1/glossaryTerms/{impact.term.id}", query={"hardDelete": "true", "recursive": "false"})
+    return {"term": fqn, "deleted": True}
 
 
 def _all_tables(reader: Reader) -> dict[str, dict]:
@@ -318,9 +379,18 @@ def _state(reader: Reader, items: list[dict]) -> changes.State:
         if raw is not None:
             tables[name] = raw
     term_raws = reader.term_raws(_changed_terms(items))
+    impacts = {}
+    for change in items:
+        if change.get("kind") in ("replace_term", "split_term", "delete_term"):
+            for name in (change.get("terms") or []) if change["kind"] == "replace_term" else [change.get("term")]:
+                if name and name in term_raws and name not in impacts:
+                    impacts[name] = _impact(reader, name)
+                    for column in impacts[name].columns:
+                        if column.own and column.environment == "prod" and (raw := reader.table(column.table)) is not None:
+                            tables[column.table] = raw
     term_raws |= reader.term_raws(t for raw in tables.values() for t in catalog.table_from_json(raw).entity_terms)
     term_raws |= reader.term_raws(t for raw in tables.values() for c in catalog.table_from_json(raw).columns for t in c.terms)
-    return changes.State(tables, term_raws, reader.caller())
+    return changes.State(tables, term_raws, reader.caller(), impacts)
 
 
 def plan_changes(reader: Reader, items: list[dict]) -> dict:
@@ -332,7 +402,7 @@ def plan_changes(reader: Reader, items: list[dict]) -> dict:
     describing = [c for c in items if c.get("kind") == "update_term" and c.get("description") is not None]
     refresh = _all_tables(reader) if describing else None
     if describing:
-        reader.out.note("the change set refreshes the descriptions of the columns mapped to the changed terms (GR-4)")
+        reader.out.note("the change set refreshes the descriptions of the columns mapped to the changed terms in your own tables (GR-4); other owners' tables are reported as conflicts")
     planned = changes.plan_changes(items, state, refresh)
     for text in planned["unknowns"]:
         reader.out.unknown(text)
@@ -383,7 +453,8 @@ def plan_copy_to_uat(reader: Reader, table: str | None, product: str | None, inc
 def verify_changes(reader: Reader, change_set: dict) -> dict:
     items = change_set.get("items") or []
     tables = {i["target"]: reader.table(i["target"]) for i in items if i["kind"] == "table"}
-    terms = {i["target"]: reader.term(i["target"]) for i in items if i["kind"] != "table"}
+    terms = {i["target"]: (reader.client.get_or_none(f"/v1/glossaryTerms/{i['term_id']}") if i.get("term_id") else reader.term(i["target"]))
+             for i in items if i["kind"] != "table"}
     return changes.verify_changes(change_set, {k: v for k, v in tables.items() if v}, {k: v for k, v in terms.items() if v})
 
 

@@ -20,7 +20,8 @@ from glossary_strategies import ROOT  # noqa: E402,F401  (path setup)
 from glossary_mcp import catalog, server as gm_server, service  # noqa: E402
 
 TOOLS = {"table_overview", "validate_table", "validate_product", "check_entity", "compare_profiles", "propagation_candidates",
-         "plan_changes", "plan_refresh_descriptions", "plan_copy_to_uat", "verify_changes", "score", "work_queue"}
+         "plan_changes", "plan_refresh_descriptions", "plan_copy_to_uat", "verify_changes", "score", "work_queue",
+         "term_impact", "delete_unused_term"}
 
 
 @pytest.fixture(scope="module")

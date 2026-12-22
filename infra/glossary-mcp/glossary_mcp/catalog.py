@@ -106,6 +106,7 @@ class Table:
     certification: str | None = None
     certification_expiry: int | None = None  # epoch milliseconds
     description: str = ""  # the table's own description (GR-9 onboarding)
+    owners: tuple[str, ...] = ()  # user and team names (GR-11: whose tables a change may write)
 
     @property
     def name(self) -> str:
@@ -164,8 +165,9 @@ def table_from_json(raw: dict) -> Table:
     tag = (certification.get("tagLabel") or {}).get("tagFQN")
     columns = tuple(Column(c["name"], i, c.get("dataType") or "", c.get("description") or "", labels(c.get("tags")))
                     for i, c in enumerate(raw.get("columns") or []))
+    owners = tuple(sorted(o["name"] for o in raw.get("owners") or [] if isinstance(o, dict) and o.get("name")))
     return Table(raw["fullyQualifiedName"], raw.get("id", ""), float(raw.get("version") or 0), raw.get("tableType") or "",
-                 columns, labels(raw.get("tags")), tag, certification.get("expiryDate"), raw.get("description") or "")
+                 columns, labels(raw.get("tags")), tag, certification.get("expiryDate"), raw.get("description") or "", owners)
 
 
 @dataclass(frozen=True)
@@ -193,6 +195,11 @@ class Term:
     @property
     def deprecated(self) -> bool:
         return self.status == "Deprecated"
+
+    @property
+    def parent(self) -> str:
+        """The parent term's name path, or the glossary for a top-level term."""
+        return self.fqn.rsplit(".", 1)[0]
 
     def related(self, relation: str) -> tuple[str, ...]:
         return tuple(other for kind, other in self.relations if kind == relation)
@@ -313,6 +320,88 @@ class Caller:
     def owns(self, product: str) -> bool:
         return f"{product}-owner" in self.teams
 
+    def owns_table(self, table: Table) -> bool:
+        """GR-11: an owner of the table (the person or one of their teams), or of the table's product."""
+        return bool({self.name, *self.teams} & set(table.owners)) or bool(table.product and self.owns(table.product))
+
 
 def caller_from_json(raw: dict) -> Caller:
     return Caller(raw.get("name", ""), frozenset(t["name"] for t in raw.get("teams") or [] if t.get("name")))
+
+
+# Term impact (GR-11, BR-25, change request 2026-12-22) -------------------------------------------
+@dataclass(frozen=True)
+class MappedColumn:
+    table: str
+    column: str | None  # None: the term is the table's entity term
+    environment: str | None
+    product: str | None
+    owners: tuple[str, ...]
+    own: bool
+
+    def json(self) -> dict:
+        return {"table": self.table, "column": self.column, "environment": self.environment, "product": self.product,
+                "owners": list(self.owners), "own": self.own}
+
+
+@dataclass(frozen=True)
+class TermImpact:
+    term: Term
+    columns: tuple[MappedColumn, ...] = ()
+    children: tuple[str, ...] = ()
+    other_assets: tuple[str, ...] = ()  # assets that are not tables or columns (dashboards, ...)
+    unreadable: tuple[str, ...] = ()  # assets the caller cannot read
+
+    @property
+    def can_delete_reasons(self) -> tuple[str, ...]:
+        reasons = []
+        if self.columns:
+            tables = sorted({c.table for c in self.columns})
+            reasons.append(f"{len(self.columns)} column or table mapping(s) in {len(tables)} table(s)")
+        if self.children:
+            reasons.append(f"child terms: {', '.join(self.children)}")
+        for kind, other in self.term.relations:
+            reasons.append(f"dangling_relation: {kind} {other}")
+        if self.other_assets:
+            reasons.append(f"other assets: {', '.join(self.other_assets)}")
+        if self.unreadable:
+            reasons.append(f"assets you cannot read: {', '.join(self.unreadable)}")
+        return tuple(reasons)
+
+    @property
+    def can_delete(self) -> bool:
+        return not self.can_delete_reasons
+
+    def own_columns(self, environment: str = "prod") -> tuple[MappedColumn, ...]:
+        return tuple(c for c in self.columns if c.own and c.environment == environment)
+
+    def json(self) -> dict:
+        tables: dict[str, dict] = {}
+        for c in self.columns:
+            entry = tables.setdefault(c.table, {"table": c.table, "environment": c.environment, "product": c.product,
+                                                "owners": list(c.owners), "own": c.own, "columns": [], "entity_term": False})
+            if c.column is None:
+                entry["entity_term"] = True
+            else:
+                entry["columns"].append(c.column)
+        return {"term": self.term.fqn, "glossary": self.term.glossary, "term_type": self.term.term_type, "core_of": self.term.core_of,
+                "deprecated": self.term.deprecated, "tables": [tables[k] for k in sorted(tables)],
+                "totals": {"columns": sum(1 for c in self.columns if c.column), "tables": len(tables),
+                           "own_tables": sum(1 for v in tables.values() if v["own"]),
+                           "other_tables": sum(1 for v in tables.values() if not v["own"])},
+                "children": list(self.children), "relations": [list(r) for r in self.term.relations],
+                "other_assets": list(self.other_assets), "can_delete": self.can_delete, "why_not": list(self.can_delete_reasons)}
+
+
+def term_impact(term: Term, tables: list[Table], caller: Caller, children: tuple[str, ...] = (),
+                other_assets: tuple[str, ...] = (), unreadable: tuple[str, ...] = ()) -> TermImpact:
+    """BR-25: what depends on ``term``, from the tables its assets name."""
+    found = []
+    for table in sorted(tables, key=lambda t: t.fqn):
+        own = caller.owns_table(table)
+        if term.fqn in table.entity_terms:
+            found.append(MappedColumn(table.fqn, None, table.environment, table.product, table.owners, own))
+        for column in table.columns:
+            if term.fqn in column.terms:
+                found.append(MappedColumn(table.fqn, column.name, table.environment, table.product, table.owners, own))
+    return TermImpact(term, tuple(found), tuple(sorted(children)), tuple(sorted(other_assets)), tuple(sorted(unreadable)))

@@ -108,3 +108,14 @@ Users: `maria-owner` (member of `default-owner`, glossary owner of `sales-supply
 | T-7 Term and description on a column | Pass | One patch per change set entry; owner and developer can both do it |
 
 Found and handled: OpenSearch OOM-killed (restarted). Found, not handled: LibreChat cannot reach Anthropic because of AAAA lookups in Rancher Desktop's DNS.
+
+## T-8 Move and delete of glossary terms (change request 2026-12-22): move PASS through `patch_entity`; delete not in MCP and not guarded
+
+Live OpenMetadata 2.1.1, 2026-12-22, as `maria-owner` (owner of `sales-supply-chain`, token signed in memory as for T-4 and T-7). Temporary terms `T8 Probe Parent A`, `T8 Probe Parent B` and `T8 Probe Child` in `sales-supply-chain`; the child mapped to the unmapped bronze uat column `tpch_region_db_brz.r_comment`.
+
+- **OpenMetadata's MCP server has no move and no delete tool.** Its write tools are `create_entity`, `patch_entity`, `create_lineage` and `create_test_case`. The REST API has `PUT /v1/glossaryTerms/{id}/moveAsync` (an async job) and `DELETE /v1/glossaryTerms/{id}`.
+- **Move: PASS with one `patch_entity`** on the term: `replace` (or `add`) `/parent` with `{id, type: glossaryTerm}`, allowed for the owner. The term's name path changes at once (`…Parent A.T8 Probe Child` to `…Parent B.T8 Probe Child`); the mapped column's tag follows the new name path; moving a term with a child moves the child, and the child's column follows too; the search index finds the table by the new column tag.
+- **Assets:** `GET /v1/glossaryTerms/{id}/assets` lists the term's tables and columns (as the owner), a direct read for the term's impact.
+- **Delete: OpenMetadata does not guard it.** The owner's soft delete of the term in use was accepted without a warning and removed the tag from the column; restoring the term (`PUT /v1/glossaryTerms/restore`) did not bring the column's tag back. A hard delete of an unused leaf term works for the owner. A non-recursive delete of a term with a child is refused (400).
+- **Consequence for GR-11:** the move needs no new write path (a `move_term` kind plans one `patch_entity`); "delete only if unused" must be enforced by glossary-mcp and the skill, and the delete call is not available through OpenMetadata's MCP server (unit design decision).
+- **Cleanup:** the three terms hard-deleted (none left in search); the table's columns and tags compared equal to the saved state (version 0.4 to 0.5 in its history).

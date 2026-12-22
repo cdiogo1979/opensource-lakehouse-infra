@@ -40,3 +40,6 @@ B) Nowhere: the tag alone is enough
 - [x] E3: add `LakehouseLifecycle` (`Active`, `EOL`, `Obsolete`, mutually exclusive, on tables), named like the other managed classifications; meanings of the tags; distinct from the column status `Obsolete`.
 - [x] SR-6: the new classification is mutually exclusive.
 - No questions: Q1 of the change request (classification) and GR-9/GR-10 settle it. The business logic model is unchanged (the classification is one more E3 item, planned, created and kept like the others).
+
+## Amendment: change request 2026-12-22 (glossary management with mapping impact)
+Unit 1 is unchanged: moves, replacements, splits and deletes use the existing relation types (`replacedBy` and the others) and term properties; trial T-8 needed no setup.

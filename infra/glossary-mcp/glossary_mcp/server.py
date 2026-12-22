@@ -1,8 +1,10 @@
-"""MCP server (Streamable HTTP): the platform's glossary rules as read-only tools (C4).
+"""MCP server (Streamable HTTP): the platform's glossary rules as tools (C4), read-only but one.
 
 Every call runs as the person in the chat: LibreChat sends their OpenMetadata MCP OAuth token,
 which OpenMetadata accepts on its REST API (unit 2 trial, 2026-12-21). The server checks the
-token with OpenMetadata, passes it on unchanged, never stores or logs it, and never writes.
+token with OpenMetadata, passes it on unchanged and never stores or logs it. It never writes, except
+``delete_unused_term`` (BR-24, BR-32): the hard delete of a term nothing depends on, as the person,
+after their approval, because OpenMetadata's MCP server has no delete (T-8).
 Without a valid token it answers 401 and points to OpenMetadata as the authorization server.
 
 Settings (environment variables):
@@ -28,10 +30,11 @@ LOGGER = logging.getLogger("glossary_mcp")
 TOKEN_CACHE_SECONDS = 60
 
 INSTRUCTIONS = (
-    "The lakehouse glossary rules, as read-only tools that run as you. Results are JSON with result, unknowns "
-    "(what could not be read or decided) and notes. Tools never write: plan_changes returns the exact OpenMetadata MCP "
-    "calls (create_entity, patch_entity) to run, in order, after the owner approves the preview; then call verify_changes "
-    "with the same change set. Names are OpenMetadata fully qualified names; environments are prod and uat."
+    "The lakehouse glossary rules, as tools that run as you. Results are JSON with result, unknowns "
+    "(what could not be read or decided) and notes. Tools do not write: plan_changes returns the exact calls to run, in "
+    "order, after the owner approves the preview (OpenMetadata MCP create_entity and patch_entity, and for a delete "
+    "this server's delete_unused_term, its only write); then call verify_changes with the same change set. Before "
+    "changing an existing term call term_impact. Names are OpenMetadata fully qualified names; environments are prod and uat."
 )
 
 
@@ -123,9 +126,26 @@ def build_server(base_url: str, issuer: str, resource: str, timeout: float):
                              "replaced_by), map_column (table, column, term), unmap_column (table, column), set_column_status (table, column, "
                              "status NotRelevant with reason, or Obsolete), set_table_entity (table, term), set_table_layer (table, layer "
                              "Bronze, Silver or Gold), set_table_lifecycle (table, lifecycle Active, EOL or Obsolete), "
-                             "set_table_description (table, description: the table's content and purpose, short).")
+                             "set_table_description (table, description: the table's content and purpose, short). Changes to existing terms "
+                             "(GR-11, after term_impact): move_term (term, parent: a term of the same glossary, or the glossary for the "
+                             "top level), replace_term (terms: one or more, by: an existing term; also combine), split_term (term, into: two "
+                             "or more existing terms, assignments [{table, column, term} or {table, column, status NotRelevant, reason}] for "
+                             "every own prod column on the term), delete_term (term: only when nothing depends on it), "
+                             "unrelate_terms (term, type, other). They move only your own prod columns; other owners' columns are conflicts, not written.")
     async def plan_changes(changes: list[dict]) -> str:
         return await call("plan_changes", service.plan_changes, changes)
+
+    @server.tool(description="What depends on a glossary term, before changing it (GR-11): its mapped columns in prod and uat by table, "
+                             "with environment, product, owners and whether you own the table; the tables using it as entity term; "
+                             "child terms; relations; core marker; whether it can be deleted, and why not.")
+    async def term_impact(term: str) -> str:
+        return await call("term_impact", service.term_impact, term)
+
+    @server.tool(description="This server's only write: run a change set's delete_term item (its arguments term and version), after the "
+                             "owner approved the preview. It reads the term's impact again now and hard-deletes the term only when nothing "
+                             "depends on it and it is still at the planned version; otherwise it refuses with the reasons and deletes nothing.")
+    async def delete_unused_term(term: str, version: float) -> str:
+        return await call("delete_unused_term", service.delete_unused_term, term, version)
 
     @server.tool(description="A change set that sets the description of every column mapped to a term to the term's description "
                              "(environment prod, uat or both).")

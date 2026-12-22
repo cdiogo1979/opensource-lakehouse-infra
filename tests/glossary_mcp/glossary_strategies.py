@@ -2,7 +2,10 @@
 
 JSON shapes follow OpenMetadata 2.1.1 as read on 2026-12-21 (tables, terms, lineage, profiles).
 The fake also plays the agent's part: it runs a change set's ``create_entity`` and
-``patch_entity`` calls as OpenMetadata's MCP server would.
+``patch_entity`` calls as OpenMetadata's MCP server would, and ``delete_unused_term`` through
+glossary-mcp. As OpenMetadata 2.1.1 does (T-8): a term's relations are kept on both terms with the
+inverse type; moving a term renames it, its children and their column tags; a delete removes the
+term's column tags.
 """
 
 from __future__ import annotations
@@ -39,7 +42,8 @@ def column(name: str, data_type: str = "BIGINT", description: str = "", tags: li
 
 def table(name: str, columns: list[dict], *, schema: str = PROD, kind: str = "Iceberg", tags: list[str] = (),
           environment: str = "prod", product: str = "default", certified_expiry: int | None = None,
-          layer: str | None = "Silver", lifecycle: str | None = "Active", description: str | None = "Test table.") -> dict:
+          layer: str | None = "Silver", lifecycle: str | None = "Active", description: str | None = "Test table.",
+          owners: list[str] = ()) -> dict:
     """An onboarded Active Silver table by default (GR-9); pass None for what is not set."""
     onboarding = ([f"{catalog.LAYER_CLASSIFICATION}.{layer}"] if layer else []) + \
                  ([f"{catalog.LIFECYCLE_CLASSIFICATION}.{lifecycle}"] if lifecycle else [])
@@ -49,18 +53,20 @@ def table(name: str, columns: list[dict], *, schema: str = PROD, kind: str = "Ic
                    + [label(t) for t in onboarding] + [label(t) for t in tags]}
     if description is not None:
         raw["description"] = description
+    if owners:
+        raw["owners"] = [{"name": o, "type": "team"} for o in owners]
     if certified_expiry is not None:
         raw["certification"] = {"tagLabel": label(catalog.CERTIFIED), "appliedDate": 0, "expiryDate": certified_expiry}
     return raw
 
 
 def term(name: str, description: str = "", term_type: str | None = "attribute", *, relations: list[tuple[str, str]] = (),
-         core_of: str | None = None, glossary: str = GLOSSARY, status: str = "Approved", **extension) -> dict:
+         core_of: str | None = None, glossary: str = GLOSSARY, status: str = "Approved", parent: str | None = None, **extension) -> dict:
     ext = {"termType": [term_type]} if term_type else {}
     if core_of:
         ext["coreOf"] = [core_of]
     ext.update(extension)
-    return {"id": next(_ids), "name": name, "fullyQualifiedName": f"{glossary}.{name}", "description": description or f"<p>{name}</p>",
+    return {"id": next(_ids), "name": name, "fullyQualifiedName": f"{parent or glossary}.{name}", "description": description or f"<p>{name}</p>",
             "version": 0.1, "entityStatus": status, "extension": ext, "synonyms": [],
             "relatedTerms": [{"relationType": kind, "term": {"fullyQualifiedName": other, "type": "glossaryTerm"}} for kind, other in relations]}
 
@@ -102,6 +108,11 @@ def all_terms() -> dict[str, dict]:
 
 
 # Fake OpenMetadata ---------------------------------------------------------------------------------
+INVERSE = {"identifies": "identifiedBy", "measureOf": "hasMeasure", "replacedBy": "replaces", "calculatedFrom": "usedToCalculate",
+           "broader": "narrower", "partOf": "hasPart"}
+INVERSE |= {v: k for k, v in INVERSE.items()}
+
+
 class FakeOpenMetadata:
     """REST reads as glossary-mcp makes them, plus the MCP writes a change set lists."""
 
@@ -115,6 +126,7 @@ class FakeOpenMetadata:
         self.forbidden_values = forbidden_values
         self.calls: list[tuple[str, int]] = []
         self.writes = 0
+        self.deleted: list[str] = []
 
     # REST, as om_client.Client
     def get(self, path: str, **query) -> dict:
@@ -134,6 +146,20 @@ class FakeOpenMetadata:
         if path.startswith("/v1/glossaryTerms/name/"):
             raw = self.terms.get(unquote(parts[4]))
             return self._expanded(raw) if raw else None
+        if path.startswith("/v1/glossaryTerms/") and path.endswith("/assets"):
+            fqn = self._by_id(parts[3])
+            if fqn is None:
+                return None
+            data = []
+            for name, raw in sorted(self.tables.items()):
+                hits = [c["name"] for c in raw.get("columns") or [] if fqn in {t["tagFQN"] for t in c.get("tags") or []}]
+                if hits or fqn in {t["tagFQN"] for t in raw.get("tags") or []}:
+                    data.append({"type": "table", "fullyQualifiedName": name})
+                    data += [{"type": "tableColumn", "fullyQualifiedName": f"{name}.{c}"} for c in hits]
+            return {"data": data, "paging": {"total": len(data)}}
+        if path.startswith("/v1/glossaryTerms/") and len(parts) == 4:
+            fqn = self._by_id(parts[3])
+            return self._expanded(self.terms[fqn]) if fqn else None
         if path.endswith("/tableProfile/latest"):
             fqn = unquote(parts[3])
             if fqn in self.forbidden_values:
@@ -152,8 +178,33 @@ class FakeOpenMetadata:
         assert path == "/v1/tables"
         return [copy.deepcopy(t) for f, t in sorted(self.tables.items()) if f.startswith(query["service"] + ".")]
 
+    def _by_id(self, term_id: str) -> str | None:
+        return next((f for f, t in self.terms.items() if t["id"] == term_id), None)
+
+    def request(self, method: str, path: str, body=None, *, query=None, patch=False):
+        assert method == "DELETE" and path.startswith("/v1/glossaryTerms/"), (method, path)
+        fqn = self._by_id(path.split("/")[3])
+        if fqn is None:
+            raise OpenMetadataError(method, path, 404)
+        if any(f.startswith(fqn + ".") for f in self.terms):
+            raise OpenMetadataError(method, path, 400)  # a term with children, not recursive
+        self.deleted.append(fqn)
+        removed = self.terms.pop(fqn)
+        for other in self.terms.values():  # OpenMetadata drops the relations and the column tags (T-8)
+            other["relatedTerms"] = [r for r in other.get("relatedTerms") or [] if self._ref_id(r["term"]) != removed["id"]]
+        for raw in self.tables.values():
+            raw["tags"] = [t for t in raw.get("tags") or [] if t["tagFQN"] != fqn]
+            for c in raw.get("columns") or []:
+                c["tags"] = [t for t in c.get("tags") or [] if t["tagFQN"] != fqn]
+        return {}
+
+    def _ref_id(self, ref: dict) -> str:
+        return ref.get("id") or self.terms[ref["fullyQualifiedName"]]["id"]
+
     def _expanded(self, raw: dict) -> dict:
         raw = copy.deepcopy(raw)
+        raw["children"] = [{"type": "glossaryTerm", "fullyQualifiedName": f, "id": t["id"]} for f, t in sorted(self.terms.items())
+                           if f.rsplit(".", 1)[0] == raw["fullyQualifiedName"]]
         by_id = {t["id"]: f for f, t in self.terms.items()}
         for relation in raw.get("relatedTerms") or []:
             ref = relation["term"]
@@ -174,15 +225,55 @@ class FakeOpenMetadata:
                                    "version": 0.1, "entityStatus": "Approved", "extension": args.get("extension") or {},
                                    "synonyms": attributes.get("synonyms") or [], "relatedTerms": []}
             return
+        if item["tool"] == "delete_unused_term":
+            from glossary_mcp import service
+
+            result = service.run(self, service.delete_unused_term, args["term"], args["version"])
+            self.last_delete = result["result"]
+            return
         ops = json.loads(args["patch"])
         store = self.tables if args["entityType"] == "table" else self.terms
         raw = store[args["fqn"]]
         if args["entityType"] == "glossaryTerm":  # adding a relation that exists is a no-op in OpenMetadata
-            have = {(r["relationType"], r["term"].get("id") or self.terms[r["term"]["fullyQualifiedName"]]["id"]) for r in raw.get("relatedTerms") or []}
+            have = {(r["relationType"], self._ref_id(r["term"])) for r in raw.get("relatedTerms") or []}
             ops = [o for o in ops if o["path"] != "/relatedTerms/-" or (o["value"]["relationType"], o["value"]["term"]["id"]) not in have]
-        updated = changes.apply_ops(raw, ops)
+        moves = [o for o in ops if o["path"] == "/parent"]
+        updated = changes.apply_ops(raw, [o for o in ops if o["path"] != "/parent"])
         updated["version"] = round(raw.get("version", 0.1) + 0.1, 1)
         store[args["fqn"]] = updated
+        if args["entityType"] == "glossaryTerm":
+            self._sync_inverse(raw, updated)
+            for move in moves:
+                parent = self._by_id(move["value"]["id"]) if move["op"] != "remove" else raw["fullyQualifiedName"].split(".", 1)[0]
+                self._rename(args["fqn"], f"{parent}.{raw['name']}")
+
+    def _sync_inverse(self, before: dict, after: dict) -> None:
+        """OpenMetadata keeps a relation on both terms, the other with the inverse type."""
+        def pairs(raw):
+            return {(r["relationType"], self._ref_id(r["term"])) for r in raw.get("relatedTerms") or []}
+        me = after["id"]
+        for kind, other_id in pairs(after) - pairs(before):
+            other = self.terms[self._by_id(other_id)]
+            back = INVERSE.get(kind, kind)
+            if (back, me) not in pairs(other):
+                other.setdefault("relatedTerms", []).append({"relationType": back, "term": {"id": me, "type": "glossaryTerm"}})
+        for kind, other_id in pairs(before) - pairs(after):
+            other = self.terms.get(self._by_id(other_id) or "")
+            if other:
+                back = INVERSE.get(kind, kind)
+                other["relatedTerms"] = [r for r in other.get("relatedTerms") or [] if (r["relationType"], self._ref_id(r["term"])) != (back, me)]
+
+    def _rename(self, old: str, new: str) -> None:
+        """A move: the term and its children get new name paths, and so do their column tags (T-8)."""
+        for fqn in sorted([f for f in self.terms if f == old or f.startswith(old + ".")]):
+            renamed = new + fqn[len(old):]
+            raw = self.terms.pop(fqn)
+            raw["fullyQualifiedName"] = renamed
+            self.terms[renamed] = raw
+            for table_raw in self.tables.values():
+                for t in (table_raw.get("tags") or []) + [t for c in table_raw.get("columns") or [] for t in c.get("tags") or []]:
+                    if t["tagFQN"] == fqn:
+                        t["tagFQN"] = renamed
 
     def run(self, change_set: dict) -> None:
         for item in change_set["items"]:

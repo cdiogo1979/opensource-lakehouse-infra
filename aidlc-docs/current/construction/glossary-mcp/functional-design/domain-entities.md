@@ -16,7 +16,9 @@ Pure objects built by `catalog` from OpenMetadata JSON; every rule works on them
 | **Finding** | rule (GR-3 to GR-9, GR-2), severity (`block`, `warn`), table, columns, message | `rules` |
 | **Edge verdict** | `same`, `derivative`, `undecided`, with the basis (`spark`, `sql`, `profile`) and evidence | `evidence` |
 | **Candidate** | from column, to column, edge, verdict, current term of the target, proposed term (existing or new derived), conflicts, other upstream columns | `evidence` |
-| **Change** (input) | kind (`create_term`, `update_term`, `relate_terms`, `deprecate_term`, `map_column`, `unmap_column`, `set_column_status`, `set_table_entity`, `set_table_layer`, `set_table_lifecycle`, `set_table_description` (change request 2026-12-22)) and its fields | the agent |
+| **Change** (input) | kind (`create_term`, `update_term`, `relate_terms`, `deprecate_term`, `map_column`, `unmap_column`, `set_column_status`, `set_table_entity`, `set_table_layer`, `set_table_lifecycle`, `set_table_description` (change request 2026-12-22); `move_term`, `replace_term`, `split_term`, `delete_term` (glossary management, GR-11)) and its fields | the agent |
+| **Term impact** (GR-11) | term, glossary, coreOf, deprecated; columns mapped to it (table, column, environment, product, table owners, `own` = the caller is an owner of the table), from the term's assets; child terms; relations (type, other term; OpenMetadata keeps them on both terms with the inverse type); `can_delete` with the reasons when not; `unknowns` for assets the caller cannot read | `/v1/glossaryTerms/{id}/assets`, `/v1/glossaryTerms/name/{fqn}?fields=children,relatedTerms,extension`, the tables named |
+| **Conflict** (GR-11, FR-23) | a finding of a glossary management change: `other_owner` (a column of a table the caller does not own: not written, owner to contact), `one_live_term` (BR-5 after the moves), `core` (BR-8), `dangling_relation` (a term relating to a term being deleted), `unassigned` (a split column without a new term or not relevant) | `changes` |
 | **Change set** | items (kind, target fqn, target version, before, after, `tool`, `arguments`), blocking findings, digest (SHA-256 of the canonical JSON of the items) | `changes` |
 | **Item verification** | `applied`, `missing`, `changed since preview` | `changes` |
 | **Table score** | lifecycle, onboarded, counted, mapped, not relevant, obsolete, unmapped, coverage, meaningful coverage, eligible (bool) with reasons, certified (bool), expiry | `scoring` |
@@ -28,3 +30,4 @@ Pure objects built by `catalog` from OpenMetadata JSON; every rule works on them
 - Terms relate by typed relations (unit 1): identifier `identifies` entity, measure `measureOf` entity, deprecated `replacedBy` term(s), derived `calculatedFrom` source term(s).
 - Edges link columns across tables; a column with two or more upstream edges is **multi-source**.
 - A change set targets terms and tables; each item carries the version it was planned against.
+- A term's name path is its glossary, its parents and its name: moving a term changes the name path of the term and of its children, and OpenMetadata moves their column tags with them (T-8).
