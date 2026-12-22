@@ -134,6 +134,7 @@ In LibreChat the four parts are shown as headed sections (Result, Analysis plan,
 | T-6 | Do Spark column lineage edges keep OpenLineage transformation types in OpenMetadata? | Decide from profiles and code only |
 | T-7 | Glossary term on a column and its description through one patch, by an owner and by a developer | As found |
 | T-8 | (change request 2026-12-22) OpenMetadata 2.1.1 move of a glossary term within its glossary: through which API or MCP call, by an owner, and do the mapped columns keep the term (their tag follows the new name path)? Delete of an unused term by an owner. | Move as create, remap, delete in one change set. **Result (2026-12-22, `../probes/probe-findings.md`)**: move passes with one `patch_entity` on `/parent` (columns follow); OpenMetadata's MCP server has no delete, and OpenMetadata's delete of a term in use silently drops its column tags (not restored by a restore) |
+| T-9 | (Build and Test, 2026-12-22) OpenMetadata 2.1.1 refuses an owner's patch of a term's status (403: "managed by the workflow GlossaryTermApprovalWorkflow"), so `deprecate_term` cannot set `Deprecated`. Can a step in that workflow set it when the term gets a `replacedBy` relation? | Owner's choice: "Workflow deprecates". **Result (2026-12-22, `../probes/probe-findings.md`)**: PASS once each node maps its inputs; the relation alone deprecates the term within seconds; unit 1 keeps the step (SR-10), unit 2's deprecations add only the relation |
 
 ## Extensions
 

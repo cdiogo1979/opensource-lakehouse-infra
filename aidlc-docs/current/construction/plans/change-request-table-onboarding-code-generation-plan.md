@@ -34,5 +34,5 @@ Delivery: one local commit per unit on `om-glossary`, after the existing ones (a
 ## Checks and Build and Test
 - [x] 15. Offline: host suite; assembler `--check`; glossary-mcp image build and in-image tests; compose config; LibreChat config schema.
 - [x] 16. Commits: one per unit, ending with the Co-Authored-By line.
-- [ ] 17. Build and Test instructions updated: integration steps for onboarding (one at a time and a batch), an `EOL` table left out and then named (acceptance 7), the refresh check for both servers after 10 minutes.
+- [x] 17. Build and Test instructions updated: integration steps for onboarding (one at a time and a batch), an `EOL` table left out and then named (acceptance 7), the refresh check for both servers after 10 minutes.
 - [ ] 18. Live (with the owner): glossary setup sync (`LakehouseLifecycle` created, then "Nothing to change"), the second sign-in client registered, LibreChat recreated (with the temporary DNS override, outside the repo, until Rancher Desktop's DNS is fixed), then the acceptance run from step 1.

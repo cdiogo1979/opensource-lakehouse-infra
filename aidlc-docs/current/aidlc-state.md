@@ -5,7 +5,7 @@
 - Start Date: 2026-12-21T15:27:47Z
 - Lifecycle Phase: INCEPTION
 - Lifecycle Status: ACTIVE
-- Current Stage: CONSTRUCTION - Code Generation (unit 3 glossary-steward-agent) done, awaiting approval
+- Current Stage: DEPLOY - Deploy handoff (Build and Test approved 2026-12-22 with the conversation-level live steps open until LibreChat has model credits; summary in construction/build-and-test/build-and-test-summary.md)
 - Intent: A proof of concept for the data product owner's glossary work in OpenMetadata: an agent with skills that helps the owner build the glossary (terms with types, hierarchy and relations) and map every column of the product's tables to a term, propagating terms over the lineage, with coverage measured per table and a certification threshold.
 - Intent ID: 20261221-openmetadata-glossary-stewardship
 - Previous Intent: aidlc-docs/archive/20261218-openmetadata-starrocks-grants (closed). Intent 20261221-openmetadata-ai-agents is PAUSED on its own branch `om-ai-agents` (not merged, not deployed); this intent starts from main and does not depend on it.
@@ -39,11 +39,11 @@
 - [x] Application Design (`inception/application-design/`; answers in `inception/plans/application-design-plan.md`), approved 2026-12-21
 - [x] Units Generation (`inception/application-design/unit-of-work*.md`; approved 2026-12-21; one PR, a commit per unit)
 ### CONSTRUCTION PHASE
-- [ ] Functional Design (units 1, 2, 3 approved 2026-12-21)
+- [x] Functional Design (units 1, 2, 3 approved 2026-12-21; change requests approved 2026-12-22)
 - [ ] NFR Requirements, NFR Design: SKIP (planned)
 - [x] Infrastructure Design (unit 2 approved 2026-12-21; unit 3 approved 2026-12-21)
-- [ ] Code Generation (unit 1 approved 2026-12-21, commits 1651f86 and c0fc211 (Certified tag); unit 2 approved 2026-12-21, commit 1def201; unit 3 committed (the commit after 1def201), awaiting approval)
-- [ ] Build and Test
+- [x] Code Generation (unit 1 approved 2026-12-21, commits 1651f86 and c0fc211 (Certified tag); unit 2 approved 2026-12-21, commit 1def201; unit 3 approved 2026-12-21, commit 5b949f7)
+- [x] Build and Test (approved 2026-12-22; open: live steps 6, propagation, no-code reply, 10 to 13 through LibreChat, pending model credits)
 ### DEPLOY PHASE
 - [ ] Deploy handoff
 
