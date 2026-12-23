@@ -49,7 +49,7 @@ To run a sync cycle now (after merging a model change, for example): `./scripts/
 
 ## The semantic models
 
-The sync reads each product's `semantic_models/` from its uat and prod branches (the same copies and environment rewrite as the [LibreChat data agent](librechat-agent.md#the-semantic-models)) and applies them to the matching connection:
+The sync reads each product's `semantic_models/` from its uat and prod branches (the same copies and environment rewrite as the [Lakehouse Data Agent](data-agent.md#the-semantic-models)) and applies them to the matching connection:
 
 | Model | Metabase |
 |---|---|

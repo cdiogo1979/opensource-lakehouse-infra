@@ -1,6 +1,6 @@
 # Functional Design — LibreChat Data Agent
 
-Since 2026-12-08 (intent 20261208-librechat-semantic-agent). Reference for users: `docs/reference/librechat-agent.md`.
+Since 2026-12-08 (intent 20261208-librechat-semantic-agent). Reference for users: `docs/reference/data-agent.md` (the agent) and `docs/reference/librechat.md` (the module).
 
 ## Responsibility
 A chat agent that answers questions about the data products by writing StarRocks SQL from their semantic models and running it as the person asking, read only. It is an optional Compose module (`compose.librechat.yml`, profile `librechat`), started and stopped on demand with `lakehouse.sh start-librechat | librechat-status | stop-librechat`; `stop` stops it before StarRocks and Keycloak. It needs StarRocks.
