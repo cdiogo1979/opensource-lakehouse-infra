@@ -10,7 +10,7 @@ What exists today ([OpenMetadata catalog](reference/openmetadata.md)): an option
 
 | What it would add | How it would fit |
 |---|---|
-| A business glossary and ontology per product (terms, their relations, and their links to columns) | Kept as code in each product repository, like the semantic models, and pushed by the sync; OpenMetadata 2.1 exposes the glossary as an RDF knowledge graph |
+| The glossary as code (the [Glossary Steward](reference/glossary-steward.md) keeps it in OpenMetadata today) | Terms, relations and column mappings exported to each product repository, versioned like the semantic models; OpenMetadata 2.1 exposes the glossary as an RDF knowledge graph |
 | The semantic models' metrics and descriptions on the catalog's tables and columns | Read from the semantic models server, as Metabase does |
 | Data quality tests and their results next to each table | Tests per product, alongside its workflows, run by the platform DAG |
 | Classifications such as personal data | Auto-classification is off today (it reads data values); turn it on per product once value access is settled |
@@ -106,6 +106,8 @@ This is the platform's one list of follow-ups: smaller improvements recorded by 
 
 | Improvement | Why | Recorded by |
 |---|---|---|
+| Run the Glossary Steward's remaining live acceptance through LibreChat: batch onboarding, propagation, the reply without an approval code, and glossary management in conversation | LibreChat had no model credits at the end of Build and Test; the tools passed in tests and, for glossary management, live at tool level | OpenMetadata glossary stewardship, 2026-12-22 |
+| A permanent memory limit for `librechat-mongodb` | It was raised by hand during the Steward's tests and is lost when the container is recreated | OpenMetadata glossary stewardship, 2026-12-22 |
 | A per-workflow parallelism limit and per-job Spark memory | A run's tasks share one Spark container; too many at once run it out of memory | Documentation restructure, 2026-11-11 (from earlier intents) |
 | A higher Jupyter memory limit | Each Spark notebook holds 1 to 1.5 GiB of a server's 2 GiB | Documentation restructure, 2026-11-11 (from earlier intents) |
 | Verify storage-credential refresh for long writes | A single Iceberg write over about 50 minutes is not verified | Documentation restructure, 2026-11-11 (from earlier intents) |

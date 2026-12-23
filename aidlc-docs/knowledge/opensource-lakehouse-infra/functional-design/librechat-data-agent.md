@@ -12,13 +12,16 @@ A chat agent that answers questions about the data products by writing StarRocks
 | `librechat-mongodb` | `mongo:8.0.20` (digest), `--wiredTigerCacheSizeGB 0.25`, no auth | librechat (internal) | 384m |
 | `semantic-models-mcp` | `local/lakehouse-semantic-models-mcp:1.0.0` (`infra/semantic-models-mcp/`) | librechat, librechat-egress | 256m |
 | `starrocks-mcp` | `local/lakehouse-starrocks-mcp:058051b` (`infra/starrocks-mcp/`) | librechat, starrocks-agent | 256m |
+| `glossary-mcp` | `local/lakehouse-glossary-mcp:1.0.0` (`infra/glossary-mcp/`), for the Glossary Steward | librechat, openmetadata-web | 256m |
+
+The module also serves a second model spec, the Glossary Steward, with OpenMetadata's MCP server and `glossary-mcp`: see `glossary-stewardship.md`. LibreChat joins `openmetadata-web` for it.
 
 ## The agent (model spec, `infra/librechat/librechat.yaml`)
-- **Spec**: `modelSpecs.enforce: true`, one default spec `lakehouse-data-agent`: endpoint `anthropic`, model `claude-sonnet-5-5`, `mcpServers: [semantic-models, starrocks]`, two conversation starters. LibreChat runs it as an ephemeral agent; no agent record exists in its database.
+- **Spec**: `modelSpecs.enforce: true`, the default spec `lakehouse-data-agent` (the second, `glossary-steward`, is in `glossary-stewardship.md`): endpoint `anthropic`, model `claude-sonnet-5-5`, `mcpServers: [semantic-models, starrocks]`, two conversation starters. LibreChat runs it as an ephemeral agent; no agent record exists in its database.
 - **Instructions** (`promptPrefix`), in order: find the model (`list_models`, `describe_model`, per dataset); uat unless prod is asked, and say which; only the model's tables, columns, relationships, metrics and examples, fully qualified; `LIMIT` 100 unless aggregating; run with `read_query` and show the SQL; on "not signed in" call `oauth2_login` and show the link; "Access denied" is missing access, never worked around; never write.
 - **Interface**: trimmed to the spec (no model select, parameters, presets, prompts, agent builder, marketplace, MCP management, code, web or file search). `interface.mcpServers.use` stays true: LibreChat loads a spec's MCP tools only for roles with MCP USE permission (otherwise "none are available"); create, share and public are off.
 - **No tool filter in LibreChat**: v0.8.9's `filteredTools`/`includedTools` apply to built-in tools, not MCP tools, so the StarRocks server's own allow-list is the tool boundary.
-- **MCP domain allow-list**: LibreChat refuses MCP servers on private addresses (SSRF guard) unless `mcpSettings.allowedDomains` lists them; it lists exactly `http://semantic-models-mcp:8000` and `http://starrocks-mcp:8000`, so no other MCP server is reachable either.
+- **MCP domain allow-list**: LibreChat refuses MCP servers on private addresses (SSRF guard) unless `mcpSettings.allowedDomains` lists them; it lists exactly `http://semantic-models-mcp:8000`, `http://starrocks-mcp:8000`, and for the Glossary Steward `http://glossary-mcp:8000`, `http://openmetadata:8585` and `http://localhost:8585`, so no other MCP server is reachable. The data agent's spec names only its own two servers.
 - **Process**: the image runs `node api/server/index.js` with `NODE_ENV=production` (upstream's `npm run backend` keeps npm and cross-env alive, about 180 MiB) under `init: true`. `SCHEDULES_DISABLED=true`; `SCHEDULES_SINGLE_PROCESS=true` because LibreChat checks the replica topology at start even with schedules off.
 
 ## Sign-in to LibreChat
