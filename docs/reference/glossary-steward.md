@@ -1,8 +1,8 @@
 # Glossary Steward
 
-Reference: a chat agent for data product owners. It keeps your product's glossary in OpenMetadata and maps every column of your tables to a glossary term, working as you, and writes only what you approve. Back to the [README](../../README.md).
+Reference: a chat agent for data product owners. It keeps your product's glossary in OpenMetadata and maps every column of your tables to a glossary term, working as you, and writes only what you approve. It runs in the [LibreChat module](librechat.md), which covers starting it, sign-in, configuration and its other agent. Back to the [README](../../README.md).
 
-The Glossary Steward is a second model spec in the [LibreChat module](librechat-agent.md) (Anthropic `claude-sonnet-5-5`), next to the Lakehouse Data Agent. It uses two MCP servers:
+The Glossary Steward is a model spec of the [LibreChat module](librechat.md) (Anthropic `claude-sonnet-5-5`), next to the [Lakehouse Data Agent](data-agent.md). It uses two MCP servers:
 
 | Server | What it does | Writes |
 |---|---|---|
@@ -68,6 +68,24 @@ The Steward shows which tables meet the certification rules but does not certify
 
 - It reads and writes as you: OpenMetadata applies your roles to every call. Data profiles and sample rows are used only when your product file's access levels let you see them. Otherwise the Steward says its proposals rest on names, types, metadata and lineage.
 - Your messages, the metadata it reads, and the profiles and sample rows you may see go to the Anthropic API.
+
+## Skills and tools
+
+The Steward's instructions are skills, one Markdown file each in `infra/librechat/skills/glossary-steward/`, with every step of a process written in its file. They are joined in file-name order (numbers only put the contract and onboarding first) into the spec's `promptPrefix` ([LibreChat: How an agent is defined](librechat.md#how-an-agent-is-defined)).
+
+| Skill file | Used when | Main tools |
+|---|---|---|
+| `00-contract.md` | always: who the Steward is, its two servers and their tools, the rules, the answer format (Result, Analysis plan, Unknowns, Recommendations, then the same as JSON), change sets and approval | all |
+| `01-table-onboarding.md` | first on any table: layer, lifecycle and description, one question at a time; batch onboarding on request | `table_overview`, `plan_changes` |
+| `column-mapping.md` | mapping a table's columns: a term, `NotRelevant` with a reason, or `Obsolete` per column, with evidence | `table_overview`, `validate_table`, `check_entity`, `plan_changes` |
+| `glossary-health.md` | how a product stands, what to do next | `score`, `work_queue`, `validate_product` |
+| `glossary-management.md` | changing existing terms: improve, move, replace, combine, split, remove | `term_impact`, `plan_changes`, `delete_unused_term` |
+| `glossary-terms.md` | creating terms, synonyms, relations, a new term's description | `search_metadata`, `plan_changes` |
+| `lineage-propagation.md` | carrying terms along column lineage | `propagation_candidates`, `compare_profiles`, `plan_changes` |
+
+- **Rules in tools, words in the model**: `glossary-mcp` decides the glossary rules in code (one term per column, coverage, certification eligibility, conflicts) and turns proposed changes into change sets with versions and a digest. The Steward proposes terms, names and descriptions, and reports the tools' verdicts.
+- **Writes**: change set items run through OpenMetadata's own `create_entity` and `patch_entity`, as you, one at a time. `verify_changes` then checks them. `glossary-mcp`'s only write, `delete_unused_term`, checks again that nothing depends on the term before deleting it.
+- To change a skill or add one: [LibreChat: Changing an agent](librechat.md#changing-an-agent).
 
 ## Configuration
 

@@ -123,7 +123,7 @@ The file format and access levels: [Data products](../reference/data-products.md
 | Secrets and rotation (client secrets, LDAP, checkpoint keys) | [Operations — secrets](../reference/operations.md#secrets-and-rotation) |
 | Change the workload Python packages | [Workload Python environment](../reference/workload-python.md#changing-it) |
 | Moving an older stack to LDAP | [Identity — migration](../reference/identity.md#moving-an-existing-stack-to-ldap) |
-| LibreChat data agent: start, status, the Anthropic key | [LibreChat data agent](../reference/librechat-agent.md) |
+| LibreChat data agent: start, status, the Anthropic key | [LibreChat](../reference/librechat.md) |
 | Metabase: start, status, sync now, rotate a BI password | [Metabase BI](../reference/metabase.md) |
 | OpenMetadata: start, status, sync now, break-glass admin token; StarRocks grants made by hand (`manual` rows of the Access grants property) | [OpenMetadata catalog](../reference/openmetadata.md), [Access grants](../reference/openmetadata.md#access-grants) |
 | Upgrade to a new release | [Changelog](../../CHANGELOG.md): each release's upgrade steps |
@@ -141,7 +141,7 @@ The file format and access levels: [Data products](../reference/data-products.md
 | Tasks killed with exit 137, or a Jupyter kernel dies | Out of memory: a run's tasks share one Spark container, and a Jupyter server has 2 GiB; order tasks with `runs_after`, shut down idle kernels ([Known limitations](../reference/limitations.md)) |
 | Polaris reports `Read timed out` from storage | Check `docker ps` for RustFS `unhealthy`; restart it with `docker compose -f compose.core.yml restart rustfs` (data is kept) |
 | RustFS console bucket list keeps reloading | Upstream bug; open a bucket directly ([Known limitations](../reference/limitations.md)) |
-| The LibreChat data agent won't start or can't query | See [LibreChat data agent — troubleshooting](../reference/librechat-agent.md#troubleshooting) |
+| The LibreChat data agent won't start or can't query | See [LibreChat — Troubleshooting](../reference/librechat.md#troubleshooting) |
 | Metabase won't start, sign-in fails, or a metric is missing | See [Metabase BI — troubleshooting](../reference/metabase.md#troubleshooting) |
 | OpenMetadata sign-in loops, a sync task fails, or search shows nothing new | See [OpenMetadata catalog — troubleshooting](../reference/openmetadata.md#troubleshooting) |
 | Keycloak is down and you need Jenkins | Use `jenkins-break-glass` ([Jenkins](../reference/jenkins.md#configuration)) |

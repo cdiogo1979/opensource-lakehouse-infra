@@ -3,9 +3,9 @@
 ## Project Information
 - Project Type: Brownfield
 - Start Date: 2026-12-21T15:27:47Z
-- Lifecycle Phase: INCEPTION
+- Lifecycle Phase: DEPLOY
 - Lifecycle Status: ACTIVE
-- Current Stage: DEPLOY - Deploy handoff (Build and Test approved 2026-12-22 with the conversation-level live steps open until LibreChat has model credits; summary in construction/build-and-test/build-and-test-summary.md)
+- Current Stage: CLOSURE - Artifact compaction (PR #34 merged 2026-12-22; Build and Test approved with a verification waiver for the live LibreChat steps)
 - Intent: A proof of concept for the data product owner's glossary work in OpenMetadata: an agent with skills that helps the owner build the glossary (terms with types, hierarchy and relations) and map every column of the product's tables to a term, propagating terms over the lineage, with coverage measured per table and a certification threshold.
 - Intent ID: 20261221-openmetadata-glossary-stewardship
 - Previous Intent: aidlc-docs/archive/20261218-openmetadata-starrocks-grants (closed). Intent 20261221-openmetadata-ai-agents is PAUSED on its own branch `om-ai-agents` (not merged, not deployed); this intent starts from main and does not depend on it.
@@ -45,7 +45,8 @@
 - [x] Code Generation (unit 1 approved 2026-12-21, commits 1651f86 and c0fc211 (Certified tag); unit 2 approved 2026-12-21, commit 1def201; unit 3 approved 2026-12-21, commit 5b949f7)
 - [x] Build and Test (approved 2026-12-22; open: live steps 6, propagation, no-code reply, 10 to 13 through LibreChat, pending model credits)
 ### DEPLOY PHASE
-- [ ] Deploy handoff
+- [x] Deploy handoff (`deploy/pr_request.md`, `deploy/deploy_instructions.md`; PR #34 opened and merged 2026-12-22)
+- [ ] Closure (approved 2026-12-23: "merged, close the intent")
 
 ## Extension Configuration
 | Extension | Enabled | Decided At |
@@ -54,3 +55,26 @@
 | Security Baseline | No | Requirements Analysis |
 | Property-Based Testing | Partial (PBT-02, 03, 07, 08, 09 enforced) | Requirements Analysis |
 | Resiliency Baseline | No | Requirements Analysis |
+
+## Intent Lifecycle
+<!-- intent-lifecycle:start -->
+```json
+{
+  "archive": "aidlc-docs/archive/20261221-openmetadata-glossary-stewardship",
+  "current_stage": "CLOSURE - Artifact compaction",
+  "intent_id": "20261221-openmetadata-glossary-stewardship",
+  "name": "OpenMetadata glossary stewardship",
+  "previous_intent": "aidlc-docs/archive/20261218-openmetadata-starrocks-grants",
+  "status": "CLOSED",
+  "summary": "aidlc-docs/archive/20261221-openmetadata-glossary-stewardship/intent-summary.md",
+  "verification_outcome": "waived",
+  "verification_waiver": {
+    "accepted_at": "2026-12-22 (Build and Test approval: \"i restarted the dags, approved and continue\"), confirmed 2026-12-23 (\"merged, close the intent\")",
+    "accepted_by_user": true,
+    "follow_up": "docs/future-work.md: the Glossary Steward's remaining live acceptance",
+    "limitation": "Not run through LibreChat (no model credits): integration step 6 (batch onboarding), propagation, the reply without an approval code, steps 10 to 12, and step 13 (glossary management in conversation).",
+    "verified_instead": "Host suite 1425 passed, 6 skipped; glossary-mcp in its image 83 passed, 1 skipped; live glossary setup (second plan empty); live Steward steps before credits ran out; acceptance 8 at tool level against OpenMetadata, 19 of 19."
+  }
+}
+```
+<!-- intent-lifecycle:end -->

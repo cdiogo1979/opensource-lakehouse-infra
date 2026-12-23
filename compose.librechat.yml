@@ -7,7 +7,7 @@
 #   semantic-models-mcp  serves the data products' semantic models (read from their repositories)
 #   starrocks-mcp        runs read-only SQL in StarRocks as the signed-in person (OAuth2 login)
 #   glossary-mcp         the glossary rules as read-only tools, run as the signed-in person in OpenMetadata
-# Reference: docs/reference/librechat-agent.md.
+# Reference: docs/reference/librechat.md.
 services:
   librechat:
     image: local/lakehouse-librechat:v0.8.9

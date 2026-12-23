@@ -118,8 +118,11 @@ Secrets in `.runtime/credentials/` (0600); containers mount staged read-only cop
 5. Write: the property is added to the types when missing; an object is patched only when its normalised rows differ; no rows is an empty list. A failed read fails the task and changes nothing; a refused patch is listed, the rest continue, exit 1.
 6. Only admins and the sync bot write it (owners, developers, analysts have no `EditCustomFields`, trial GT-3); everyone reads it.
 
+### BR-12 Glossary setup (`glossary_setup_model.py` pure, `glossary_setup.py`; intent 20261221-openmetadata-glossary-stewardship)
+Run by the access task after its classifications: relation types with inverses, `glossaryTerm` custom properties, the classifications `LakehouseColumnStatus`, `LakehouseLayer`, `LakehouseLifecycle`, the tag `Certification.Certified`, and a deprecation step in OpenMetadata's `GlossaryTermApprovalWorkflow` (a term with a `replacedBy` relation is set to `Deprecated`; only that workflow may change a term's status). Managed objects carry the marker; others are kept and reported; a second run writes nothing. Details and the rules they serve: `glossary-stewardship.md`.
+
 ### BR-10 Status (`openmetadata-status`, `scripts/operations/openmetadata-status.py`)
-Service health, DAG paused state, last runs and task states (through the scheduler's CLI), catalog counts, the Access grants count (schemas and tables holding it, `manual` rows), and data products per domain with hand-made ones marked (through a minted admin token). `--sync-now` triggers a run.
+Service health, DAG paused state, last runs and task states (through the scheduler's CLI), catalog counts, the Access grants count (schemas and tables holding it, `manual` rows), the `Glossary setup` line (missing items and conflicts), and data products per domain with hand-made ones marked (through a minted admin token). `--sync-now` triggers a run.
 
 ## 3. Testable properties (PBT partial: PBT-02, -03, -07, -08, -09)
 | Function | Properties |

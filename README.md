@@ -15,7 +15,7 @@
 7. [Security](#security) ([full page](docs/security.md))
 8. [All documentation](#all-documentation)
    - [Components in depth](docs/components.md)
-   - Reference: [Data products](docs/reference/data-products.md), [AI-DLC](docs/reference/aidlc.md), [Identity](docs/reference/identity.md), [Polaris](docs/reference/polaris.md), [RustFS](docs/reference/rustfs.md), [JupyterHub](docs/reference/jupyterhub.md), [Airflow](docs/reference/airflow.md), [StarRocks](docs/reference/starrocks.md), [LibreChat data agent](docs/reference/librechat-agent.md), [Glossary Steward](docs/reference/glossary-steward.md), [Jenkins](docs/reference/jenkins.md), [Metabase BI](docs/reference/metabase.md), [OpenMetadata catalog](docs/reference/openmetadata.md), [Workload Python](docs/reference/workload-python.md), [Streaming checkpoints](docs/reference/streaming-checkpoints.md), [Spark lineage](docs/reference/spark-lineage.md), [Observability](docs/reference/observability.md), [Operations](docs/reference/operations.md), [Scripts](docs/reference/scripts.md), [Vulnerability alerts](docs/reference/vulnerability-alerts.md), [Known limitations](docs/reference/limitations.md)
+   - Reference: [Data products](docs/reference/data-products.md), [AI-DLC](docs/reference/aidlc.md), [Identity](docs/reference/identity.md), [Polaris](docs/reference/polaris.md), [RustFS](docs/reference/rustfs.md), [JupyterHub](docs/reference/jupyterhub.md), [Airflow](docs/reference/airflow.md), [StarRocks](docs/reference/starrocks.md), [LibreChat](docs/reference/librechat.md), [Glossary Steward](docs/reference/glossary-steward.md), [Jenkins](docs/reference/jenkins.md), [Metabase BI](docs/reference/metabase.md), [OpenMetadata catalog](docs/reference/openmetadata.md), [Workload Python](docs/reference/workload-python.md), [Streaming checkpoints](docs/reference/streaming-checkpoints.md), [Spark lineage](docs/reference/spark-lineage.md), [Observability](docs/reference/observability.md), [Operations](docs/reference/operations.md), [Scripts](docs/reference/scripts.md), [Vulnerability alerts](docs/reference/vulnerability-alerts.md), [Known limitations](docs/reference/limitations.md)
    - [Changelog](CHANGELOG.md) and [Platform evolution](docs/evolution.md)
 9. [Known limitations](#known-limitations) ([full list](docs/reference/limitations.md))
 10. [Future work](#future-work) ([details](docs/future-work.md))
@@ -52,8 +52,8 @@ flowchart TB
     subgraph Opt["Optional modules"]
         direction LR
         subgraph LCM["LibreChat data agent"]
-            LC["LibreChat<br/>one agent, Claude"]
-            MCP["MCP servers<br/>semantic models, StarRocks"]
+            LC["LibreChat<br/>two agents, Claude"]
+            MCP["MCP servers<br/>semantic models, StarRocks, glossary"]
         end
         subgraph MBM["Metabase BI"]
             MB["Metabase<br/>dashboards, metrics"]
@@ -136,7 +136,7 @@ Text alternative, by layer:
 - **Access**: people use JupyterHub, Airflow and Jenkins in the browser, and the optional LibreChat, Metabase and OpenMetadata; SQL and BI clients connect to StarRocks; each data product's Git repository feeds Airflow (its `main` and `uat` bundles) and Jenkins (CI and pull requests).
 - **Applications**: JupyterHub starts a server per user, whose Spark session uses the user's own token from the Hub's broker. Airflow's scheduler builds each product's DAGs with the platform DAG factory and starts one Spark container per run, which gets the product writer's token from the writer token broker. StarRocks serves SQL and materialized views. Jenkins has one folder per product.
 - **Optional modules**, started on demand:
-  - **LibreChat data agent**: an agent that writes SQL from the products' semantic models (read by its MCP server from each repository's uat and prod branches) and runs it in StarRocks, read only, as the signed-in person. People sign in through Keycloak.
+  - **LibreChat data agent**: an agent that writes SQL from the products' semantic models (read by its MCP server from each repository's uat and prod branches) and runs it in StarRocks, read only, as the signed-in person; and the Glossary Steward, which keeps each domain's glossary in OpenMetadata and maps columns to terms, as the owner and only with their approval. People sign in through Keycloak. Both agents: [LibreChat](docs/reference/librechat.md).
   - **Metabase BI**: Metabase queries StarRocks as each product's read-only BI user, and people sign in with their LDAP password. Its sync keeps groups and permissions in line with the product files and Keycloak groups, and turns the semantic models into metadata and metric cards.
   - **OpenMetadata catalog**: a searchable catalog of the products' StarRocks tables, Metabase dashboards and Airflow DAGs, with the latest table and column lineage from Spark. A daily platform DAG fills it and keeps domains, data products, owners and who sees data values in line with the product files and Keycloak groups; creating or removing a product updates the catalog right away when it runs. People sign in through Keycloak.
 - **Identity**: every application signs in through Keycloak, whose users and passwords live in LDAP (StarRocks and Metabase check passwords there directly). A scheduled reconciler reads the Keycloak groups every five minutes and keeps Polaris principals and StarRocks users and roles in line.
@@ -232,8 +232,9 @@ It's meant for one machine: see [Security](docs/security.md) for every layer, th
   - [Identity: Keycloak, LDAP, users and groups](docs/reference/identity.md)
   - [Polaris](docs/reference/polaris.md), [RustFS](docs/reference/rustfs.md)
   - [JupyterHub](docs/reference/jupyterhub.md), [Airflow and the DAG factory](docs/reference/airflow.md), [StarRocks](docs/reference/starrocks.md), [Jenkins](docs/reference/jenkins.md)
-  - [LibreChat data agent: questions answered from the semantic models, queried as you](docs/reference/librechat-agent.md)
-  - [Glossary Steward: glossary terms and column mapping in OpenMetadata, as you](docs/reference/glossary-steward.md)
+  - [LibreChat: the agent host (agents, MCP servers and tools, sign-in, changing an agent)](docs/reference/librechat.md)
+    - [Lakehouse Data Agent: questions answered from the semantic models, queried as you](docs/reference/data-agent.md)
+    - [Glossary Steward: glossary terms and column mapping in OpenMetadata, as you](docs/reference/glossary-steward.md)
   - [Metabase BI: dashboards on the products' tables, metrics from the semantic models](docs/reference/metabase.md)
   - [OpenMetadata catalog: tables, dashboards, DAGs and the latest lineage](docs/reference/openmetadata.md)
   - [Workload Python environment](docs/reference/workload-python.md), [Streaming checkpoints](docs/reference/streaming-checkpoints.md), [Spark lineage](docs/reference/spark-lineage.md)
