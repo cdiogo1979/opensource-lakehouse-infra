@@ -51,12 +51,14 @@ You cannot create or drop namespaces, and you cannot drop Iceberg tables through
 
 The file's `access`, `materialized_views` and `apps` blocks set what each role can do; the defaults:
 
-| Role | Data | Materialized views | JupyterHub | Airflow | Jenkins folder |
-|---|---|---|---|---|---|
-| owner | manage all environments | manage | — | User | admin |
-| developer | read prod and UAT; read and write dev | author in dev; read prod and UAT | yes | User | read and build |
-| analyst | read prod | read prod | yes | User | read |
-| writer (service user for runs) | read and write all | author in all | — | Viewer | — |
+| Role | Data | Materialized views | JupyterHub | Airflow | Jenkins folder | Glossary (OpenMetadata) |
+|---|---|---|---|---|---|---|
+| owner | manage all environments | manage | — | User | admin | create, change and remove terms in the domain's glossary; map the product's columns; approve the Glossary Steward's changes |
+| developer | read prod and UAT; read and write dev | author in dev; read prod and UAT | yes | User | read and build | map terms, descriptions and tags on the product's assets; no term changes |
+| analyst | read prod | read prod | yes | User | read | read |
+| writer (service user for runs) | read and write all | author in all | — | Viewer | — | — |
+
+The glossary column is not set by the file: it follows the role (OpenMetadata roles `lakehouse-glossary-owner` for owners and `<product>-editor` for developers). Certifying tables is the platform admin's (`glossary-certify`).
 
 - **Changing a level**: edit the file and ask the platform admin to apply it; removed grants are revoked. [Access levels](../reference/data-products.md#access-levels) explains what read, write and manage mean in each system.
 - **People**: the platform admin adds people to your groups in Keycloak. Polaris and StarRocks follow within five minutes; JupyterHub, Airflow and Jenkins at the next sign-in.
@@ -79,11 +81,29 @@ When the platform runs the [OpenMetadata catalog](../reference/openmetadata.md) 
 - **Choose the domain**: the file's optional `domain` field (for example `domain: Sales & Supply Chain`; without it, the product's name). Products that share a domain must write it the same way; changing it moves the data product and its assets ([the `domain` field](../reference/data-products.md#data-product-file)). The platform admin applies the change; the catalog follows at once, and the daily sync keeps it in step.
 - **What the data product holds**: your product's prod and UAT schemas, tables, views and materialized views, Metabase dashboards and charts, and Airflow pipelines. Assets get the tags `LakehouseProduct.<product>` and `LakehouseEnvironment.<env>`; databases are shared catalogs and belong to no product.
 - **Describe and classify**: as an owner (and developers, through the editor role) you edit descriptions, tags, owners and glossary terms on your product's assets.
-- **Glossary**: each domain has one glossary, named like the domain, owned by the owners of every product in it. You add, edit and remove its terms ("Add term" on the glossary page) and link them to your assets. A new glossary is created by the platform admin.
-- **Map your columns with the Glossary Steward**: in LibreChat (<http://127.0.0.1:3080>), pick **Glossary Steward** and say hello. It shows your work queue and onboards each table first (its layer, its lifecycle `Active`, `EOL` or `Obsolete`, and a short description in your words; work focuses on `Active` tables), confirms which glossary you work in, proposes a term (or `NotRelevant`, `Obsolete`) for every column with its evidence, carries terms along lineage, and writes to OpenMetadata as you only after you reply `apply <code>` to its preview. To improve, move, replace, combine, split or remove terms, ask the Steward: it shows each term's impact on the mapped columns first, moves your own columns in the same change, and tells you which other owners to contact. When your tables reach 90% coverage, ask the platform admin to certify them with `glossary-certify`. Details: [Glossary Steward](../reference/glossary-steward.md).
 - **Check the actual access**: each schema, table and MV page has an **Access grants** property, read daily from StarRocks: which roles and users hold which privileges, with the Keycloak group or team behind each role. Rows marked `product` come from your file; `manual` rows were granted some other way (by hand, or to a role the platform doesn't manage). Ask the platform admin about a `manual` row you don't expect ([Access grants](../reference/openmetadata.md#access-grants)).
 - **Who sees what**: everyone signed in reads all metadata (names, descriptions, owners, lineage, glossaries). Sample rows and data profiles follow your file's access levels: a role sees them only for the environments and kinds (tables, materialized views) where its `access` or `materialized_views` level is not `none`.
 - **Kept by the platform**: the domain, the data product, its asset list and the access groups (`<product>-owner`, `-developer`, `-analyst`) come from the product files and Keycloak; changes made to them by hand in the UI are overwritten or reported by the next sync. Change the file instead. Details: [Domains and data products](../reference/openmetadata.md#domains-and-data-products), [How access works](../reference/openmetadata.md#how-access-works).
+
+### Steward your glossary
+
+- **One glossary per domain, shared**: it is named like the domain and owned by the owners of every product in it, so a term you change may also be on other owners' columns. A new glossary is created by the platform admin.
+- **Who does what**:
+  - **You (owner)**: create, change and remove terms, map your product's columns, and approve each change.
+  - **Your developers**: map terms on your product's assets and edit their descriptions and tags, but not change terms.
+  - **Analysts**: read only.
+  - **The platform admin**: certifies tables (`glossary-certify`); owners may not.
+  - Anyone may use the Glossary Steward, but it can only do what that person's roles allow. Its proposals use data profiles and sample rows only when the person's access levels let them see these.
+- **Work with the Glossary Steward**: in LibreChat (<http://127.0.0.1:3080>), pick **Glossary Steward** and say hello.
+  - It shows your work queue and onboards each table first: its layer, its lifecycle (`Active`, `EOL` or `Obsolete`) and a short description in your words. The work focuses on `Active` tables.
+  - It confirms which glossary you work in, proposes a term (or `NotRelevant`, `Obsolete`) for every column with its evidence, and carries terms along lineage.
+  - It writes to OpenMetadata as you, only after you reply `apply <code>` to its preview.
+- **Changing terms**: to improve, move, replace, combine, split or remove a term, ask the Steward. It shows the term's impact on the mapped columns first, moves your own columns in the same change, and lists the other owners to contact, with a message to send them; their columns are never changed. Replaced terms are set to Deprecated by OpenMetadata a few seconds later.
+- **Remove terms only through the Steward**, not on OpenMetadata's glossary page: OpenMetadata deletes a term in use without warning and drops it from every column, and restoring the term doesn't bring the tags back. The Steward deletes a term only when nothing depends on it.
+- **Core terms**: a term marked core of a product is changed only for that product's owner. OpenMetadata doesn't enforce this: it is a label the Steward respects, so check before you edit another product's core term by hand.
+- **Certification**: when your tables reach 90% coverage, ask the platform admin to run `glossary-certify`.
+
+Details: [Glossary Steward](../reference/glossary-steward.md).
 
 ## 5. Keep an eye on
 
